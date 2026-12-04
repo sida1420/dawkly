@@ -1,0 +1,18 @@
+# Build output and dependencies
+node_modules/
+/dist/
+/target/
+/src-tauri/target/
+/src-tauri/gen/schemas/
+*.tsbuildinfo
+
+# Local configuration and logs
+.env
+.env.*
+!.env.example
+*.local
+*.log
+
+# Private project material
+/weekly-timetable-handoff-v2.md
+/AGENTS.override.md
