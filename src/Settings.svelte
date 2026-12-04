@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { alertModes, type Activity, type ReminderEvent, type ReminderSound, type SoundOption } from './calendar';
-  import { optionalBlockActions, type OptionalBlockAction, type Preferences } from './preferences';
+  import { onMount } from 'svelte';
+  import { alertModes, rankActivityMatches, type Activity, type ReminderEvent, type ReminderSound, type SoundOption } from './calendar';
+  import { activeRangeRatios, optionalBlockActions, type OptionalBlockAction, type Preferences } from './preferences';
 
   let {
-    preferences = $bindable(), activities, referencedActivities, sounds, edit, archive, requestDelete,
+    preferences = $bindable(), activities, activityScores, referencedActivities, sounds, edit, archive, requestDelete,
     canUndo, canRedo, undo, redo, preview, importSound, back,
   }: {
     preferences: Preferences;
     activities: Activity[];
+    activityScores?: ReadonlyMap<string, number>;
     referencedActivities: ReadonlySet<string>;
     sounds: SoundOption[];
     edit: (activity?: Activity) => void;
@@ -22,6 +24,8 @@
     back: () => void;
   } = $props();
 
+  const helpId = $props.id();
+  let settingsView: HTMLElement;
   const reminderEvents: { id: ReminderEvent; title: string; short: string }[] = [
     { id: 'start', title: 'At the start', short: 'Start' },
     { id: 'before', title: 'Before the block', short: 'Before' },
@@ -33,7 +37,30 @@
   let importing = $state(false);
   let importStatus = $state('');
   let importError = $state('');
-  let activitiesShown = $derived(activities.filter(activity => (showArchived || !activity.archived) && activity.name.toLowerCase().includes(search.trim().toLowerCase())));
+  let activityMatches = $derived(rankActivityMatches(activities, search, activityScores, showArchived ? 'all' : 'hide'));
+
+  onMount(() => {
+    // Dismiss help before Escape reaches the settings navigation shortcut.
+    window.addEventListener('keydown', dismissHelp, true);
+    return () => window.removeEventListener('keydown', dismissHelp, true);
+  });
+
+  function dismissHelp(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    for (const tooltip of settingsView.querySelectorAll('.setting-tooltip')) {
+      if (getComputedStyle(tooltip).visibility !== 'visible') continue;
+      tooltip.parentElement?.setAttribute('data-help-dismissed', '');
+      event.preventDefault();
+    }
+  }
+
+  function resetHelp(event: PointerEvent | FocusEvent) {
+    if (!(event.target instanceof Element)) return;
+    const anchor = event.target.closest('[data-help-dismissed]');
+    if (!anchor || (event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget))) return;
+    const stillEngaged = event.type === 'focusout' ? anchor.matches(':hover') : anchor.querySelector(':focus-visible');
+    if (!stillEngaged) anchor.removeAttribute('data-help-dismissed');
+  }
 
   async function chooseSound(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
@@ -70,7 +97,7 @@
   }
 </script>
 
-<main class="settings-view" aria-labelledby="settings-title">
+<main class="settings-view" aria-labelledby="settings-title" bind:this={settingsView} onpointerout={resetHelp} onfocusout={resetHelp}>
   <header class="settings-header">
     <div class="settings-heading">
       <button class="icon-button" type="button" aria-label="Back to timetable" title="Back to timetable" onclick={back}>←</button>
@@ -84,8 +111,23 @@
         <label class="setting-row">Theme <select bind:value={preferences.theme}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
         <label class="setting-row">First day of the week <select bind:value={preferences.firstDay}><option value={1}>Monday</option><option value={0}>Sunday</option></select></label>
         <label class="setting-row">Time format <select bind:value={preferences.clock}><option value="24">24-hour</option><option value="12">12-hour</option></select></label>
-        <label class="setting-row">Snap interval <select bind:value={preferences.snap}>{#each [5, 10, 15, 30, 60] as minutes (minutes)}<option value={minutes}>{minutes} minutes</option>{/each}</select></label>
+        <label class="setting-row setting-help-anchor">
+          <span id={`${helpId}-snap-label`}>Snap interval</span>
+          <select bind:value={preferences.snap} aria-labelledby={`${helpId}-snap-label`} aria-describedby={`${helpId}-snap`}>
+            {#each [5, 10, 15, 30, 60] as minutes (minutes)}<option value={minutes}>{minutes} minutes</option>{/each}
+          </select>
+          <span class="setting-tooltip" role="tooltip" id={`${helpId}-snap`}>Sets the step size when dragging or resizing blocks.</span>
+        </label>
         <label class="setting-row">Times on blocks <input class="switch" type="checkbox" bind:checked={preferences.blockTimes} /></label>
+        <label class="setting-row setting-help-anchor">
+          <span id={`${helpId}-range-label`}>Active range</span>
+          <select bind:value={preferences.activeRange} aria-labelledby={`${helpId}-range-label`} aria-describedby={`${helpId}-range`}>
+            {#each activeRangeRatios as ratio (ratio)}
+              <option value={ratio}>{ratio === 1 ? 'Off' : `${ratio}×`}</option>
+            {/each}
+          </select>
+          <span class="setting-tooltip" role="tooltip" id={`${helpId}-range`}>Makes rows for busier hours taller and rows for quieter hours shorter.</span>
+        </label>
       </div>
     </section>
 
@@ -125,7 +167,7 @@
       </div>
     </section>
 
-    <section class="setting-section" aria-labelledby="context-menu-title">
+    <section class="setting-section setting-help-anchor help-above" aria-labelledby="context-menu-title">
       <div class="section-heading">
         <h2 id="context-menu-title">Right-click menu</h2>
         <button class="button" type="button" aria-label="Reset right-click menu" disabled={!preferences.hiddenBlockActions.length}
@@ -134,12 +176,13 @@
       <div class="settings-panel context-menu-settings" role="group" aria-labelledby="context-menu-title">
         {#each optionalBlockActions as action (action.id)}
           <label>
-            <input type="checkbox" checked={!preferences.hiddenBlockActions.includes(action.id)}
+            <input type="checkbox" checked={!preferences.hiddenBlockActions.includes(action.id)} aria-describedby={`${helpId}-menu`}
               onchange={(event) => setMenuVisibility(action.id, event.currentTarget.checked)} />
             {action.label}
           </label>
         {/each}
       </div>
+      <span class="setting-tooltip" role="tooltip" id={`${helpId}-menu`}>Unchecked items move to More actions in the block’s right-click menu.</span>
     </section>
 
     <section class="setting-section activity-library" aria-labelledby="activity-title">
@@ -156,7 +199,7 @@
           <input type="search" placeholder="Search activities" aria-label="Search saved activities" bind:value={search} />
           <label><input type="checkbox" bind:checked={showArchived} /> Show archived</label>
         </div>
-        {#each activitiesShown as activity (activity.id)}
+        {#each activityMatches as { activity } (activity.id)}
           <div class="setting-row activity-row">
             <span class="swatch" style:background={activity.color} aria-hidden="true"></span>
             <div class="activity-name">

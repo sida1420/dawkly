@@ -5,40 +5,62 @@
   import Settings from './Settings.svelte';
   import Dialog from './Dialog.svelte';
   import AlertFields from './AlertFields.svelte';
+  import ColorPicker from './ColorPicker.svelte';
+  import TimeFields from './TimeFields.svelte';
   import {
-    DAY, blockForActivity, builtInSounds, copyWeek, dateLabel, defaultAlerts, editBlockDetails, editClockRange,
-    intervalLabel, localDay, nameKey, plannedTimeByActivity, removeSavedActivity, timeLabel, weekLabel, weekOf,
+    DAY, activityDraft, blockForActivity, blocksInWeek, builtInSounds, clockMinutes, copyWeek, dateLabel, defaultAlerts, editBlockDetails, editBlockTime, editClockRange,
+    intervalLabel, localDay, nameKey, overlapsWindow, plannedTimeByActivity, removeSavedActivity, saveBlockDetails, timeLabel, timetableActiveRange, weekLabel, weekOf,
     type Activity, type Alerts, type Block, type Interval, type PickerOption, type ReminderSound, type Schedule, type SoundOption,
   } from './calendar';
-  import { defaultPreferences, optionalBlockActions, type OptionalBlockAction } from './preferences';
+  import { defaultPreferences, optionalBlockActions, zoomLevels, type OptionalBlockAction } from './preferences';
   import { exampleSchedule, palette } from './fixtures';
+  import { activityChoiceLimit, activityPopularity, type ActivityChoice } from './activityLearning';
+  import { loadActivityChoices, loadTimelineView, storeActivityChoices, storeTimelineView, type TimelineView } from './browserStorage';
 
   type Point = { x: number; y: number };
-  type MenuAction = { label: string; shortcut?: string; run: () => void; danger?: boolean; disabled?: boolean };
+  type MenuCommand = { label: string; shortcut?: string; run: () => void; danger?: boolean; disabled?: boolean };
+  type MenuAction = MenuCommand | { label: string; items: MenuCommand[] };
   type BlockEditor = 'details' | 'time' | 'color' | 'notifications';
   type Modal = BlockEditor | 'activity' | 'delete-activity' | 'duplicate' | 'copy';
   type HistoryScope = 'timetable' | 'saved-activities';
-  type HistoryEntry = { schedule: Schedule; label: string; scope: HistoryScope };
+  type HistoryEntry = { schedule: Schedule; label: string; scope: HistoryScope; activityChoice?: ActivityChoice };
 
+  const adaptiveSuggestions = import.meta.env.DEV || import.meta.env.MODE === 'picker-study';
   const firstWeek = weekOf(localDay());
   const plannedPopoverWidth = 344;
-  const zoomLevels = [1, 1.25, 1.5, 2, 2.5, 3];
+  const submenuWidth = 188;
+  const submenuOverlap = 4;
+  const submenuHoverDelay = 180;
+  const submenuId = $props.id();
+  const initialView = loadTimelineView();
   let today = $state(localDay());
   let now = $state(0);
   let week = $state(firstWeek);
   let schedule = $state.raw<Schedule>(exampleSchedule(firstWeek));
   let undoStack = $state.raw<HistoryEntry[]>([]);
   let redoStack = $state.raw<HistoryEntry[]>([]);
-  let preferences = $state({ ...defaultPreferences });
+  let activityChoices = $state.raw<ActivityChoice[]>([]);
+  let activityScores = $derived(adaptiveSuggestions ? activityPopularity(activityChoices).scores : undefined);
+  let preferences = $state({ ...defaultPreferences, activeRange: initialView.activeRange });
+  let expandedHours = $state.raw<Interval>();
+  let rangeWeek: number | undefined;
   let settings = $state(false);
-  let zoomIndex = $state(0);
+  let zoomIndex = $state(zoomLevels.indexOf(initialView.zoom));
   let zoom = $derived(zoomLevels[zoomIndex]);
+  let lastSavedView: TimelineView | undefined;
+  let viewSaveTimer: number | undefined;
   let selected = $state<string | null>(null);
   let pasteTarget = $state<number | null>(null);
   let clipboard = $state.raw<Block>();
-  let draft = $state<Interval>();
+  let draftRequest = $state<Interval | number>();
+  let draftActivity = $state.raw<Activity>();
+  let draft = $derived(draftRequest === undefined ? undefined : activityDraft(draftRequest, draftActivity, schedule.blocks));
   let pickerPoint = $state<Point>();
-  let menu = $state.raw<{ point: Point; width: number; actions: MenuAction[]; trigger?: HTMLButtonElement }>();
+  let menu = $state.raw<{ point: Point; width: number; actions: MenuAction[]; compact: boolean; trigger?: HTMLButtonElement }>();
+  let submenu = $state.raw<{ point: Point; actions: MenuCommand[]; trigger: HTMLButtonElement; parentIndex: number; active: boolean }>();
+  let submenuHoverTimer: number | undefined;
+  let menuElement = $state<HTMLDivElement>();
+  let submenuElement = $state<HTMLDivElement>();
   let menuIndex = $state(0);
   let plannedTimePoint = $state<Point>();
   let modal = $state<Modal>();
@@ -61,29 +83,46 @@
   let formStart = $state('');
   let formEnd = $state('');
   let formName = $state('');
+  let formDuration = $state<number>();
   let formDescription = $state('');
   let descriptionWasEdited = $state(false);
   let formActivity = $state.raw<Activity>();
   let activityChoicePending = $state(false);
   let formColor = $state(palette[0]);
+  let colorInvalid = $state(false);
   let formAlerts = $state<Alerts>({ ...defaultAlerts });
   let formError = $state('');
   let remember = $state(true);
   let applyWeek = $state(false);
   let checkedDays = $state<number[]>([]);
   let checkedActivities = $state<string[]>([]);
-  let plannedTime = $derived(Array.from(plannedTimeByActivity(schedule.blocks, week), ([activityId, minutes]) => {
-    const activity = schedule.activities.find(item => item.id === activityId);
+  let activitiesById = $derived(new Map(schedule.activities.map(activity => [activity.id, activity])));
+  let weekBlocks = $derived(blocksInWeek(schedule.blocks, week));
+  let plannedTime = $derived(Array.from(plannedTimeByActivity(weekBlocks, week), ([activityId, minutes]) => {
+    const activity = activitiesById.get(activityId);
     return { activityId, name: activity?.name ?? 'Activity', color: activity?.color ?? 'var(--secondary)', minutes };
   }).sort((a, b) => a.name.localeCompare(b.name) || a.activityId.localeCompare(b.activityId)));
   let plannedTotal = $derived(plannedTime.reduce((sum, entry) => sum + entry.minutes, 0));
-  let plannedScale = $derived(Math.ceil(Math.max(480, ...plannedTime.map(entry => entry.minutes)) / 240) * 240);
+  let plannedScale = $derived(Math.ceil(plannedTime.reduce((max, entry) => Math.max(max, entry.minutes), 480) / 240) * 240);
   let currentWeek = $derived(weekOf(today, preferences.firstDay));
-  let copyActivities = $derived(schedule.activities.filter(activity => schedule.blocks.some(block => block.activityId === activity.id && block.start >= (week - 7) * DAY && block.start < week * DAY)));
-  let copyPreview = $derived(modal === 'copy' ? copyWeek(schedule.blocks, week, new Set(checkedActivities)) : undefined);
+  let copyWindow = $derived.by(() => {
+    const start = (week - 7) * DAY;
+    const end = (week + 7) * DAY;
+    return schedule.blocks.filter(block => block.start >= start && block.start < end);
+  });
+  let copyActivities = $derived.by(() => {
+    const targetStart = week * DAY;
+    const ids = new Set<string>();
+    for (const block of copyWindow) {
+      if (block.start < targetStart) ids.add(block.activityId);
+    }
+    return schedule.activities.filter(activity => ids.has(activity.id));
+  });
+  let copyPreview = $derived(modal === 'copy' ? copyWeek(copyWindow, week, new Set(checkedActivities)) : undefined);
   let referencedActivities = $derived(new Set(schedule.blocks.map(block => block.activityId)));
   let savedActivities = $derived(schedule.activities.filter(activity => !activity.removedFromLibrary));
-  let canRememberBlockDefaults = $derived(savedActivities.some(activity => activity.id === editBlock?.activityId));
+  let editBlockActivity = $derived(editBlock && activitiesById.get(editBlock.activityId));
+  let canRememberBlockDefaults = $derived(!!editBlockActivity && !editBlockActivity.removedFromLibrary);
   let timePreview = $derived(modal === 'time' && editBlock ? editClockRange(editBlock, formStart, formEnd) : null);
 
   function updateClock() {
@@ -93,21 +132,37 @@
   }
 
   onMount(() => {
+    if (adaptiveSuggestions) activityChoices = loadActivityChoices();
     updateClock();
+    refreshActiveRange();
     const timer = window.setInterval(updateClock, 30_000);
-    return () => { window.clearInterval(timer); void audio?.close(); };
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(viewSaveTimer);
+      cancelSubmenuHover();
+      void audio?.close();
+    };
   });
 
   function activityName(id: string) {
-    return schedule.activities.find(activity => activity.id === id)?.name ?? 'Activity';
+    return activitiesById.get(id)?.name ?? 'Activity';
   }
 
   function id() { return `new-${++idCounter}`; }
 
-  function commit(nextSchedule: Schedule, label: string, scope: HistoryScope = 'timetable') {
-    undoStack = [...undoStack.slice(-49), { schedule, label, scope }];
+  function updateActivityChoices(choice: ActivityChoice | undefined, undone = false) {
+    if (!adaptiveSuggestions || !choice) return;
+    activityChoices = undone ? activityChoices.filter(item => item !== choice)
+      : [...activityChoices, choice].slice(-activityChoiceLimit);
+    storeActivityChoices(activityChoices);
+  }
+
+  function commit(nextSchedule: Schedule, label: string, scope: HistoryScope = 'timetable', activity?: Activity) {
+    const activityChoice = adaptiveSuggestions && activity ? { name: nameKey(activity.name), at: Date.now() } : undefined;
+    undoStack = [...undoStack.slice(-49), { schedule, label, scope, activityChoice }];
     redoStack = [];
     schedule = nextSchedule;
+    updateActivityChoices(activityChoice);
     announcement = label;
   }
 
@@ -117,6 +172,7 @@
     undoStack = undoStack.slice(0, -1);
     redoStack = [...redoStack, { ...entry, schedule }];
     schedule = entry.schedule;
+    updateActivityChoices(entry.activityChoice, true);
     announcement = `Undid: ${entry.label}`;
   }
 
@@ -126,16 +182,20 @@
     redoStack = redoStack.slice(0, -1);
     undoStack = [...undoStack, { ...entry, schedule }];
     schedule = entry.schedule;
+    updateActivityChoices(entry.activityChoice);
     announcement = `Redid: ${entry.label}`;
   }
 
   function closePopup(restoreFocus = false) {
     const wasPlannedTime = !!plannedTimePoint;
     const trigger = menu?.trigger;
+    cancelSubmenuHover();
     plannedTimePoint = undefined;
     menu = undefined;
+    submenu = undefined;
     pickerPoint = undefined;
-    draft = undefined;
+    draftRequest = undefined;
+    draftActivity = undefined;
     if (restoreFocus) {
       if (wasPlannedTime) plannedTimeButton?.focus({ preventScroll: true });
       else if (trigger) trigger.focus({ preventScroll: true });
@@ -145,11 +205,33 @@
 
   function navigate(target: number) {
     closePopup();
+    if (!settings && rangeWeek !== currentWeek) refreshActiveRange();
     week = weekOf(target, preferences.firstDay);
     announcement = weekLabel(week);
     selected = null;
     pasteTarget = null;
     planning = false;
+  }
+
+  function refreshActiveRange() {
+    rangeWeek = currentWeek;
+    // Refresh at view boundaries so an edit cannot move the rows under the pointer.
+    expandedHours = preferences.activeRange > 1 ? timetableActiveRange(schedule.blocks, currentWeek) : undefined;
+  }
+
+  function queueTimelineSave() {
+    if (settings) return;
+    window.clearTimeout(viewSaveTimer);
+    viewSaveTimer = window.setTimeout(saveTimelineView, 150);
+  }
+
+  function saveTimelineView() {
+    window.clearTimeout(viewSaveTimer);
+    if (!grid) return;
+    const minute = Math.round(settings ? settingsReturnMinute : grid.minuteAtViewportFraction());
+    const view = { zoom, minute, activeRange: preferences.activeRange };
+    if (view.zoom === lastSavedView?.zoom && view.minute === lastSavedView.minute && view.activeRange === lastSavedView.activeRange) return;
+    if (storeTimelineView(view)) lastSavedView = view;
   }
 
   async function setZoom(index: number, anchor = 0.5) {
@@ -158,7 +240,9 @@
     closePopup();
     zoomIndex = index;
     await tick();
+    if (zoomIndex !== index) return;
     grid.scrollToMinute(minute, anchor);
+    saveTimelineView();
   }
 
   function stepZoom(step: number, anchor: number) {
@@ -177,10 +261,10 @@
     return { x, y: Math.max(8, Math.min(point.y, window.innerHeight - height - 8)) };
   }
 
-  function openPicker(range: Interval, point: Point) {
+  function openPicker(request: Interval | number, point: Point) {
     closePopup();
-    selectBlock(null, range.start);
-    draft = range;
+    selectBlock(null, typeof request === 'number' ? request : request.start);
+    draftRequest = request;
     pickerPoint = clamped(point, pickerWidth, pickerHeight);
   }
 
@@ -190,11 +274,14 @@
   }
 
   async function chooseActivity(option: PickerOption) {
-    const interval = draft;
-    if (!interval) return;
-    const activity = activityForChoice(option);
+    if (draftRequest === undefined) return;
+    const interval = activityDraft(draftRequest, option.activity, schedule.blocks);
+    const selectedActivity = activityForChoice(option);
+    const activity = typeof draftRequest === 'number' ? selectedActivity
+      : { ...selectedActivity, lastDuration: interval.end - interval.start };
     const block = blockForActivity(id(), activity, interval);
-    commit({ activities: [activity, ...schedule.activities.filter(item => item.id !== activity.id)], blocks: [...schedule.blocks, block] }, `Scheduled ${activity.name}`);
+    commit({ activities: [activity, ...schedule.activities.filter(item => item.id !== activity.id)], blocks: [...schedule.blocks, block] },
+      `Scheduled ${activity.name}`, 'timetable', activity);
     closePopup();
     selected = block.id;
     await tick();
@@ -207,9 +294,8 @@
   }
 
   function moveBlock(block: Block, range: Interval) {
-    if (range.end <= range.start || (block.start === range.start && block.end === range.end)) return;
-    const updated = { ...block, start: range.start, end: range.end };
-    commit({ ...schedule, blocks: schedule.blocks.map(item => item.id === block.id ? updated : item) }, `Updated ${activityName(block.activityId)}`);
+    const updated = editBlockTime(schedule, block, range);
+    if (updated !== schedule) commit(updated, `Updated ${activityName(block.activityId)}`);
   }
 
   function deleteBlock(block: Block) {
@@ -232,20 +318,76 @@
     grid.focusBlock(block.id);
   }
 
-  async function openMenu(point: Point, actions: MenuAction[], trigger?: HTMLButtonElement) {
+  async function openMenu(point: Point, actions: MenuAction[], { trigger, compact = false }: { trigger?: HTMLButtonElement; compact?: boolean } = {}) {
     closePopup();
-    const width = trigger ? 176 : 238;
-    menu = { point: clamped(point, width, actions.length * 39 + 16), width, actions, trigger };
+    const width = compact ? (actions.length === 1 ? 136 : 172) : (trigger ? 176 : 238);
+    const height = compact ? actions.length * 28 + 10 : actions.length * 39 + 16;
+    menu = { point: clamped(point, width, height), width, actions, trigger, compact };
     menuIndex = 0;
     await tick();
     focusMenu();
   }
 
   function focusMenu() {
-    document.querySelector<HTMLButtonElement>(`[data-menu-index="${menuIndex}"]`)?.focus({ preventScroll: true });
+    const panel = submenu?.active ? submenuElement : menuElement;
+    panel?.querySelector<HTMLButtonElement>(`[data-menu-index="${menuIndex}"]`)?.focus({ preventScroll: true });
   }
 
-  function runMenuAction(action: MenuAction) {
+  function cancelSubmenuHover() {
+    window.clearTimeout(submenuHoverTimer);
+  }
+
+  function hoverSubmenu(trigger: HTMLButtonElement, parentIndex: number, actions: MenuCommand[]) {
+    cancelSubmenuHover();
+    if (submenu) return;
+    submenuHoverTimer = window.setTimeout(() => void openSubmenu(trigger, parentIndex, actions, false), submenuHoverDelay);
+  }
+
+  function leaveSubmenu(event: PointerEvent) {
+    if (event.pointerType === 'touch') return;
+    cancelSubmenuHover();
+    if (!submenu) return;
+    const next = event.relatedTarget;
+    if (next instanceof Node && (submenu.trigger.contains(next) || submenuElement?.contains(next))) return;
+    // Give the pointer time to reach the submenu on a diagonal.
+    submenuHoverTimer = window.setTimeout(closeSubmenu, submenuHoverDelay);
+  }
+
+  async function openSubmenu(trigger: HTMLButtonElement, parentIndex: number, actions: MenuCommand[], activate = true) {
+    cancelSubmenuHover();
+    if (!menuElement) return;
+    if (!submenu) {
+      const parent = menuElement.getBoundingClientRect();
+      const height = actions.length * 35 + 16;
+      const right = parent.right - submenuOverlap;
+      const left = parent.left - submenuWidth + submenuOverlap;
+      const below = parent.bottom - submenuOverlap;
+      let x = parent.left;
+      let y = trigger.getBoundingClientRect().top - 7;
+      if (right + submenuWidth <= window.innerWidth - 8) x = right;
+      else if (left >= 8) x = left;
+      else y = below + height <= window.innerHeight - 8 ? below : parent.top - height + submenuOverlap;
+      submenu = { point: clamped({ x, y }, submenuWidth, height), actions, trigger, parentIndex, active: false };
+    }
+    if (!activate) return;
+    if (submenu.active) { closeSubmenu(); return; }
+    submenu = { ...submenu, active: true };
+    menuIndex = 0;
+    await tick();
+    if (submenu?.trigger === trigger) focusMenu();
+  }
+
+  function closeSubmenu() {
+    cancelSubmenuHover();
+    if (!submenu) return;
+    const { parentIndex, trigger, active } = submenu;
+    submenu = undefined;
+    if (!active) return;
+    menuIndex = parentIndex;
+    trigger.focus({ preventScroll: true });
+  }
+
+  function runMenuAction(action: MenuCommand) {
     if (action.disabled) return;
     closePopup(true);
     action.run();
@@ -259,40 +401,35 @@
       { label: 'Undo', shortcut: 'Ctrl+Z', run: undo, disabled: !undoStack.length },
       { label: 'Redo', shortcut: 'Ctrl+Y', run: redo, disabled: !redoStack.length },
       { label: planning ? 'Exit planning mode' : 'Planning mode', run: () => planning = !planning },
-    ], trigger);
+    ], { trigger });
   }
 
   function blockMenu(block: Block | null, time: number, point: Point) {
     selectBlock(block, block ? undefined : time);
-    void openMenu(point, block ? blockActions(block, point) : [
-      { label: 'Add activity here', run: () => {
-        const end = (Math.floor(time / DAY) + 1) * DAY;
-        openPicker({ start: time, end: Math.min(end, time + 60) }, point);
-      } },
+    void openMenu(point, block ? blockActions(block) : [
+      { label: 'Add activity here', run: () => openPicker(time, point) },
       ...(clipboard ? [{ label: 'Paste block here', shortcut: 'Ctrl+V', run: () => void pasteBlock(time) }] : []),
-    ]);
+    ], { compact: !block });
   }
 
-  function blockActions(block: Block, point: Point): MenuAction[] {
+  function blockActions(block: Block): MenuAction[] {
     const handlers: Record<OptionalBlockAction, () => void> = {
       time: () => openBlockEditor('time', block),
       color: () => openBlockEditor('color', block),
       notifications: () => openBlockEditor('notifications', block),
       duplicate: () => openDuplicate(block),
     };
-    const optional = optionalBlockActions.map(({ id, label }) => ({
-      id, label, shortcut: id === 'duplicate' ? 'Ctrl+D' : undefined, run: handlers[id],
-    }));
-    const hidden = optional.filter(action => preferences.hiddenBlockActions.includes(action.id));
-    const visible = optional.filter(action => !preferences.hiddenBlockActions.includes(action.id));
+    const visible: MenuCommand[] = [];
+    const hidden: MenuCommand[] = [];
+    for (const { id, label } of optionalBlockActions) {
+      const group = preferences.hiddenBlockActions.includes(id) ? hidden : visible;
+      group.push({ label, shortcut: id === 'duplicate' ? 'Ctrl+D' : undefined, run: handlers[id] });
+    }
     return [
       { label: 'Edit block', shortcut: 'Enter', run: () => openBlockEditor('details', block) },
       ...visible,
-      ...(hidden.length ? [{
-        label: 'More actions',
-        run: () => void openMenu(point, [...hidden, { label: 'Back', run: () => void openMenu(point, blockActions(block, point)) }]),
-      }] : []),
       { label: 'Delete block', shortcut: 'Del', run: () => deleteBlock(block), danger: true },
+      ...(hidden.length ? [{ label: 'More actions', items: hidden }] : []),
     ];
   }
 
@@ -309,20 +446,28 @@
     return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
   }
 
+  function durationLabel(minutes: number) {
+    const hours = Math.floor(minutes / 60);
+    const remainder = minutes % 60;
+    if (!hours) return `${remainder} min`;
+    return remainder ? `${hours}h ${remainder} min` : `${hours}h`;
+  }
+
   function openBlockEditor(kind: BlockEditor, block: Block) {
     closePopup();
     selected = block.id;
     editBlock = block;
-    formStart = timeLabel(block.start);
-    formEnd = timeLabel(block.end);
-    formActivity = schedule.activities.find(item => item.id === block.activityId);
+    formStart = timeLabel(block.start, preferences.clock);
+    formEnd = timeLabel(block.end, preferences.clock);
+    formActivity = activitiesById.get(block.activityId);
     activityChoicePending = false;
     formColor = block.color;
+    colorInvalid = false;
     formDescription = block.description ?? '';
     descriptionWasEdited = false;
     formAlerts = { ...(block.alerts ?? defaultAlerts) };
     formError = '';
-    remember = true;
+    remember = kind !== 'details';
     applyWeek = false;
     modal = kind;
   }
@@ -334,23 +479,39 @@
     if (!descriptionWasEdited) formDescription = editBlockDetails(editBlock, activity).description ?? '';
   }
 
-  function saveBlock(event: SubmitEvent) {
+  function saveEditor(event: SubmitEvent) {
     event.preventDefault();
+    if ((modal === 'activity' || modal === 'color') && colorInvalid) {
+      formError = 'Enter a 3- or 6-digit hex color.';
+      return;
+    }
+    if (modal === 'activity') saveActivity();
+    else saveBlock();
+  }
+
+  function clearFormError() {
+    formError = '';
+  }
+
+  function saveBlock() {
     const block = editBlock;
     if (!block) return;
     if (modal === 'time') {
-      if (!timePreview) { formError = 'Enter two different times.'; return; }
-      moveBlock(block, timePreview);
+      if (!timePreview) {
+        const example = preferences.clock === '12' ? '8:35 AM' : '08:35';
+        formError = clockMinutes(formStart) === null || clockMinutes(formEnd) === null
+          ? `Enter a time like ${example}.` : 'Enter two different times.';
+        return;
+      }
+      const updated = editBlockTime(schedule, block, timePreview, remember && canRememberBlockDefaults ? 'default' : 'block');
+      if (updated !== schedule) commit(updated, `Updated ${activityName(block.activityId)}`);
     } else if (modal === 'details') {
       const activity = formActivity;
       if (!activity || activityChoicePending) return;
-      const updated = editBlockDetails(block, activity, descriptionWasEdited ? formDescription.trim() : undefined);
-      const changedActivity = updated.activityId !== block.activityId || activity !== schedule.activities.find(item => item.id === activity.id);
-      if (changedActivity || updated.description !== (block.description ?? '') || (descriptionWasEdited && !block.descriptionOverride)) {
-        const activities = changedActivity ? [activity, ...schedule.activities.filter(item => item.id !== activity.id)] : schedule.activities;
-        const blocks = schedule.blocks.map(item => item.id === block.id ? updated : item);
-        commit({ activities, blocks }, 'Updated block details');
-      }
+      const description = descriptionWasEdited ? formDescription.trim() : undefined;
+      const updated = saveBlockDetails(schedule, block, activity, description, remember);
+      const changedActivity = activity.id !== block.activityId || !schedule.activities.includes(activity);
+      if (updated !== schedule) commit(updated, 'Updated block details', 'timetable', changedActivity ? activity : undefined);
     } else if (modal === 'color' && formColor !== block.color) {
       saveBlockPreference(block, () => ({ color: formColor }), 'Updated block color');
     } else if (modal === 'notifications') {
@@ -362,10 +523,14 @@
   }
 
   function saveBlockPreference(block: Block, patch: (item: Block | Activity) => Partial<Pick<Block, 'color' | 'alerts'>>, label: string) {
+    const start = week * DAY;
+    const end = start + 7 * DAY;
     commit({
-      activities: schedule.activities.map(item => item.id === block.activityId && remember && !item.removedFromLibrary ? { ...item, ...patch(item) } : item),
+      activities: remember
+        ? schedule.activities.map(item => item.id === block.activityId && !item.removedFromLibrary ? { ...item, ...patch(item) } : item)
+        : schedule.activities,
       blocks: schedule.blocks.map(item => {
-        const inScope = item.id === block.id || (applyWeek && item.activityId === block.activityId && item.start < (week + 7) * DAY && item.end > week * DAY);
+        const inScope = item.id === block.id || (applyWeek && item.activityId === block.activityId && overlapsWindow(item, start, end));
         return inScope ? { ...item, ...patch(item) } : item;
       }),
     }, label);
@@ -374,21 +539,31 @@
   function openActivity(activity?: Activity) {
     editActivity = activity;
     formName = activity?.name ?? '';
+    formDuration = activity?.defaultDuration;
     formDescription = activity?.description ?? '';
     formColor = activity?.color ?? palette[schedule.activities.length % palette.length];
+    colorInvalid = false;
     formAlerts = { ...(activity?.alerts ?? defaultAlerts) };
     formError = '';
     modal = 'activity';
   }
 
-  function saveActivity(event: SubmitEvent) {
-    event.preventDefault();
+  function saveActivity() {
     const name = formName.trim();
-    if (!name || savedActivities.some(activity => activity.id !== editActivity?.id && nameKey(activity.name) === nameKey(name))) {
+    const key = nameKey(name);
+    if (!key || savedActivities.some(activity => activity.id !== editActivity?.id && nameKey(activity.name) === key)) {
       formError = name ? 'An activity already uses this name. Check archived activities too.' : 'Enter an activity name.';
       return;
     }
-    const record = { id: editActivity?.id ?? id(), archived: editActivity?.archived, name, color: formColor, description: formDescription.trim(), alerts: { ...formAlerts } };
+    const defaultDuration = formDuration ?? undefined;
+    if (defaultDuration !== undefined && (!Number.isInteger(defaultDuration) || defaultDuration < 1 || defaultDuration > DAY)) {
+      formError = 'Enter a duration from 1 to 1440 minutes, or leave it blank.';
+      return;
+    }
+    const record = {
+      ...editActivity, id: editActivity?.id ?? id(), name, color: formColor,
+      description: formDescription.trim(), alerts: { ...formAlerts }, defaultDuration,
+    };
     const activities = editActivity ? schedule.activities.map(activity => activity.id === record.id ? record : activity) : [...schedule.activities, record];
     commit({ ...schedule, activities }, editActivity ? `Updated ${name}` : `Created ${name}`, 'saved-activities');
     closeDialog();
@@ -455,16 +630,19 @@
 
   function openSettings() {
     settingsReturnMinute = grid.minuteAtViewportFraction();
+    saveTimelineView();
     closePopup();
     settings = true;
   }
 
   async function leaveSettings() {
+    refreshActiveRange();
     settings = false;
     const aligned = weekOf(week + 3, preferences.firstDay);
     if (aligned !== week) navigate(aligned);
     await tick();
     grid.scrollToMinute(settingsReturnMinute);
+    saveTimelineView();
     settingsButton.focus({ preventScroll: true });
   }
 
@@ -539,16 +717,25 @@
     if (event.key === 'Escape') {
       if (CSS.supports('selector(select:open)') && document.querySelector('select:open')) return;
       if (settings) void leaveSettings();
+      else if (submenu) closeSubmenu();
       else if (menu || draft || plannedTimePoint) closePopup(true);
       else grid?.cancelGesture();
       return;
     }
     if (menu) {
+      const actions = submenu?.active ? submenu.actions : menu.actions;
+      const action = actions[menuIndex];
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault();
         const offset = event.key === 'ArrowDown' ? 1 : -1;
-        menuIndex = (menuIndex + offset + menu.actions.length) % menu.actions.length;
+        menuIndex = (menuIndex + offset + actions.length) % actions.length;
         focusMenu();
+      } else if (event.key === 'ArrowRight' && action && 'items' in action && event.target instanceof HTMLButtonElement) {
+        event.preventDefault();
+        void openSubmenu(event.target, menuIndex, action.items);
+      } else if (event.key === 'ArrowLeft' && submenu) {
+        event.preventDefault();
+        closeSubmenu();
       }
       return;
     }
@@ -574,18 +761,28 @@
   }
 </script>
 
-<svelte:window onkeydown={keyboard} onresize={() => closePopup()} onpointerdown={(event) => {
+<svelte:window onkeydown={keyboard} onresize={() => closePopup()} onpagehide={saveTimelineView} onblur={() => { if (menu) closePopup(); }} onpointerdown={(event) => {
   if ((menu || draft || plannedTimePoint) && !(event.target as HTMLElement).closest('[data-popup], [data-popup-trigger]')) closePopup();
 }} />
 
-{#snippet colorOptions()}
-  <div class="color-options" role="group" aria-label="Colors">
-    {#each palette as color (color)}
-      <button class="color-choice" type="button" style:background={color} aria-label="Color {color}" aria-pressed={formColor === color}
-        data-initial-focus={formColor === color ? '' : undefined} onclick={() => formColor = color}></button>
-    {/each}
-    <label class="custom-color">Custom <input type="color" bind:value={formColor} /></label>
-  </div>
+{#snippet menuItems(actions: MenuAction[], active: boolean)}
+  {#each actions as action, index (action.label)}
+    {@const tabIndex = active && menuIndex === index ? 0 : -1}
+    {#if 'items' in action}
+      <button type="button" role="menuitem" class="more-menu-trigger" aria-haspopup="menu" aria-expanded={!!submenu}
+        aria-controls={submenu ? submenuId : undefined} tabindex={tabIndex} data-menu-index={index}
+        onpointerenter={(event) => { if (event.pointerType !== 'touch') hoverSubmenu(event.currentTarget, index, action.items); }}
+        onpointerleave={leaveSubmenu}
+        onclick={(event) => openSubmenu(event.currentTarget, index, action.items)}>
+        {action.label}<span aria-hidden="true">›</span>
+      </button>
+    {:else}
+      <button type="button" role="menuitem" aria-disabled={action.disabled || undefined} tabindex={tabIndex} data-menu-index={index}
+        class:danger={action.danger} onclick={() => runMenuAction(action)}>
+        {action.label}{#if action.shortcut}<kbd>{action.shortcut}</kbd>{/if}
+      </button>
+    {/if}
+  {/each}
 {/snippet}
 
 <div class="app-shell" data-theme={preferences.theme}>
@@ -622,8 +819,10 @@
     {/if}
 
     <div class="grid-frame">
-      <WeekGrid bind:this={grid} {week} {today} {now} blocks={schedule.blocks} activities={schedule.activities}
-        {selected} {draft} {pasteTarget} {zoom} onZoom={stepZoom} onFit={() => setZoom(0)}
+      <WeekGrid bind:this={grid} {week} {today} {now} {weekBlocks} {activitiesById}
+        {selected} {draft} {pasteTarget} {zoom} {expandedHours} activeRangeRatio={preferences.activeRange}
+        initialMinute={initialView.minute} onScroll={queueTimelineSave}
+        onZoom={stepZoom} onFit={() => setZoom(0)}
         snap={preferences.snap} clock={preferences.clock}
         hoverEnabled={!settings && !modal && !menu && !draft && !plannedTimePoint} showTimes={preferences.blockTimes}
         onSelect={selectBlock} onDraft={openPicker} onMove={moveBlock} onEdit={(block) => openBlockEditor('details', block)} onMenu={blockMenu} />
@@ -631,7 +830,7 @@
   </main>
 
   {#if settings}
-    <Settings bind:preferences activities={savedActivities} {referencedActivities} {sounds} edit={openActivity}
+    <Settings bind:preferences activities={savedActivities} {activityScores} {referencedActivities} {sounds} edit={openActivity}
       canUndo={undoStack.at(-1)?.scope === 'saved-activities'} canRedo={redoStack.at(-1)?.scope === 'saved-activities'}
       undo={() => undo('saved-activities')} redo={() => redo('saved-activities')}
       {archive} requestDelete={requestActivityDeletion} {importSound} preview={previewSound} back={leaveSettings} />
@@ -639,17 +838,26 @@
 
   {#if draft && pickerPoint}
     {@const day = Math.floor(draft.start / DAY)}
-    <TaskPicker activities={schedule.activities} caption={`${dateLabel(day, { weekday: 'short', month: 'short', day: 'numeric' })} · ${intervalLabel(draft.start - day * DAY, draft.end - day * DAY, preferences.clock)}`}
-      x={pickerPoint.x} y={pickerPoint.y} choose={chooseActivity} cancel={() => closePopup(true)} />
+    {@const endDay = Math.floor(draft.end / DAY)}
+    <TaskPicker activities={schedule.activities} {activityScores} caption={`${dateLabel(day, { weekday: 'short', month: 'short', day: 'numeric' })} · ${intervalLabel(draft.start - day * DAY, draft.end - day * DAY, preferences.clock)}${draft.end > (day + 1) * DAY ? ` (${dateLabel(endDay, { weekday: 'short' })})` : ''}`}
+      x={pickerPoint.x} y={pickerPoint.y} onHighlight={typeof draftRequest === 'number' ? (activity) => draftActivity = activity : undefined}
+      choose={chooseActivity} cancel={() => closePopup(true)} />
   {/if}
 
   {#if menu}
-    <div class="popover context-menu" role="menu" aria-label={menu.trigger ? 'Edit' : 'Timetable actions'} data-popup style:left="{menu.point.x}px" style:top="{menu.point.y}px" style:width="min({menu.width}px, calc(100vw - 16px))">
-      {#each menu.actions as action, index (action.label)}
-        <button type="button" role="menuitem" aria-disabled={action.disabled || undefined} tabindex={menuIndex === index ? 0 : -1} data-menu-index={index} class:danger={action.danger} onclick={() => runMenuAction(action)}>
-          {action.label}{#if action.shortcut}<kbd>{action.shortcut}</kbd>{/if}
-        </button>
-      {/each}
+    <div class="context-menu-layer">
+      <div class="popover context-menu" class:compact-menu={menu.compact} role="menu" aria-label={menu.trigger ? 'Edit' : 'Timetable actions'} data-popup
+        bind:this={menuElement} style:left="{menu.point.x}px" style:top="{menu.point.y}px" style:width="min({menu.width}px, calc(100vw - 16px))">
+        {@render menuItems(menu.actions, !submenu?.active)}
+      </div>
+
+      {#if submenu}
+        <div class="popover context-menu" id={submenuId} role="menu" aria-label="More actions" tabindex="-1" data-popup
+          onpointerenter={cancelSubmenuHover} onpointerleave={leaveSubmenu} bind:this={submenuElement}
+          style:left="{submenu.point.x}px" style:top="{submenu.point.y}px" style:width="min({submenuWidth}px, calc(100vw - 16px))">
+          {@render menuItems(submenu.actions, submenu.active)}
+        </div>
+      {/if}
     </div>
   {/if}
 
@@ -673,39 +881,58 @@
   {#if modal === 'details' || modal === 'time' || modal === 'color' || modal === 'notifications' || modal === 'activity'}
     {@const title = { details: 'Edit block', time: 'Edit time', color: 'Edit color', notifications: 'Notifications', activity: editActivity ? 'Edit activity' : 'Add activity' }[modal]}
     <Dialog {title} close={closeDialog}>
-      <form onsubmit={modal === 'activity' ? saveActivity : saveBlock}>
+      <form onsubmit={saveEditor} oninput={clearFormError}>
         {#if modal === 'time'}
-          <div class="form-grid">
-            <label class="field">Start time <input type="time" bind:value={formStart} required /></label>
-            <label class="field">End time <input type="time" bind:value={formEnd} required /></label>
-          </div>
+          <TimeFields bind:start={formStart} bind:end={formEnd} clock={preferences.clock} />
           {#if timePreview && Math.floor(timePreview.start / DAY) !== Math.floor(timePreview.end / DAY)}
             <p class="muted">Ends {dateLabel(Math.floor(timePreview.end / DAY), { weekday: 'long', month: 'short', day: 'numeric' })}.</p>
           {/if}
         {:else if modal === 'color'}
-          {@render colorOptions()}
+          <ColorPicker presets={palette} bind:value={formColor} bind:invalid={colorInvalid} onEdit={clearFormError} />
         {:else if modal === 'notifications'}
           <AlertFields bind:alerts={formAlerts} {sounds} defaultSound={preferences.reminderDefaults.start.sound} preview={previewSound} />
         {:else if modal === 'details'}
-          <TaskPicker activities={schedule.activities} selectedName={formActivity?.name ?? ''} choose={changeBlockActivity} bind:pending={activityChoicePending} />
+          <TaskPicker activities={schedule.activities} {activityScores} selectedName={formActivity?.name ?? ''} choose={changeBlockActivity} bind:pending={activityChoicePending} />
           <label class="field">Description <textarea bind:value={formDescription} oninput={() => descriptionWasEdited = true} rows="4" maxlength="500"></textarea></label>
+          {#if formActivity && !formActivity.removedFromLibrary}
+            <div class="scope-choices">
+              <label><input type="checkbox" bind:checked={remember} /><span>Save description as default</span></label>
+            </div>
+          {/if}
         {:else}
           <label class="field">Name <input bind:value={formName} required maxlength="60" /></label>
+          <label class="field">Default duration (minutes) <input type="number" min="1" max={DAY} step="1" bind:value={formDuration} placeholder="Automatic" /></label>
           <label class="field">Default description <textarea bind:value={formDescription} rows="3" maxlength="500"></textarea></label>
-          {@render colorOptions()}
+          <ColorPicker presets={palette} bind:value={formColor} bind:invalid={colorInvalid} onEdit={clearFormError} />
           <details>
             <summary>Default notifications</summary>
             <AlertFields bind:alerts={formAlerts} {sounds} defaultSound={preferences.reminderDefaults.start.sound} preview={previewSound} />
           </details>
         {/if}
-        {#if modal === 'color' || modal === 'notifications'}
+        {#if (modal === 'time' && canRememberBlockDefaults) || modal === 'color' || modal === 'notifications'}
           <div class="scope-choices">
-            {#if canRememberBlockDefaults}<label><input type="checkbox" bind:checked={remember} /> Use for new blocks of this activity</label>{/if}
-            <label><input type="checkbox" bind:checked={applyWeek} /> Apply to this activity’s blocks this week</label>
+            {#if canRememberBlockDefaults}
+              <label>
+                <input type="checkbox" bind:checked={remember} disabled={modal === 'time' && !timePreview} />
+                <span>
+                  {#if modal === 'time'}
+                    {#if timePreview}Set {durationLabel(timePreview.end - timePreview.start)} as the default for this activity
+                    {:else}Set the default duration for this activity{/if}
+                  {:else if modal === 'color'}Set this color as the default for this activity
+                  {:else}Set these notifications as the default for this activity{/if}
+                </span>
+              </label>
+            {/if}
+            {#if modal !== 'time'}
+              <label><input type="checkbox" bind:checked={applyWeek} /><span>Apply to this activity’s blocks this week</span></label>
+            {/if}
           </div>
         {/if}
         {#if formError}<p class="field-error" role="alert">{formError}</p>{/if}
-        <div class="dialog-actions"><button class="button" type="button" onclick={closeDialog}>Cancel</button><button class="button primary" type="submit" disabled={modal === 'details' && activityChoicePending}>Save</button></div>
+        <div class="dialog-actions">
+          <button class="button" type="button" onclick={closeDialog}>Cancel</button>
+          <button class="button primary" type="submit" disabled={modal === 'details' && activityChoicePending}>Save</button>
+        </div>
       </form>
     </Dialog>
   {:else if modal === 'delete-activity' && editActivity}
