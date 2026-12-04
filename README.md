@@ -1,6 +1,21 @@
 # Dawly
 
-Dawly is a Windows-first, local-first weekly timetable for planning reusable activities. The project is at the design and scaffolding stage.
+Dawly is a Windows-first, local-first weekly timetable for planning reusable activities. The current build is a browser-based interface prototype with sample schedules and in-memory edits.
+
+## Run the prototype
+
+From the project directory with Node.js 22.12 or newer:
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the local URL printed by Vite. The timetable fits the full day by default. Hold Ctrl and scroll over the timetable to zoom. Click the time ruler on the left to fit the full day again.
+
+Drag a range to choose an activity. Double-click a block or press Enter on it to edit its activity and description. Right-click for exact time, color, and notification edits. The **Planned time** icon lists the displayed week's allocated time by activity.
+
+Run `npm test` for the calendar behavior tests, `npm run check` for Svelte and TypeScript, and `npm run build` for a production frontend build. Refreshing the prototype restores the sample data.
 
 ## Project layout
 
@@ -13,7 +28,7 @@ Dawly is a Windows-first, local-first weekly timetable for planning reusable act
 
 ## Layout for the prototype and desktop spike
 
-The first implementation milestone is an interactive timetable prototype with fixture data. A small Tauri 2 spike will measure the desktop lifecycle and tray resource use. The source directories currently contain placeholders. Add the build files and entry points as each part starts.
+The timetable prototype runs independently in a browser. A separate Tauri 2 spike will measure the desktop lifecycle and tray resource use.
 
 | Area | Files and responsibilities |
 | --- | --- |

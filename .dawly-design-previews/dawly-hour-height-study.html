@@ -1,0 +1,205 @@
+<section id="dawly-hour-study" aria-label="Dawly hour-height study">
+  <div class="viz-controls">
+    <label class="form-label">Week being planned
+      <select class="form-select">
+        <option value="empty" selected>Empty</option>
+        <option value="ordinary">Ordinary</option>
+        <option value="busy">Busy, with an overnight block</option>
+      </select>
+    </label>
+    <span class="text-small text-muted">Adaptive scales use the same prior sample week.</span>
+  </div>
+  <div class="hour-comparison">
+    <figure data-model="equal"><figcaption>Equal hours</figcaption><p></p><div class="week-preview"></div></figure>
+    <figure data-model="row"><figcaption>Smoothed hour by hour</figcaption><p></p><div class="week-preview"></div></figure>
+    <figure data-model="range"><figcaption>One active range</figcaption><p></p><div class="week-preview"></div></figure>
+  </div>
+  <div class="sr-only" role="status"></div>
+</section>
+<style>
+#dawly-hour-study .hour-comparison { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+#dawly-hour-study figure { margin: 0; min-width: 0; }
+#dawly-hour-study figcaption { font-weight: 500; }
+#dawly-hour-study figure > p { font-size: 12px; color: var(--muted-foreground); margin: 4px 0 7px; }
+#dawly-hour-study .week-preview {
+  --axis: 42px;
+  --surface: light-dark(#fff, #1b1b1b);
+  --edge: light-dark(#dce4e3, #353535);
+  --ink: light-dark(#36464a, #c4c4c4);
+  --weekend: light-dark(#f5f7f7, #181818);
+  --focus-range: light-dark(#e9f0fa, #242a34);
+  height: 470px;
+  display: grid;
+  grid-template-rows: 29px minmax(0,1fr);
+  color-scheme: light dark;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  color: var(--ink);
+  font: 11px "Segoe UI", system-ui, sans-serif;
+}
+#dawly-hour-study .headers { display: grid; grid-template-columns: var(--axis) repeat(7, minmax(0, 1fr)); align-items: center; text-align: center; }
+#dawly-hour-study .week-grid { position: relative; }
+#dawly-hour-study .time-rule { position: absolute; left: var(--axis); right: 0; height: 1px; background: var(--edge); }
+#dawly-hour-study .time-label { position: absolute; left: 4px; transform: translateY(-50%); font-variant-numeric: tabular-nums; }
+#dawly-hour-study .days-layer { position: absolute; inset: 0 0 0 var(--axis); display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+#dawly-hour-study .day-column { position: relative; border-left: 1px solid var(--edge); }
+#dawly-hour-study .day-column:nth-child(n+6) { background: color-mix(in srgb, var(--weekend) 60%, transparent); }
+#dawly-hour-study .focus-range { position: absolute; left: var(--axis); right: 0; background: var(--focus-range); }
+#dawly-hour-study .sample-block {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+  box-sizing: border-box;
+  border-radius: 2px;
+  border-left: 2px solid var(--activity);
+  background: color-mix(in srgb, var(--activity) 28%, var(--surface));
+}
+@media (max-width: 745px) {
+  #dawly-hour-study .hour-comparison { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+<script>
+(() => {
+  const root = document.getElementById('dawly-hour-study');
+  const sample = root.querySelector('select');
+  const views = [...root.querySelectorAll('figure')];
+  const status = root.querySelector('[role="status"]');
+  const data = {"ordinary":[{"day":0,"start":510,"end":630,"lane":0,"lanes":1,"name":"Deep study","color":"#347660"},{"day":0,"start":720,"end":765,"lane":0,"lanes":1,"name":"Lunch break","color":"#32808a"},{"day":0,"start":825,"end":930,"lane":0,"lanes":1,"name":"Side project","color":"#385ea1"},{"day":0,"start":1005,"end":1065,"lane":0,"lanes":1,"name":"Strength training","color":"#8a54a2"},{"day":1,"start":540,"end":660,"lane":0,"lanes":1,"name":"University","color":"#b4632e"},{"day":1,"start":690,"end":750,"lane":0,"lanes":1,"name":"Reading","color":"#a2496e"},{"day":1,"start":795,"end":900,"lane":0,"lanes":1,"name":"Side project","color":"#385ea1"},{"day":2,"start":510,"end":615,"lane":0,"lanes":2,"name":"Deep study","color":"#347660"},{"day":2,"start":570,"end":645,"lane":1,"lanes":2,"name":"University","color":"#b4632e"},{"day":2,"start":720,"end":765,"lane":0,"lanes":1,"name":"Lunch break","color":"#32808a"},{"day":2,"start":945,"end":1020,"lane":0,"lanes":1,"name":"Strength training","color":"#8a54a2"},{"day":3,"start":555,"end":660,"lane":0,"lanes":1,"name":"University","color":"#b4632e"},{"day":3,"start":720,"end":765,"lane":0,"lanes":1,"name":"Lunch break","color":"#32808a"},{"day":3,"start":825,"end":930,"lane":0,"lanes":1,"name":"Deep study","color":"#347660"},{"day":3,"start":975,"end":1020,"lane":0,"lanes":1,"name":"Reading","color":"#a2496e"},{"day":4,"start":525,"end":615,"lane":0,"lanes":1,"name":"Side project","color":"#385ea1"},{"day":4,"start":630,"end":690,"lane":0,"lanes":1,"name":"Deep study","color":"#347660"},{"day":4,"start":795,"end":900,"lane":0,"lanes":1,"name":"University","color":"#b4632e"},{"day":4,"start":960,"end":1020,"lane":0,"lanes":1,"name":"Strength training","color":"#8a54a2"},{"day":5,"start":570,"end":630,"lane":0,"lanes":1,"name":"Strength training","color":"#8a54a2"},{"day":5,"start":675,"end":720,"lane":0,"lanes":1,"name":"Errands","color":"#727b88"},{"day":5,"start":840,"end":930,"lane":0,"lanes":1,"name":"Reading","color":"#a2496e"},{"day":6,"start":600,"end":690,"lane":0,"lanes":1,"name":"Reading","color":"#a2496e"},{"day":6,"start":960,"end":1020,"lane":0,"lanes":1,"name":"Weekly review","color":"#68733a"}],"busy":[{"day":0,"start":510,"end":630,"lane":0,"lanes":3,"name":"Deep study","color":"#347660"},{"day":0,"start":555,"end":660,"lane":1,"lanes":3,"name":"Side project","color":"#385ea1"},{"day":0,"start":570,"end":600,"lane":2,"lanes":3,"name":"Reading","color":"#a2496e"},{"day":0,"start":720,"end":765,"lane":0,"lanes":1,"name":"Lunch break","color":"#32808a"},{"day":0,"start":825,"end":930,"lane":0,"lanes":1,"name":"Side project","color":"#385ea1"},{"day":0,"start":1005,"end":1065,"lane":0,"lanes":1,"name":"Strength training","color":"#8a54a2"},{"day":1,"start":540,"end":660,"lane":0,"lanes":3,"name":"University","color":"#b4632e"},{"day":1,"start":560,"end":580,"lane":1,"lanes":3,"name":"Deep study","color":"#347660"},{"day":1,"start":565,"end":605,"lane":2,"lanes":3,"name":"Strength training","color":"#8a54a2"},{"day":1,"start":690,"end":750,"lane":0,"lanes":1,"name":"Reading","color":"#a2496e"},{"day":1,"start":795,"end":900,"lane":0,"lanes":1,"name":"Side project","color":"#385ea1"},{"day":2,"start":510,"end":615,"lane":0,"lanes":3,"name":"Deep study","color":"#347660"},{"day":2,"start":570,"end":645,"lane":1,"lanes":3,"name":"University","color":"#b4632e"},{"day":2,"start":585,"end":605,"lane":2,"lanes":3,"name":"Side project","color":"#385ea1"},{"day":2,"start":645,"end":660,"lane":0,"lanes":1,"name":"Errands","color":"#727b88"},{"day":2,"start":720,"end":765,"lane":0,"lanes":1,"name":"Lunch break","color":"#32808a"},{"day":2,"start":945,"end":1020,"lane":0,"lanes":1,"name":"Strength training","color":"#8a54a2"},{"day":3,"start":555,"end":660,"lane":0,"lanes":3,"name":"University","color":"#b4632e"},{"day":3,"start":570,"end":585,"lane":1,"lanes":3,"name":"Reading","color":"#a2496e"},{"day":3,"start":575,"end":625,"lane":2,"lanes":3,"name":"Side project","color":"#385ea1"},{"day":3,"start":720,"end":765,"lane":0,"lanes":1,"name":"Lunch break","color":"#32808a"},{"day":3,"start":825,"end":930,"lane":0,"lanes":1,"name":"Deep study","color":"#347660"},{"day":3,"start":975,"end":1020,"lane":0,"lanes":1,"name":"Reading","color":"#a2496e"},{"day":4,"start":525,"end":615,"lane":0,"lanes":3,"name":"Side project","color":"#385ea1"},{"day":4,"start":545,"end":610,"lane":1,"lanes":3,"name":"University","color":"#b4632e"},{"day":4,"start":555,"end":570,"lane":2,"lanes":3,"name":"Reading","color":"#a2496e"},{"day":4,"start":630,"end":690,"lane":0,"lanes":1,"name":"Deep study","color":"#347660"},{"day":4,"start":795,"end":900,"lane":0,"lanes":1,"name":"University","color":"#b4632e"},{"day":4,"start":960,"end":1020,"lane":0,"lanes":1,"name":"Strength training","color":"#8a54a2"},{"day":4,"start":1410,"end":1440,"lane":0,"lanes":1,"name":"Reading","color":"#a2496e"},{"day":5,"start":0,"end":30,"lane":0,"lanes":1,"name":"Reading","color":"#a2496e"},{"day":5,"start":570,"end":630,"lane":0,"lanes":2,"name":"Strength training","color":"#8a54a2"},{"day":5,"start":585,"end":610,"lane":1,"lanes":2,"name":"Errands","color":"#727b88"},{"day":5,"start":675,"end":720,"lane":0,"lanes":1,"name":"Errands","color":"#727b88"},{"day":5,"start":840,"end":930,"lane":0,"lanes":1,"name":"Reading","color":"#a2496e"},{"day":6,"start":600,"end":690,"lane":0,"lanes":1,"name":"Reading","color":"#a2496e"},{"day":6,"start":960,"end":1020,"lane":0,"lanes":1,"name":"Weekly review","color":"#68733a"}]};
+  const hours = Array.from({length: 24}, (_, hour) => hour);
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const time = minute => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+
+  function occupiedMinutes(segments) {
+    const minutes = new Uint8Array(7 * 1440);
+    for (const {day, start, end} of segments) minutes.fill(1, day * 1440 + start, day * 1440 + end);
+    return hours.map(hour => days.reduce((total, _, day) => {
+      const start = day * 1440 + hour * 60;
+      return total + minutes.subarray(start, start + 60).reduce((sum, occupied) => sum + occupied, 0);
+    }, 0));
+  }
+
+  function activeRange(occupied) {
+    const target = occupied.reduce((sum, value) => sum + value, 0) * 0.85;
+    if (!target) return null;
+    for (let length = 1; length <= 24; length++) {
+      let best = null;
+      for (let start = 0; start + length <= 24; start++) {
+        const total = occupied.slice(start, start + length).reduce((sum, value) => sum + value, 0);
+        if (total >= target && total > (best?.total ?? -1)) best = {start, end: start + length, total};
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  function scale(profile) {
+    const mean = profile.reduce((sum, value) => sum + value, 0) / 24;
+    const min = Math.min(...profile), max = Math.max(...profile);
+    const strength = min === max ? 0 : Math.min(0.28 / (mean - min), 0.30 / (max - mean));
+    const factors = profile.map(value => 1 + strength * (value - mean));
+    const offsets = [0];
+    for (const factor of factors) offsets.push(offsets.at(-1) + factor);
+    const y = minute => {
+      const hour = Math.min(23, Math.floor(minute / 60));
+      return (offsets[hour] + (minute / 60 - hour) * factors[hour]) * 100 / 24;
+    };
+    return {factors, y};
+  }
+
+  function draw(target, geometry, segments, range) {
+    const headers = document.createElement('div');
+    headers.className = 'headers';
+    for (const name of ['', ...days]) {
+      const label = document.createElement('span');
+      label.textContent = name;
+      headers.append(label);
+    }
+    const grid = document.createElement('div');
+    grid.className = 'week-grid';
+    const place = (element, minute, end) => {
+      element.style.top = `${geometry.y(minute)}%`;
+      if (end !== undefined) element.style.height = `${geometry.y(end) - geometry.y(minute)}%`;
+    };
+    if (range) {
+      const band = document.createElement('div');
+      band.className = 'focus-range';
+      place(band, range.start * 60, range.end * 60);
+      grid.append(band);
+    }
+    for (const hour of hours) {
+      const line = document.createElement('div');
+      line.className = 'time-rule';
+      place(line, hour * 60);
+      grid.append(line);
+      if (hour % 4 === 0) {
+        const label = document.createElement('span');
+        label.className = 'time-label';
+        label.textContent = time(hour * 60);
+        if (hour === 0) label.style.transform = 'none';
+        place(label, hour * 60);
+        grid.append(label);
+      }
+    }
+    const last = document.createElement('span');
+    last.className = 'time-label';
+    last.textContent = '24:00';
+    last.style.bottom = '0';
+    last.style.transform = 'none';
+    grid.append(last);
+
+    const layer = document.createElement('div');
+    layer.className = 'days-layer';
+    const columns = days.map(() => {
+      const column = document.createElement('div');
+      column.className = 'day-column';
+      layer.append(column);
+      return column;
+    });
+    for (const {day, start, end, name, color, lane, lanes} of segments) {
+      const block = document.createElement('div');
+      block.className = 'sample-block';
+      block.setAttribute('role', 'img');
+      const label = `${days[day]} · ${time(start)}–${time(end)} · ${name}`;
+      block.setAttribute('aria-label', label);
+      block.setAttribute('data-tooltip', label);
+      block.style.setProperty('--activity', color);
+      block.style.left = `calc(${lane * 100 / lanes}% + 1px)`;
+      block.style.width = `calc(${100 / lanes}% - 2px)`;
+      place(block, start, end);
+      columns[day].append(block);
+    }
+    grid.append(layer);
+    target.replaceChildren(headers, grid);
+  }
+
+  function render() {
+    const segments = sample.value === 'empty' ? [] : data[sample.value];
+    const occupied = occupiedMinutes(data.ordinary);
+    const range = activeRange(occupied);
+    const weights = [1, 2, 3, 2, 1];
+    const profiles = {
+      equal: hours.map(() => 1),
+      row: hours.map(hour => weights.reduce((sum, weight, index) => sum + weight * (occupied[hour + index - 2] ?? 0), 0)),
+      range: hours.map(hour => {
+        if (!range) return 1;
+        const distance = Math.max(0, range.start - (hour + 0.5), hour + 0.5 - range.end);
+        const taper = Math.max(0, 1 - distance / 2);
+        return taper * taper * (3 - 2 * taper);
+      }),
+    };
+    for (const view of views) {
+      const model = view.dataset.model;
+      const geometry = scale(profiles[model]);
+      const percent = factor => `${Math.round(factor * 100)}%`;
+      const heights = `${percent(Math.min(...geometry.factors))}–${percent(Math.max(...geometry.factors))} hour height`;
+      view.querySelector('p').textContent = model === 'equal' ? '100% hour height' :
+        model === 'range' && range ? `${time(range.start * 60)}–${time(range.end * 60)} active range` : heights;
+      draw(view.querySelector('.week-preview'), geometry, segments, model === 'range' ? range : null);
+    }
+    status.textContent = range ? `Active range ${time(range.start * 60)} to ${time(range.end * 60)}` : 'Equal hours';
+  }
+
+  sample.addEventListener('change', render);
+  render();
+})();
+</script>
