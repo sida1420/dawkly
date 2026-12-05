@@ -4,6 +4,13 @@ use std::{
     path::Path,
     sync::Mutex,
 };
+use tauri::{AppHandle, Manager};
+
+pub fn record(app: &AppHandle, message: std::fmt::Arguments<'_>) {
+    if let Some(log) = app.try_state::<SpikeLog>() {
+        log.record(message);
+    }
+}
 
 pub struct SpikeLog(Option<Mutex<File>>);
 

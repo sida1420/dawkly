@@ -7,8 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "node --test",
+    "check": "svelte-check --tsconfig ./tsconfig.json --config ./vite.config.js",
+    "test": "node --experimental-strip-types --test \"tests/**/*.test.mjs\"",
     "tauri": "tauri"
   },
   "devDependencies": {

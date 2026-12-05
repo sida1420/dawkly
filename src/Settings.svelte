@@ -37,7 +37,10 @@
   let importing = $state(false);
   let importStatus = $state('');
   let importError = $state('');
-  let activityMatches = $derived(rankActivityMatches(activities, search, activityScores, showArchived ? 'all' : 'hide'));
+  let activityMatches = $derived(
+    rankActivityMatches(activities, search, activityScores, showArchived ? 'all' : 'hide')
+      .sort((a, b) => Number(!!a.activity.archived) - Number(!!b.activity.archived)),
+  );
 
   onMount(() => {
     // Dismiss help before Escape reaches the settings navigation shortcut.
@@ -167,7 +170,7 @@
       </div>
     </section>
 
-    <section class="setting-section setting-help-anchor help-above" aria-labelledby="context-menu-title">
+    <section class="setting-section" aria-labelledby="context-menu-title">
       <div class="section-heading">
         <h2 id="context-menu-title">Right-click menu</h2>
         <button class="button" type="button" aria-label="Reset right-click menu" disabled={!preferences.hiddenBlockActions.length}
@@ -176,13 +179,12 @@
       <div class="settings-panel context-menu-settings" role="group" aria-labelledby="context-menu-title">
         {#each optionalBlockActions as action (action.id)}
           <label>
-            <input type="checkbox" checked={!preferences.hiddenBlockActions.includes(action.id)} aria-describedby={`${helpId}-menu`}
+            <input type="checkbox" checked={!preferences.hiddenBlockActions.includes(action.id)}
               onchange={(event) => setMenuVisibility(action.id, event.currentTarget.checked)} />
             {action.label}
           </label>
         {/each}
       </div>
-      <span class="setting-tooltip" role="tooltip" id={`${helpId}-menu`}>Unchecked items move to More actions in the block’s right-click menu.</span>
     </section>
 
     <section class="setting-section activity-library" aria-labelledby="activity-title">
@@ -200,10 +202,11 @@
           <label><input type="checkbox" bind:checked={showArchived} /> Show archived</label>
         </div>
         {#each activityMatches as { activity } (activity.id)}
-          <div class="setting-row activity-row">
+          <div class="setting-row activity-row" class:archived={activity.archived}>
             <span class="swatch" style:background={activity.color} aria-hidden="true"></span>
             <div class="activity-name">
-              <span>{activity.name}{activity.archived ? ' (archived)' : ''}</span>
+              <span>{activity.name}</span>
+              {#if activity.archived}<span class="sr-only">Archived</span>{/if}
               <small>{activityReminders(activity)}</small>
             </div>
             <button class="button" type="button" aria-label={`Edit ${activity.name}`} onclick={() => edit(activity)}>Edit</button>

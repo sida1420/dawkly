@@ -12,6 +12,7 @@
     "allow-window-caption-appearance",
     "allow-presentation",
     "allow-timetable-ready",
-    "allow-timetable-suspended"
+    "allow-timetable-suspended",
+    "allow-sync-tray-schedule"
   ]
 }

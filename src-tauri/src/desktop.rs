@@ -2,25 +2,23 @@ use std::{sync::Mutex, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem},
-    tray::TrayIconBuilder,
     AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window,
     WindowEvent,
 };
 
-use crate::{
-    arm_reminder, cancel_reminder,
-    close_policy::{CloseAction, ClosePolicy, Destruction},
-    reminder::Delivery,
-    spike_log::SpikeLog,
-};
+use crate::{reminder, spike_log::record};
+pub use lifecycle::ClosePolicy;
+use lifecycle::Lifecycle;
+use tray::popup;
 
 const MAIN: &str = "main";
-const TRAY: &str = "dawkly-tray";
 const PRESENTATION_EVENT: &str = "dawkly://presentation-changed";
+const SUSPEND_TIMEOUT: Duration = Duration::from_millis(250);
 
+mod lifecycle;
 #[cfg(windows)]
 mod native_frame;
+pub(crate) mod tray;
 
 #[derive(Clone, Copy, Default, Serialize)]
 pub struct Presentation {
@@ -34,80 +32,19 @@ struct Desktop {
     lifecycle: Mutex<Lifecycle>,
 }
 
-#[derive(Default)]
-struct Lifecycle {
-    presentation: Presentation,
-    ready: bool,
-    pending_close: Option<CloseAction>,
-    destruction: Destruction,
-    creating: bool,
-    reopen_requested: bool,
-    exiting: bool,
-}
-
-impl Lifecycle {
-    fn next_presentation(&mut self, active: bool) -> Presentation {
-        self.presentation.id += 1;
-        self.presentation.active = active;
-        self.ready = false;
-        self.presentation
-    }
-}
-
 pub fn setup(app: &AppHandle, policy: ClosePolicy, no_tray: bool) -> tauri::Result<()> {
     app.manage(Desktop {
         policy,
         lifecycle: Mutex::default(),
     });
+    app.manage(Mutex::new(popup::TrayPopup::default()));
     if no_tray {
         record(app, format_args!("tray_disabled"));
-    } else if let Err(error) = create_tray(app) {
+    } else if let Err(error) = tray::install(app) {
         record(app, format_args!("tray_unavailable error={error}"));
     }
     record(app, format_args!("startup policy={policy:?}"));
     open_or_focus(app, "startup")
-}
-
-fn create_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open Dawkly", true, None::<&str>)?;
-    let reminder = MenuItem::with_id(
-        app,
-        "reminder",
-        "Test reminder in 10 seconds",
-        true,
-        None::<&str>,
-    )?;
-    let toast = MenuItem::with_id(
-        app,
-        "toast",
-        "Test toast only in 10 seconds",
-        true,
-        None::<&str>,
-    )?;
-    let wav = MenuItem::with_id(
-        app,
-        "wav",
-        "Test WAV only in 10 seconds",
-        true,
-        None::<&str>,
-    )?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &separator, &reminder, &toast, &wav, &quit])?;
-    TrayIconBuilder::with_id(TRAY)
-        .icon(app.default_window_icon().expect("bundled app icon").clone())
-        .tooltip("Dawkly")
-        .menu(&menu)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => queue_open(app, "tray"),
-            "reminder" => arm_reminder(app, Delivery::Both),
-            "toast" => arm_reminder(app, Delivery::Toast),
-            "wav" => arm_reminder(app, Delivery::Wav),
-            "quit" => quit_app(app),
-            _ => {}
-        })
-        .build(app)?;
-    Ok(())
 }
 
 pub fn queue_open(app: &AppHandle, origin: &'static str) {
@@ -132,15 +69,8 @@ pub fn queue_open(app: &AppHandle, origin: &'static str) {
 
 fn open_or_focus(app: &AppHandle, origin: &'static str) -> tauri::Result<()> {
     let desktop = app.state::<Desktop>();
-    {
-        let mut lifecycle = desktop.lifecycle.lock().unwrap();
-        if lifecycle.exiting || lifecycle.creating {
-            return Ok(());
-        }
-        if lifecycle.pending_close.is_some() || lifecycle.destruction.is_pending() {
-            lifecycle.reopen_requested = true;
-            return Ok(());
-        }
+    if !desktop.lifecycle.lock().unwrap().can_open_now() {
+        return Ok(());
     }
 
     let window = app.get_webview_window(MAIN);
@@ -149,7 +79,9 @@ fn open_or_focus(app: &AppHandle, origin: &'static str) -> tauri::Result<()> {
             && !window.is_minimized()?
             && desktop.lifecycle.lock().unwrap().presentation.active
         {
-            return window.set_focus();
+            let focused = window.set_focus();
+            popup::dismiss(app);
+            return focused;
         }
     }
 
@@ -189,10 +121,15 @@ fn open_or_focus(app: &AppHandle, origin: &'static str) -> tauri::Result<()> {
         let presentation = desktop.lifecycle.lock().unwrap().presentation;
         window.emit(PRESENTATION_EVENT, presentation)?;
     }
+    popup::dismiss(app);
     Ok(())
 }
 
 pub fn window_event(window: &Window, event: &WindowEvent) {
+    if window.label() == popup::LABEL {
+        popup::window_event(window, event);
+        return;
+    }
     if window.label() != MAIN {
         return;
     }
@@ -204,16 +141,27 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
                 return;
             }
             api.prevent_close();
+            #[cfg(windows)]
+            if window
+                .hwnd()
+                .is_ok_and(|hwnd| native_frame::take_shift_close(hwnd.0))
+            {
+                quit_app(app);
+                return;
+            }
             request_close(window, &desktop);
         }
         WindowEvent::Destroyed => {
-            desktop
+            let another_window = popup::stays_open(app);
+            let reopen = desktop
                 .lifecycle
                 .lock()
                 .unwrap()
-                .destruction
-                .observe_window_destroyed();
+                .observe_destroy(another_window);
             record(app, format_args!("window_destroyed"));
+            if reopen {
+                queue_open(app, "destroy-settled");
+            }
         }
         _ => {}
     }
@@ -221,20 +169,15 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
 
 fn request_close(window: &Window, desktop: &Desktop) {
     let app = window.app_handle();
-    let action = desktop.policy.action(tray_is_reachable(app));
-    if action == CloseAction::Minimize {
+    if !tray::is_reachable(app) {
         let result = window.minimize();
         record(app, format_args!("taskbar_fallback result={result:?}"));
         return;
     }
 
-    let presentation = {
-        let mut lifecycle = desktop.lifecycle.lock().unwrap();
-        if !lifecycle.presentation.active || lifecycle.pending_close.is_some() {
-            return;
-        }
-        lifecycle.pending_close = Some(action);
-        lifecycle.next_presentation(false)
+    let action = desktop.policy;
+    let Some(presentation) = desktop.lifecycle.lock().unwrap().begin_close(action) else {
+        return;
     };
     record(
         app,
@@ -249,63 +192,31 @@ fn request_close(window: &Window, desktop: &Desktop) {
 
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep(SUSPEND_TIMEOUT).await;
         let owned = handle.clone();
         let _ = handle.run_on_main_thread(move || finish_close(&owned, presentation.id, None));
     });
 }
 
-fn tray_is_reachable(app: &AppHandle) -> bool {
-    let Some(tray) = app.tray_by_id(TRAY) else {
-        return false;
-    };
-    // On Windows the handle can still exist while Explorer is recreating its taskbar.
-    #[cfg(windows)]
-    {
-        matches!(tray.rect(), Ok(Some(_)))
-    }
-
-    #[cfg(not(windows))]
-    {
-        drop(tray);
-        true
-    }
-}
-
 fn finish_close(app: &AppHandle, id: u32, clock_ticks: Option<u32>) {
     let desktop = app.state::<Desktop>();
-    let action = {
-        let mut lifecycle = desktop.lifecycle.lock().unwrap();
-        if lifecycle.exiting || lifecycle.presentation.id != id {
-            return;
-        }
-        let Some(action) = lifecycle.pending_close.take() else {
-            return;
-        };
-        if action == CloseAction::Destroy {
-            lifecycle.destruction.begin();
-        }
-        action
+    let Some(action) = desktop.lifecycle.lock().unwrap().take_close(id) else {
+        return;
     };
     match clock_ticks {
         Some(ticks) => record(app, format_args!("suspended id={id} clock_ticks={ticks}")),
         None => record(app, format_args!("suspend_timeout id={id}")),
     }
     let result = app.get_webview_window(MAIN).map(|window| match action {
-        CloseAction::Hide => window.hide(),
-        CloseAction::Destroy => window.destroy(),
-        CloseAction::Minimize => window.minimize(),
+        ClosePolicy::Hide => window.hide(),
+        ClosePolicy::Destroy => window.destroy(),
     });
     record(
         app,
         format_args!("close_action id={id} action={action:?} result={result:?}"),
     );
-    if action != CloseAction::Destroy || !matches!(result, Some(Ok(()))) {
-        let reopen = {
-            let mut lifecycle = desktop.lifecycle.lock().unwrap();
-            lifecycle.destruction = Destruction::Idle;
-            std::mem::take(&mut lifecycle.reopen_requested)
-        };
+    if action != ClosePolicy::Destroy || !matches!(result, Some(Ok(()))) {
+        let reopen = desktop.lifecycle.lock().unwrap().settle_close();
         if reopen || !matches!(result, Some(Ok(()))) {
             queue_open(app, "close-settled");
         }
@@ -316,10 +227,13 @@ pub fn retain_after_window_destroy(app: &AppHandle) -> bool {
     let desktop = app.state::<Desktop>();
     let reopen = {
         let mut lifecycle = desktop.lifecycle.lock().unwrap();
-        if lifecycle.exiting || !lifecycle.destruction.finish_implicit_exit() {
+        if lifecycle.exiting {
             return false;
         }
-        std::mem::take(&mut lifecycle.reopen_requested)
+        if !lifecycle.retain_after_destroy(popup::take_resident_exit(app)) {
+            return false;
+        }
+        lifecycle.take_reopen()
     };
     record(app, format_args!("retained_after_destroy"));
     if reopen {
@@ -330,28 +244,17 @@ pub fn retain_after_window_destroy(app: &AppHandle) -> bool {
 
 pub fn stop(app: &AppHandle) {
     if let Some(desktop) = app.try_state::<Desktop>() {
-        let mut lifecycle = desktop.lifecycle.lock().unwrap();
-        if lifecycle.exiting {
+        if !desktop.lifecycle.lock().unwrap().stop() {
             return;
         }
-        lifecycle.exiting = true;
-        lifecycle.pending_close = None;
-        lifecycle.destruction = Destruction::Idle;
-        lifecycle.reopen_requested = false;
     }
-    cancel_reminder(app);
+    reminder::cancel(app);
     record(app, format_args!("exit"));
 }
 
 fn quit_app(app: &AppHandle) {
     stop(app);
     app.exit(0);
-}
-
-fn record(app: &AppHandle, message: std::fmt::Arguments<'_>) {
-    if let Some(log) = app.try_state::<SpikeLog>() {
-        log.record(message);
-    }
 }
 
 fn check_main(window: &WebviewWindow) -> Result<(), String> {
@@ -370,7 +273,7 @@ pub enum WindowAction {
 }
 
 #[tauri::command]
-pub fn window_action(window: WebviewWindow, action: WindowAction) -> Result<(), String> {
+pub async fn window_action(window: WebviewWindow, action: WindowAction) -> Result<(), String> {
     check_main(&window)?;
     match action {
         WindowAction::Quit => {
@@ -426,18 +329,10 @@ pub fn timetable_ready(
 ) -> Result<(), String> {
     check_main(&window)?;
     let desktop = window.state::<Desktop>();
-    let mut lifecycle = desktop.lifecycle.lock().unwrap();
-    if lifecycle.exiting
-        || lifecycle.ready
-        || !lifecycle.presentation.active
-        || lifecycle.presentation.id != id
-    {
-        drop(lifecycle);
+    if !desktop.lifecycle.lock().unwrap().mark_ready(id) {
         record(window.app_handle(), format_args!("ready_ignored id={id}"));
         return Ok(());
     }
-    lifecycle.ready = true;
-    drop(lifecycle);
     record(
         window.app_handle(),
         format_args!("ready id={id} clock_ticks={clock_ticks} settings={settings}"),
@@ -446,7 +341,11 @@ pub fn timetable_ready(
 }
 
 #[tauri::command]
-pub fn timetable_suspended(window: WebviewWindow, id: u32, clock_ticks: u32) -> Result<(), String> {
+pub async fn timetable_suspended(
+    window: WebviewWindow,
+    id: u32,
+    clock_ticks: u32,
+) -> Result<(), String> {
     check_main(&window)?;
     let app = window.app_handle().clone();
     window

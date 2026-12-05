@@ -12,8 +12,8 @@ use windows_sys::{
         },
         UI::{
             Input::KeyboardAndMouse::{
-                GetActiveWindow, GetFocus, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
-                TME_NONCLIENT, TRACKMOUSEEVENT,
+                GetActiveWindow, GetFocus, GetKeyState, ReleaseCapture, SetCapture,
+                TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, VK_SHIFT,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
@@ -31,7 +31,7 @@ use windows_sys::{
     },
 };
 
-use super::pixels;
+use super::{pixels, post_shift_close};
 
 mod accessibility;
 
@@ -271,7 +271,11 @@ impl Frame {
                     ReleaseCapture();
                     self.repaint();
                     if let Some(hit) = hovered.filter(|_| pressed == hovered) {
-                        invoke(root, hit);
+                        if hit == HTCLOSE && GetKeyState(VK_SHIFT as i32) < 0 {
+                            post_shift_close(root);
+                        } else {
+                            invoke(root, hit);
+                        }
                     }
                 }
                 return Some(0);

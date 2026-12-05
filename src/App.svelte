@@ -17,6 +17,7 @@
   import { activityChoiceLimit, activityPopularity, type ActivityChoice } from './activityLearning';
   import { loadActivityChoices, loadTimelineView, storeActivityChoices, storeTimelineView, type TimelineView } from './browserStorage';
   import { isDesktop, setCaptionAppearance, timetableReady, timetableSuspended, watchPresentation, windowAction } from './desktop';
+  import { syncTraySchedule } from './tray/desktop';
 
   type Point = { x: number; y: number };
   type MenuCommand = { label: string; shortcut?: string; run: () => void; danger?: boolean; disabled?: boolean };
@@ -136,6 +137,18 @@
     now = date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60;
   }
 
+  let trayBlocks = $derived.by(() => {
+    if (!isDesktop) return [];
+    return schedule.blocks.map(({ start, end, color, activityId }) => ({
+      start, end, color, name: activitiesById.get(activityId)?.name ?? 'Activity',
+    }));
+  });
+
+  $effect(() => {
+    if (!isDesktop) return;
+    void syncTraySchedule({ blocks: trayBlocks, clock: preferences.clock, theme: preferences.theme }).catch(console.error);
+  });
+
   $effect(() => {
     if (!nativeCaption) return;
     const theme = preferences.theme;
@@ -219,11 +232,6 @@
       void audio?.close();
     };
   });
-
-  function actOnWindow(action: Parameters<typeof windowAction>[0]) {
-    saveTimelineView();
-    void windowAction(action).catch(console.error);
-  }
 
   function desktopContextMenu(event: MouseEvent) {
     if (!isDesktop || event.defaultPrevented) return;
@@ -855,7 +863,8 @@
 <svelte:window oncontextmenu={desktopContextMenu} onkeydown={(event) => {
   if (isDesktop && event.ctrlKey && event.shiftKey && event.code === 'KeyQ') {
     event.preventDefault();
-    actOnWindow('quit');
+    saveTimelineView();
+    void windowAction('quit').catch(console.error);
   } else keyboard(event);
 }} onresize={() => closePopup()} onpagehide={saveTimelineView} onblur={() => { if (menu) closePopup(); }} onpointerdown={(event) => {
   if ((menu || draft || plannedTimePoint) && !(event.target as HTMLElement).closest('[data-popup], [data-popup-trigger]')) closePopup();
@@ -881,7 +890,7 @@
   {/each}
 {/snippet}
 
-<div class="app-shell" class:desktop={isDesktop} data-theme={preferences.theme} bind:this={shell}>
+<div class="app-shell" data-theme={preferences.theme} bind:this={shell}>
   <header class="app-bar" class:settings-open={settings} class:native-caption={nativeCaption} aria-label="Timetable controls"
     style:--native-caption-height={nativeCaptionHeight === null ? undefined : `${nativeCaptionHeight}px`}
     data-tauri-drag-region={nativeCaption ? '' : undefined}>
@@ -898,14 +907,9 @@
         <button type="button" class="menu-bar-button" disabled>Help</button>
       </div>
     {/if}
-    <div class="toolbar-group toolbar-right" role="group" aria-label="Timetable and window controls">
+    <div class="toolbar-group toolbar-right" role="group" aria-label="Timetable options">
       <button type="button" class="menu-bar-button" aria-label="Planned time" title="Planned time" aria-haspopup="dialog" aria-expanded={!!plannedTimePoint} disabled={settings} data-popup-trigger bind:this={plannedTimeButton} onclick={openPlannedTime}><span class="stats-glyph" aria-hidden="true"><i></i><i></i><i></i></span></button>
       <button type="button" class="menu-bar-button settings-button" aria-label="Settings" title="Settings" aria-pressed={settings} bind:this={settingsButton} onclick={() => settings ? leaveSettings() : openSettings()}>⚙</button>
-      {#if !isDesktop}
-        <button type="button" class="menu-bar-button" aria-label="Minimize" title="Minimize · desktop only" disabled><span class="window-minimize" aria-hidden="true"></span></button>
-        <button type="button" class="menu-bar-button" aria-label="Maximize" title="Maximize · desktop only" disabled><span class="window-maximize" aria-hidden="true"></span></button>
-        <button type="button" class="menu-bar-button window-close" aria-label="Exit" title="Exit · desktop only" disabled><span aria-hidden="true">×</span></button>
-      {/if}
     </div>
   </header>
 
