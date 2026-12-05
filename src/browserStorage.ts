@@ -2,6 +2,7 @@ import { decodeActivityChoices, type ActivityChoice } from './activityLearning';
 import { DAY } from './calendar';
 import { activeRangeRatios, defaultPreferences, zoomLevels, type Preferences } from './preferences';
 
+// Keep the original keys so the Dawkly rename preserves saved state.
 const timelineKey = 'dawly.timeline-view.v1';
 const choicesKey = 'dawly.activity-choices.v1';
 

@@ -112,6 +112,21 @@
     clearHover();
   }
 
+  export function horizontalScroll() {
+    return viewport.scrollLeft;
+  }
+
+  export async function restoreViewport(minute: number, left: number) {
+    // Wait for the grid to be shown, then measure before using its time scale.
+    // The client-size bindings may still reflect the hidden grid at this point.
+    await tick();
+    viewHeight = viewport.clientHeight;
+    headerHeight = dayHeading.offsetHeight;
+    await tick();
+    scrollToMinute(minute);
+    viewport.scrollLeft = left;
+  }
+
   function zoomWheel(event: WheelEvent) {
     if (!event.ctrlKey || !event.deltaY) return;
     event.preventDefault();
@@ -258,7 +273,7 @@
 
 <svelte:window onpointermove={move} onpointerup={release} onpointercancel={cancelGesture} onblur={cancelGesture} onresize={handleResize} />
 
-<div class="calendar-scroll" class:zoomed={zoom > 1} bind:this={viewport} bind:clientHeight={viewHeight} tabindex="-1" role="region" aria-label="Weekly timetable" onlostpointercapture={cancelGesture} onscroll={handleScroll}
+<div class="calendar-scroll" class:clock-12={clock === '12'} class:zoomed={zoom > 1} bind:this={viewport} bind:clientHeight={viewHeight} tabindex="-1" role="region" aria-label="Weekly timetable" onlostpointercapture={cancelGesture} onscroll={handleScroll}
   style:--day-height="{bodyHeight}px" style:--resize-grip-height="{resizeGripHeight}px">
   <div class="calendar-sheet">
     <div class="day-head" bind:this={dayHeading} bind:offsetHeight={headerHeight}>

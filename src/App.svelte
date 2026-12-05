@@ -16,6 +16,7 @@
   import { exampleSchedule, palette } from './fixtures';
   import { activityChoiceLimit, activityPopularity, type ActivityChoice } from './activityLearning';
   import { loadActivityChoices, loadTimelineView, storeActivityChoices, storeTimelineView, type TimelineView } from './browserStorage';
+  import { isDesktop, setCaptionAppearance, timetableReady, timetableSuspended, watchPresentation, windowAction } from './desktop';
 
   type Point = { x: number; y: number };
   type MenuCommand = { label: string; shortcut?: string; run: () => void; danger?: boolean; disabled?: boolean };
@@ -45,6 +46,9 @@
   let expandedHours = $state.raw<Interval>();
   let rangeWeek: number | undefined;
   let settings = $state(false);
+  let nativeCaptionHeight = $state<number | null>(null);
+  let nativeCaption = $derived(nativeCaptionHeight !== null);
+  let shell: HTMLDivElement;
   let zoomIndex = $state(zoomLevels.indexOf(initialView.zoom));
   let zoom = $derived(zoomLevels[zoomIndex]);
   let lastSavedView: TimelineView | undefined;
@@ -68,6 +72,7 @@
   let announcement = $state('');
   let grid: ReturnType<typeof WeekGrid>;
   let settingsReturnMinute = DAY / 2;
+  let settingsReturnLeft = 0;
   let previousWeekButton = $state<HTMLButtonElement>();
   let settingsButton: HTMLButtonElement;
   let plannedTimeButton = $state<HTMLButtonElement>();
@@ -131,18 +136,104 @@
     now = date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60;
   }
 
+  $effect(() => {
+    if (!nativeCaption) return;
+    const theme = preferences.theme;
+    const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+    const syncCaption = () => {
+      void setCaptionAppearance(shell, theme)?.catch(console.error);
+    };
+    syncCaption();
+    if (theme === 'system') systemDark.addEventListener('change', syncCaption);
+    return () => systemDark.removeEventListener('change', syncCaption);
+  });
+
   onMount(() => {
     if (adaptiveSuggestions) activityChoices = loadActivityChoices();
     updateClock();
     refreshActiveRange();
-    const timer = window.setInterval(updateClock, 30_000);
-    return () => {
+    let timer: number | undefined;
+    let readyFrame: number | undefined;
+    let clockTicks = 0;
+    let presentationId = 0;
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+
+    function startClock() {
+      updateClock();
+      timer ??= window.setInterval(() => {
+        clockTicks++;
+        updateClock();
+      }, 30_000);
+    }
+
+    function stopVisualCallbacks() {
       window.clearInterval(timer);
+      timer = undefined;
+      if (readyFrame !== undefined) window.cancelAnimationFrame(readyFrame);
+      readyFrame = undefined;
+    }
+
+    if (isDesktop) {
+      void watchPresentation(({ id, active, native_caption_height }) => {
+        if (disposed || id < presentationId) return;
+        nativeCaptionHeight = native_caption_height;
+        if (id === presentationId) return;
+        presentationId = id;
+        stopVisualCallbacks();
+        if (!active) {
+          cancelSubmenuHover();
+          saveTimelineView();
+          void timetableSuspended(id, clockTicks).catch(console.error);
+          return;
+        }
+
+        startClock();
+        void tick().then(() => {
+          if (disposed || id !== presentationId) return;
+          // Give initial layout, scroll restoration and the current-time marker time to paint.
+          readyFrame = requestAnimationFrame(() => {
+            readyFrame = requestAnimationFrame(() => {
+              readyFrame = undefined;
+              const region = document.querySelector(settings ? '.settings-view' : '.calendar-scroll');
+              if (!region?.getBoundingClientRect().height || document.hidden) return;
+              if (!settings && (!region.querySelector('.day-target') || (weekBlocks.length && !region.querySelector('[data-block-id]')))) return;
+              void timetableReady(id, clockTicks, settings).catch(console.error);
+            });
+          });
+        });
+      }).then(cleanup => {
+        if (disposed) cleanup();
+        else unlisten = cleanup;
+      }).catch(console.error);
+    } else {
+      startClock();
+    }
+
+    return () => {
+      disposed = true;
+      stopVisualCallbacks();
+      unlisten?.();
       window.clearTimeout(viewSaveTimer);
       cancelSubmenuHover();
       void audio?.close();
     };
   });
+
+  function actOnWindow(action: Parameters<typeof windowAction>[0]) {
+    saveTimelineView();
+    void windowAction(action).catch(console.error);
+  }
+
+  function desktopContextMenu(event: MouseEvent) {
+    if (!isDesktop || event.defaultPrevented) return;
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest('textarea, input:not([type]), input:is([type="text"], [type="search"], [type="number"]), [contenteditable="true"]')) return;
+    event.preventDefault();
+    if (nativeCaption && target.closest('.app-bar') && !target.closest('button')) {
+      void windowAction('systemMenu').catch(console.error);
+    }
+  }
 
   function activityName(id: string) {
     return activitiesById.get(id)?.name ?? 'Activity';
@@ -630,6 +721,7 @@
 
   function openSettings() {
     settingsReturnMinute = grid.minuteAtViewportFraction();
+    settingsReturnLeft = grid.horizontalScroll();
     saveTimelineView();
     closePopup();
     settings = true;
@@ -640,8 +732,7 @@
     settings = false;
     const aligned = weekOf(week + 3, preferences.firstDay);
     if (aligned !== week) navigate(aligned);
-    await tick();
-    grid.scrollToMinute(settingsReturnMinute);
+    await grid.restoreViewport(settingsReturnMinute, settingsReturnLeft);
     saveTimelineView();
     settingsButton.focus({ preventScroll: true });
   }
@@ -761,7 +852,12 @@
   }
 </script>
 
-<svelte:window onkeydown={keyboard} onresize={() => closePopup()} onpagehide={saveTimelineView} onblur={() => { if (menu) closePopup(); }} onpointerdown={(event) => {
+<svelte:window oncontextmenu={desktopContextMenu} onkeydown={(event) => {
+  if (isDesktop && event.ctrlKey && event.shiftKey && event.code === 'KeyQ') {
+    event.preventDefault();
+    actOnWindow('quit');
+  } else keyboard(event);
+}} onresize={() => closePopup()} onpagehide={saveTimelineView} onblur={() => { if (menu) closePopup(); }} onpointerdown={(event) => {
   if ((menu || draft || plannedTimePoint) && !(event.target as HTMLElement).closest('[data-popup], [data-popup-trigger]')) closePopup();
 }} />
 
@@ -785,8 +881,10 @@
   {/each}
 {/snippet}
 
-<div class="app-shell" data-theme={preferences.theme}>
-  <header class="app-bar" class:settings-open={settings} aria-label="Timetable controls">
+<div class="app-shell" class:desktop={isDesktop} data-theme={preferences.theme} bind:this={shell}>
+  <header class="app-bar" class:settings-open={settings} class:native-caption={nativeCaption} aria-label="Timetable controls"
+    style:--native-caption-height={nativeCaptionHeight === null ? undefined : `${nativeCaptionHeight}px`}
+    data-tauri-drag-region={nativeCaption ? '' : undefined}>
     {#if !settings}
       <div class="toolbar-group toolbar-left" role="group" aria-label="Calendar menu">
         <button type="button" class="menu-bar-button" aria-label="Previous week" title="Previous week" bind:this={previousWeekButton} onclick={() => navigate(week - 7)}><span class="week-chevron" aria-hidden="true"></span></button>
@@ -803,9 +901,11 @@
     <div class="toolbar-group toolbar-right" role="group" aria-label="Timetable and window controls">
       <button type="button" class="menu-bar-button" aria-label="Planned time" title="Planned time" aria-haspopup="dialog" aria-expanded={!!plannedTimePoint} disabled={settings} data-popup-trigger bind:this={plannedTimeButton} onclick={openPlannedTime}><span class="stats-glyph" aria-hidden="true"><i></i><i></i><i></i></span></button>
       <button type="button" class="menu-bar-button settings-button" aria-label="Settings" title="Settings" aria-pressed={settings} bind:this={settingsButton} onclick={() => settings ? leaveSettings() : openSettings()}>⚙</button>
-      <button type="button" class="menu-bar-button" aria-label="Minimize" title="Minimize · desktop only" disabled><span class="window-minimize" aria-hidden="true"></span></button>
-      <button type="button" class="menu-bar-button" aria-label="Maximize" title="Maximize · desktop only" disabled><span class="window-maximize" aria-hidden="true"></span></button>
-      <button type="button" class="menu-bar-button window-close" aria-label="Exit" title="Exit · desktop only" disabled><span aria-hidden="true">×</span></button>
+      {#if !isDesktop}
+        <button type="button" class="menu-bar-button" aria-label="Minimize" title="Minimize · desktop only" disabled><span class="window-minimize" aria-hidden="true"></span></button>
+        <button type="button" class="menu-bar-button" aria-label="Maximize" title="Maximize · desktop only" disabled><span class="window-maximize" aria-hidden="true"></span></button>
+        <button type="button" class="menu-bar-button window-close" aria-label="Exit" title="Exit · desktop only" disabled><span aria-hidden="true">×</span></button>
+      {/if}
     </div>
   </header>
 
