@@ -1,4 +1,4 @@
-use std::{mem::size_of, ptr::null_mut};
+use std::{cell::Cell, mem::size_of, ptr::null_mut};
 
 mod caption;
 pub use caption::HEIGHT as HEIGHT_DIP;
@@ -21,15 +21,35 @@ use windows_sys::Win32::{
             GetCursorPos, GetSystemMenu, GetWindowRect, IsIconic, IsZoomed, PostMessageW,
             SetWindowPos, TrackPopupMenu, HTTOP, HTTOPLEFT, HTTOPRIGHT, NCCALCSIZE_PARAMS,
             SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_DPICHANGED,
-            WM_DWMCOMPOSITIONCHANGED, WM_GETTITLEBARINFOEX, WM_NCACTIVATE, WM_NCCALCSIZE,
-            WM_NCDESTROY, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CLOSE,
+            WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_GETTITLEBARINFOEX, WM_NCACTIVATE,
+            WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_SHOWWINDOW, WM_SIZE,
+            WM_SYSCOMMAND,
         },
     },
 };
 
 const FRAME_ID: usize = 1;
 const TOP_RESIZE: i32 = 4;
+
+thread_local! {
+    static SHIFT_CLOSE: Cell<HWND> = const { Cell::new(null_mut()) };
+}
+
+unsafe fn post_shift_close(root: HWND) {
+    SHIFT_CLOSE.set(root);
+    if PostMessageW(root, WM_CLOSE, 0, 0) == 0 {
+        SHIFT_CLOSE.set(null_mut());
+    }
+}
+
+pub fn take_shift_close(root: HWND) -> bool {
+    if SHIFT_CLOSE.get() != root {
+        return false;
+    }
+    SHIFT_CLOSE.set(null_mut());
+    true
+}
 
 pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
     let root = window.hwnd()?.0 as usize;
@@ -200,6 +220,7 @@ unsafe extern "system" fn frame_proc(
             }
         }
         WM_NCDESTROY => {
+            take_shift_close(root);
             RemoveWindowSubclass(root, Some(frame_proc), id);
             caption::Frame::destroy(frame);
             return DefSubclassProc(root, msg, wparam, lparam);

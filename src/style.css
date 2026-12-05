@@ -87,8 +87,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .toolbar-group { display: grid; grid-template-columns: repeat(5, var(--menu-button-width)); align-items: center; }
 .toolbar-left { grid-column: 1; justify-self: start; }
-.toolbar-right { grid-column: 2; justify-self: end; }
-.desktop .toolbar-right { grid-template-columns: repeat(2, var(--menu-button-width)); }
+.toolbar-right { grid-column: 2; justify-self: end; grid-template-columns: repeat(2, var(--menu-button-width)); }
 .app-bar.settings-open { grid-template-columns: minmax(0, 1fr); }
 .settings-open .toolbar-right { grid-column: 1; }
 .menu-bar-button, .return-slot { width: 100%; height: var(--menu-button-height); }
@@ -113,7 +112,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .week-chevron-next { transform: scaleX(-1); }
 .menu-bar-button.return-week { font-size: 17px; }
-.menu-bar-button.settings-button, .menu-bar-button.window-close { font-size: 16px; line-height: 1; }
+.menu-bar-button.settings-button { font-size: 16px; line-height: 1; }
 .menu-bar-button:disabled { color: var(--menu-disabled-foreground); opacity: 1; }
 .menu-bar-button:is(:hover, :focus-visible):not(:disabled) { color: var(--menu-hover-foreground); }
 .menu-bar-button:is(:active, [aria-expanded='true'], [aria-pressed='true']):not(:disabled) { color: var(--text); }
@@ -130,8 +129,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   background: var(--surface-quiet);
 }
 .menu-bar-button:focus-visible { outline-offset: -2px; }
-.window-minimize { width: 10px; border-top: 1px solid currentColor; }
-.window-maximize { width: 10px; height: 10px; border: 1px solid currentColor; }
 .stats-glyph { display: flex; align-items: end; gap: 2px; height: 13px; padding-bottom: 1px; border-bottom: 1px solid currentColor; }
 .stats-glyph i { width: 2px; height: 4px; background: currentColor; }
 .stats-glyph i:nth-child(2) { height: 7px; }
@@ -477,7 +474,6 @@ input[type='checkbox'], input[type='range'] { accent-color: var(--accent); }
   border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text);
   box-shadow: var(--shadow); font-size: 12px; line-height: 1.45; visibility: hidden;
 }
-.help-above > .setting-tooltip { inset-block-start: auto; inset-block-end: calc(100% - 1px); }
 .setting-help-anchor:not([data-help-dismissed]):has(:focus-visible) > .setting-tooltip {
   visibility: visible; transition: visibility 0s 800ms;
 }
@@ -514,6 +510,8 @@ input[type='checkbox'], input[type='range'] { accent-color: var(--accent); }
 .activity-row { gap: 8px; }
 .activity-name { flex: 1; overflow-wrap: anywhere; }
 .activity-name small { display: block; margin-top: 2px; color: var(--secondary); font-size: 11px; }
+.activity-row.archived .activity-name, .activity-row.archived .activity-name small { color: var(--quiet); }
+.activity-row.archived .swatch { filter: grayscale(1); }
 
 @media (max-width: 565px) {
   .app-bar, .workspace { padding-inline: 8px; }
