@@ -1,4 +1,4 @@
-# Dawly repository instructions
+# Dawkly repository instructions
 
 ## Product direction
 

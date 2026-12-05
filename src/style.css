@@ -31,7 +31,6 @@ button:disabled { cursor: default; opacity: .46; }
   --shadow: 0 12px 36px light-dark(#173b3626, #0009),
     0 2px 4px light-dark(#173b3610, transparent);
   --head-height: 46px;
-  --gutter: 55px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
@@ -69,28 +68,40 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 .app-bar {
   --menu-button-width: clamp(29px, calc((100vw - 24px) / 10), 48px);
+  --menu-button-height: 32px;
+  --menu-top-padding: 5px;
+  --menu-foreground: light-dark(#4c5b60, #b0b0b0);
+  --menu-hover-foreground: light-dark(#293a40, #d5d5d5);
+  --menu-disabled-foreground: light-dark(#788589, #717171);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
-  min-height: 36px;
-  padding: 0 12px;
+  padding: var(--menu-top-padding) 12px 3px;
 }
 
+.app-bar.native-caption {
+  --menu-button-height: var(--native-caption-height);
+  --menu-top-padding: 0px;
+  padding-block-end: 0;
+  padding-inline-end: 156px;
+}
 .toolbar-group { display: grid; grid-template-columns: repeat(5, var(--menu-button-width)); align-items: center; }
 .toolbar-left { grid-column: 1; justify-self: start; }
 .toolbar-right { grid-column: 2; justify-self: end; }
+.desktop .toolbar-right { grid-template-columns: repeat(2, var(--menu-button-width)); }
 .app-bar.settings-open { grid-template-columns: minmax(0, 1fr); }
 .settings-open .toolbar-right { grid-column: 1; }
-.menu-bar-button, .return-slot { width: 100%; height: 32px; }
+.menu-bar-button, .return-slot { width: 100%; height: var(--menu-button-height); }
 .menu-bar-button {
   position: relative;
   isolation: isolate;
   display: inline-grid;
   place-items: center;
-  padding: 0;
+  padding: 2px 4px;
   border: 0;
   border-radius: 2px;
   background: transparent;
+  color: var(--menu-foreground);
   font-size: 13px;
   font-weight: 500;
 }
@@ -103,7 +114,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .week-chevron-next { transform: scaleX(-1); }
 .menu-bar-button.return-week { font-size: 17px; }
 .menu-bar-button.settings-button, .menu-bar-button.window-close { font-size: 16px; line-height: 1; }
-.menu-bar-button:disabled { color: var(--quiet); opacity: 1; }
+.menu-bar-button:disabled { color: var(--menu-disabled-foreground); opacity: 1; }
+.menu-bar-button:is(:hover, :focus-visible):not(:disabled) { color: var(--menu-hover-foreground); }
+.menu-bar-button:is(:active, [aria-expanded='true'], [aria-pressed='true']):not(:disabled) { color: var(--text); }
 .menu-bar-button::before {
   content: '';
   position: absolute;
@@ -112,7 +125,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   border-radius: 4px;
   pointer-events: none;
 }
-.menu-bar-button:hover:not(:disabled)::before, .menu-bar-button[aria-expanded='true']::before, .menu-bar-button[aria-pressed='true']::before {
+.native-caption .menu-bar-button::before { inset-block: 6px; }
+.menu-bar-button:is(:hover, :active, [aria-expanded='true'], [aria-pressed='true']):not(:disabled)::before {
   background: var(--surface-quiet);
 }
 .menu-bar-button:focus-visible { outline-offset: -2px; }
@@ -168,7 +182,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px 12px;
+  padding: 0 12px 8px;
 }
 
 .grid-frame {
@@ -181,7 +195,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   background: var(--surface);
   box-shadow: 0 1px 3px #143d3510;
 }
-.calendar-scroll { width: 100%; overflow-x: auto; overflow-y: hidden; overflow-anchor: none; scrollbar-color: var(--line) var(--surface-quiet); scrollbar-width: thin; }
+.calendar-scroll { --gutter: 55px; width: 100%; overflow-x: auto; overflow-y: hidden; overflow-anchor: none; scrollbar-color: var(--line) var(--surface-quiet); scrollbar-width: thin; }
+.calendar-scroll.clock-12 { --gutter: 74px; }
 .calendar-scroll.zoomed { overflow-y: auto; }
 .calendar-scroll:focus { outline: none; }
 .calendar-sheet { min-width: 680px; }
