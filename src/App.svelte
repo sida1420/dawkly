@@ -54,7 +54,8 @@
   let zoom = $derived(zoomLevels[zoomIndex]);
   let lastSavedView: TimelineView | undefined;
   let viewSaveTimer: number | undefined;
-  let selected = $state<string | null>(null);
+  let selectedIds = $state.raw<ReadonlySet<string>>(new Set());
+  let selectionFocus = $derived(selectedIds.values().next().value ?? null);
   let pasteTarget = $state<number | null>(null);
   let clipboard = $state.raw<Block>();
   let draftRequest = $state<Interval | number>();
@@ -271,6 +272,7 @@
     undoStack = undoStack.slice(0, -1);
     redoStack = [...redoStack, { ...entry, schedule }];
     schedule = entry.schedule;
+    pruneSelection();
     updateActivityChoices(entry.activityChoice, true);
     announcement = `Undid: ${entry.label}`;
   }
@@ -281,6 +283,7 @@
     redoStack = redoStack.slice(0, -1);
     undoStack = [...undoStack, { ...entry, schedule }];
     schedule = entry.schedule;
+    pruneSelection();
     updateActivityChoices(entry.activityChoice);
     announcement = `Redid: ${entry.label}`;
   }
@@ -298,17 +301,17 @@
     if (restoreFocus) {
       if (wasPlannedTime) plannedTimeButton?.focus({ preventScroll: true });
       else if (trigger) trigger.focus({ preventScroll: true });
-      else grid?.focusBlock(selected);
+      else grid?.focusBlock(selectionFocus);
     }
   }
 
   function navigate(target: number) {
+    grid?.cancelGesture();
     closePopup();
     if (!settings && rangeWeek !== currentWeek) refreshActiveRange();
     week = weekOf(target, preferences.firstDay);
     announcement = weekLabel(week);
-    selected = null;
-    pasteTarget = null;
+    selectBlock(null);
     planning = false;
   }
 
@@ -382,14 +385,26 @@
     commit({ activities: [activity, ...schedule.activities.filter(item => item.id !== activity.id)], blocks: [...schedule.blocks, block] },
       `Scheduled ${activity.name}`, 'timetable', activity);
     closePopup();
-    selected = block.id;
+    selectBlock(block);
     await tick();
     grid.focusBlock(block.id);
   }
 
   function selectBlock(block: Block | null, time?: number) {
-    selected = block?.id ?? null;
+    selectedIds = new Set(block ? [block.id] : []);
     pasteTarget = time ?? null;
+  }
+
+  function selectBlockGroup(ids: Set<string>) {
+    closePopup();
+    selectedIds = ids;
+    pasteTarget = null;
+    announcement = ids.size ? `Selected ${ids.size} ${ids.size === 1 ? 'block' : 'blocks'}` : 'Selection cleared';
+  }
+
+  function pruneSelection() {
+    if (!selectedIds.size) return;
+    selectedIds = new Set(blocksInWeek(schedule.blocks, week).filter(block => selectedIds.has(block.id)).map(block => block.id));
   }
 
   function moveBlock(block: Block, range: Interval) {
@@ -397,9 +412,22 @@
     if (updated !== schedule) commit(updated, `Updated ${activityName(block.activityId)}`);
   }
 
+  function moveBlockGroup(ids: ReadonlySet<string>, delta: number) {
+    if (!delta) return;
+    const blocks = schedule.blocks.map(block => ids.has(block.id)
+      ? { ...block, start: block.start + delta, end: block.end + delta } : block);
+    commit({ ...schedule, blocks }, `Moved ${ids.size} blocks`);
+  }
+
   function deleteBlock(block: Block) {
     commit({ ...schedule, blocks: schedule.blocks.filter(item => item.id !== block.id) }, `Deleted ${activityName(block.activityId)}`);
-    selected = null;
+    selectBlock(null);
+    grid.focusBlock(null);
+  }
+
+  function deleteBlockGroup(ids: ReadonlySet<string>) {
+    commit({ ...schedule, blocks: schedule.blocks.filter(block => !ids.has(block.id)) }, `Deleted ${ids.size} blocks`);
+    selectBlock(null);
     grid.focusBlock(null);
   }
 
@@ -504,6 +532,13 @@
   }
 
   function blockMenu(block: Block | null, time: number, point: Point) {
+    if (block && selectedIds.size > 1 && selectedIds.has(block.id)) {
+      const group = selectedIds;
+      void openMenu(point, [{
+        label: `Delete selected blocks (${group.size})`, shortcut: 'Del', run: () => deleteBlockGroup(group), danger: true,
+      }], { compact: true });
+      return;
+    }
     selectBlock(block, block ? undefined : time);
     void openMenu(point, block ? blockActions(block) : [
       { label: 'Add activity here', run: () => openPicker(time, point) },
@@ -554,7 +589,7 @@
 
   function openBlockEditor(kind: BlockEditor, block: Block) {
     closePopup();
-    selected = block.id;
+    selectBlock(block);
     editBlock = block;
     formStart = timeLabel(block.start, preferences.clock);
     formEnd = timeLabel(block.end, preferences.clock);
@@ -722,7 +757,7 @@
     modal = undefined;
     formError = '';
     await tick();
-    if (!settings) grid?.focusBlock(selected);
+    if (!settings) grid?.focusBlock(selectionFocus);
     else if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     else if (trigger) document.getElementById('add-activity')?.focus({ preventScroll: true });
   }
@@ -818,7 +853,13 @@
       if (settings) void leaveSettings();
       else if (submenu) closeSubmenu();
       else if (menu || draft || plannedTimePoint) closePopup(true);
-      else grid?.cancelGesture();
+      else {
+        grid?.cancelGesture();
+        if (selectedIds.size) {
+          selectBlock(null);
+          announcement = 'Selection cleared';
+        }
+      }
       return;
     }
     if (menu) {
@@ -847,7 +888,12 @@
       return;
     }
     if (settings || plannedTimePoint) return;
-    const block = schedule.blocks.find(item => item.id === selected);
+    if (event.key === 'Delete' && selectedIds.size > 1) {
+      event.preventDefault();
+      deleteBlockGroup(selectedIds);
+      return;
+    }
+    const block = selectedIds.size === 1 ? schedule.blocks.find(item => item.id === selectionFocus) : undefined;
     if (command === 'c' && block) {
       event.preventDefault(); copyBlock(block);
     } else if (command === 'v' && pasteTarget !== null && clipboard) {
@@ -924,12 +970,13 @@
 
     <div class="grid-frame">
       <WeekGrid bind:this={grid} {week} {today} {now} {weekBlocks} {activitiesById}
-        {selected} {draft} {pasteTarget} {zoom} {expandedHours} activeRangeRatio={preferences.activeRange}
+        {selectedIds} {draft} {pasteTarget} {zoom} {expandedHours} activeRangeRatio={preferences.activeRange}
         initialMinute={initialView.minute} onScroll={queueTimelineSave}
         onZoom={stepZoom} onFit={() => setZoom(0)}
         snap={preferences.snap} clock={preferences.clock}
         hoverEnabled={!settings && !modal && !menu && !draft && !plannedTimePoint} showTimes={preferences.blockTimes}
-        onSelect={selectBlock} onDraft={openPicker} onMove={moveBlock} onEdit={(block) => openBlockEditor('details', block)} onMenu={blockMenu} />
+        onSelect={selectBlock} onSelectGroup={selectBlockGroup} onDraft={openPicker} onMove={moveBlock}
+        onMoveGroup={moveBlockGroup} onEdit={(block) => openBlockEditor('details', block)} onMenu={blockMenu} />
     </div>
   </main>
 

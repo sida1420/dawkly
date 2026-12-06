@@ -262,6 +262,23 @@ export function moveRange(interval: Interval, origin: number, pointer: number, s
   return { start: interval.start + delta, end: interval.end + delta };
 }
 
+export function groupMoveDelta(blocks: readonly Interval[], week: number, origin: number, pointer: number, snap: number) {
+  if (!blocks.length) return 0;
+  let start = Infinity;
+  let end = -Infinity;
+  for (const block of blocks) {
+    start = Math.min(start, block.start);
+    end = Math.max(end, block.end);
+  }
+  const weekStart = week * DAY;
+  const weekEnd = weekStart + 7 * DAY;
+  // Blocks that already cross a week edge can move inward without being clipped.
+  const earliest = Math.min(0, Math.ceil((weekStart - start) / snap) * snap);
+  const latest = Math.max(0, Math.floor((weekEnd - end) / snap) * snap);
+  const shift = moveRange({ start, end }, origin, pointer, snap).start - start;
+  return Math.max(earliest, Math.min(latest, shift));
+}
+
 export function dayLayout(blocks: Block[], day: number, from = 0, to = DAY): Segment[] {
   const origin = day * DAY;
   const start = origin + from;

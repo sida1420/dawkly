@@ -15,6 +15,8 @@ Open the local URL printed by Vite. The timetable fits the full day by default. 
 
 Drag a range to choose an activity. Double-click a block or press Enter on it to edit its activity and description. Right-click for exact time, color, and notification edits. The **Planned time** icon lists the displayed week's allocated time by activity.
 
+Right-drag across blocks to select them. Left-drag any selected block to move the group, or right-click one and choose **Delete selected blocks**. Each group move or delete takes one Undo step. Press Escape or click empty time to clear the selection.
+
 Run `npm test` for the calendar behavior tests, `npm run check` for Svelte and TypeScript, and `npm run build` for a production frontend build. Refreshing the prototype restores the sample data.
 
 ## Run the Windows desktop spike
