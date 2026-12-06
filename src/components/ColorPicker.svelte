@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { hexToHsv, hsvToHex, parseHexColor, type HsvColor } from './color';
+  import { hexToHsv, hsvToHex, parseHexColor, type HsvColor } from '../color';
 
   let { value = $bindable(), invalid = $bindable(false), presets, onEdit }: {
     value: string; invalid?: boolean; presets: readonly string[]; onEdit: () => void;

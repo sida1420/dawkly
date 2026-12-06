@@ -69,9 +69,13 @@ For each mode, let the closed window settle for one minute with no pending remin
 
 ```text
 ├── AGENTS.md      # Repository instructions
-├── src/           # Svelte and TypeScript frontend
-└── src-tauri/
-    └── src/       # Rust desktop application
+├── src/
+│   ├── App.svelte # Main window and schedule state
+│   ├── components/ # Shared controls and editors
+│   ├── timetable/  # Grid, overlap layout and selection
+│   └── tray/       # Tray popup frontend
+├── src-tauri/      # Rust desktop application
+└── tests/         # Frontend and schedule tests
 ```
 
 ## Layout for the prototype and desktop spike
@@ -81,7 +85,7 @@ The timetable prototype runs independently in a browser. The Tauri 2 spike uses 
 | Area | Files and responsibilities |
 | --- | --- |
 | Frontend build | Keep `package.json`, `index.html`, `tray.html`, Vite and TypeScript configuration, and the package manager lockfile at the root. Vite builds both frontend entries to `dist/`. |
-| Timetable frontend | Start with `src/main.ts` and `src/App.svelte`. Keep calendar geometry and overlap calculations in plain TypeScript modules so the prototype can run and be checked in a browser independently of Tauri. |
+| Timetable frontend | Start with `src/main.ts` and `src/App.svelte`. The grid and its placement and selection logic live in `src/timetable/`. Reusable controls and editors live in `src/components/`. |
 | Tray frontend | `src/tray/` contains the popup, its desktop bridge, and the calculation for current and upcoming activities. |
 | Desktop build | Put `Cargo.toml`, `Cargo.lock`, `build.rs`, and `tauri.conf.json` in `src-tauri/`. Point `frontendDist` to `../dist` when wiring the desktop build. Put desktop icons and capability files under `src-tauri/icons/` and `src-tauri/capabilities/` when needed. |
 | Rust runtime | `src-tauri/src/lib.rs` wires Tauri together. `desktop/` owns window lifecycle, the Windows caption and tray integration. `reminder.rs` owns test reminder delivery and mute state. |

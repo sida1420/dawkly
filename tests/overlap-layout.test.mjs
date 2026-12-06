@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createOverlapPlacer, DAWKLY_CARD_STYLE, FIXTURE_CARD_STYLE } from '../src/overlapLayout.ts';
+import { createOverlapPlacer, DAWKLY_CARD_STYLE, FIXTURE_CARD_STYLE } from '../src/timetable/overlapLayout.ts';
 
 const PX = 1.4;
 const clock = m => String(9 + Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');

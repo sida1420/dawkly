@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { pickerWidth } from './TaskPicker.svelte';
+  import { pickerWidth } from '../components/TaskPicker.svelte';
   import {
     DAY, dateAt, dateLabel, dayLayout, dayTimeLabel, dragRange, groupMoveDelta, headerDate, intervalLabel, moveRange, snapMinute, timetableScale,
     type Activity, type Block, type Interval, type Segment,
-  } from './calendar';
+  } from '../calendar';
   import { createOverlapPlacer, DAWKLY_CARD_STYLE, type BlockPlacement } from './overlapLayout';
   import { intersectingBlockIds, selectionRect, type Point, type SelectionRect, type SelectionTarget } from './selection';
 

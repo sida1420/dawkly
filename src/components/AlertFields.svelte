@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { alertModes, type Alerts, type ReminderSound, type SoundOption } from './calendar';
+  import { alertModes, type Alerts, type ReminderSound, type SoundOption } from '../calendar';
   let { alerts = $bindable(), sounds, defaultSound, preview }: {
     alerts: Alerts; sounds: SoundOption[]; defaultSound: ReminderSound; preview: (sound: ReminderSound) => void;
   } = $props();

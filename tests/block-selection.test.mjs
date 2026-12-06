@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as calendar from '../src/calendar.ts';
-import * as selection from '../src/selection.ts';
+import * as selection from '../src/timetable/selection.ts';
 
 const { DAY } = calendar;
 const rect = (left, top, right, bottom) => ({ left, top, right, bottom });

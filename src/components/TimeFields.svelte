@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { clockMinutes, timeLabel } from './calendar';
+  import { clockMinutes, timeLabel } from '../calendar';
 
   type Boundary = 'start' | 'end';
   let { start = $bindable(), end = $bindable(), clock }: { start: string; end: string; clock: '24' | '12' } = $props();

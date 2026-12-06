@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import WeekGrid from './WeekGrid.svelte';
-  import TaskPicker, { pickerHeight, pickerWidth } from './TaskPicker.svelte';
+  import WeekGrid from './timetable/WeekGrid.svelte';
+  import TaskPicker, { pickerHeight, pickerWidth } from './components/TaskPicker.svelte';
   import Settings from './Settings.svelte';
-  import Dialog from './Dialog.svelte';
-  import AlertFields from './AlertFields.svelte';
-  import ColorPicker from './ColorPicker.svelte';
-  import TimeFields from './TimeFields.svelte';
+  import Dialog from './components/Dialog.svelte';
+  import AlertFields from './components/AlertFields.svelte';
+  import ColorPicker from './components/ColorPicker.svelte';
+  import TimeFields from './components/TimeFields.svelte';
   import {
     DAY, activityDraft, blockForActivity, blocksInWeek, builtInSounds, clockMinutes, copyWeek, dateLabel, defaultAlerts, editBlockDetails, editBlockTime, editClockRange,
     intervalLabel, localDay, nameKey, overlapsWindow, plannedTimeByActivity, removeSavedActivity, saveBlockDetails, timeLabel, timetableActiveRange, weekLabel, weekOf,
