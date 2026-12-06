@@ -72,6 +72,13 @@
   const interiorHours = hours.slice(1, -1);
   const resizeGripHeight = 6;
   const blockEndGap = 8;
+  const blockLabelMetrics = (height: number, withTime: boolean) => {
+    const padTop = withTime
+      ? Math.max(0, Math.min(4, height - 27))
+      : Math.max(0, Math.min(1, (height - 14) / 5)) + Math.max(0, Math.min(3, height - 19));
+    const gap = withTime ? Math.max(0, Math.min(1, height - 26)) : 1;
+    return { titleOffset: padTop - 4, timeOffset: padTop - 4 + (gap - 1) };
+  };
   const placeBlocks = createOverlapPlacer(DAWKLY_CARD_STYLE);
   const yAt = (minute: number) => scale.fractionAt(minute) * bodyHeight;
   const minuteAt = (y: number) => scale.minuteAt(y / bodyHeight);
@@ -100,13 +107,19 @@
         const height = bottom - top;
         return { id: segment.id, segment, name, times, top, bottom, height };
       });
-      const placements = placeBlocks(items, dayTrackWidth, item => ({
-        top: item.top,
-        bottom: item.bottom,
-        title: item.name,
-        time: item.times,
-        showTime: showTimes && item.height >= 34,
-      }));
+      const placements = placeBlocks(items, dayTrackWidth, item => {
+        const displayTime = showTimes && item.height >= 26;
+        const { titleOffset, timeOffset } = blockLabelMetrics(item.height, displayTime);
+        return {
+          top: item.top,
+          bottom: item.bottom,
+          title: item.name,
+          time: item.times,
+          showTime: displayTime,
+          titleOffset,
+          timeOffset,
+        };
+      });
       const placed: PlacedSegment[] = items.map(item => ({
         segment: item.segment,
         name: item.name,
@@ -243,7 +256,7 @@
   function gestureRange(active: EditGesture) {
     const { day, minute } = coordinates(active.pointer.x, active.pointer.y);
     const { block, edge } = active;
-    if (!block) return dragRange(active.day, active.minute, minute, snap);
+    if (!block) return dragRange(active.day, active.minute, day, minute, snap);
 
     const origin = active.day * DAY + active.minute;
     const pointer = (edge ? active.day : day) * DAY + minute;
@@ -348,11 +361,12 @@
     } else if (range) {
       const rect = surface.getBoundingClientRect();
       const columnWidth = rect.width / 7;
-      const left = rect.left + (active.day - week) * columnWidth;
+      const startDay = Math.floor(range.start / DAY);
+      const left = rect.left + (startDay - week) * columnWidth;
       const view = viewport.getBoundingClientRect();
       const right = left + columnWidth + 6;
       const x = right + pickerWidth <= window.innerWidth - 8 ? right : left - pickerWidth - 6;
-      const y = rect.top + yAt(range.start - active.day * DAY);
+      const y = rect.top + yAt(range.start - startDay * DAY);
       onDraft(range, { x, y: Math.max(dayHeading.getBoundingClientRect().bottom + 6, Math.min(view.bottom - 14, y)) });
     } else if (!active.dragging && !active.block) {
       onSelect(null, active.day * DAY + Math.min(DAY - snap, snapMinute(active.minute, snap)));
@@ -433,19 +447,20 @@
               {@const label = `${name}, ${dayLabel}, ${times}`}
               {@const highlighted = highlightedIds.has(block.id)}
               {@const grouped = highlighted && highlightedIds.size > 1}
-              <button class="time-block" class:selected={highlighted} class:grouped class:moving={dragPreview?.blockId === block.id || groupMove?.ids.has(block.id)}
-                class:tiny={blockHeight < 19}
+              {@const displayTime = showTimes && blockHeight >= 26}
+              <button class="time-block" class:with-time={displayTime} class:selected={highlighted} class:grouped class:moving={dragPreview?.blockId === block.id || groupMove?.ids.has(block.id)}
                 type="button" data-block-id={block.id} title={block.description ? `${label}\n${block.description}` : label} aria-label={label} aria-pressed={highlighted}
                 style:--block-color={block.color}
+                style:--block-height="{blockHeight}px"
                 style:--start-inset={placement.startInset}
                 style:--end-inset={placement.endInset}
                 style:--block-order={placement.order}
-                style:top="{blockTop}px" style:height="{blockHeight}px"
+                style:top="{blockTop}px" style:height="var(--block-height)"
                 onpointerdown={(event) => begin(event, day, segment)} onclick={() => { if (!grouped) onSelect(block); }}
                 ondblclick={() => onEdit(block)} onkeydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onEdit(block); } else blockKey(event, day, segment); }}>
                 {#if !grouped && blockHeight >= 18 && block.start === day * DAY + segment.start}<span data-edge="start" class="resize-grip start" aria-hidden="true"></span>{/if}
                 <span class="block-label">{name}</span>
-                {#if showTimes && blockHeight >= 34}
+                {#if displayTime}
                   <span class="block-time">{times}</span>
                 {/if}
                 {#if !grouped && blockHeight >= 18 && block.end === day * DAY + segment.end}

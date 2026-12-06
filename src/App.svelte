@@ -988,9 +988,14 @@
   {/if}
 
   {#if draft && pickerPoint}
-    {@const day = Math.floor(draft.start / DAY)}
+    {@const startDay = Math.floor(draft.start / DAY)}
     {@const endDay = Math.floor(draft.end / DAY)}
-    <TaskPicker activities={schedule.activities} {activityScores} caption={`${dateLabel(day, { weekday: 'short', month: 'short', day: 'numeric' })} · ${intervalLabel(draft.start - day * DAY, draft.end - day * DAY, preferences.clock)}${draft.end > (day + 1) * DAY ? ` (${dateLabel(endDay, { weekday: 'short' })})` : ''}`}
+    {@const dateOptions = { weekday: 'short', month: 'short', day: 'numeric' } as const}
+    {@const startDate = dateLabel(startDay, dateOptions)}
+    {@const caption = draft.end <= (startDay + 1) * DAY
+      ? `${startDate} · ${intervalLabel(draft.start - startDay * DAY, draft.end - startDay * DAY, preferences.clock)}`
+      : `${startDate} · ${timeLabel(draft.start, preferences.clock)} – ${dateLabel(endDay, dateOptions)} · ${timeLabel(draft.end, preferences.clock)}`}
+    <TaskPicker activities={schedule.activities} {activityScores} {caption}
       x={pickerPoint.x} y={pickerPoint.y} onHighlight={typeof draftRequest === 'number' ? (activity) => draftActivity = activity : undefined}
       choose={chooseActivity} cancel={() => closePopup(true)} />
   {/if}

@@ -207,9 +207,9 @@ export function snapMinute(value: number, snap: number) {
   return Math.max(0, Math.min(DAY, Math.round(value / snap) * snap));
 }
 
-export function dragRange(day: number, origin: number, pointer: number, snap: number): Interval | null {
-  const first = day * DAY + snapMinute(origin, snap);
-  const last = day * DAY + snapMinute(pointer, snap);
+export function dragRange(originDay: number, originMinute: number, pointerDay: number, pointerMinute: number, snap: number): Interval | null {
+  const first = originDay * DAY + snapMinute(originMinute, snap);
+  const last = pointerDay * DAY + snapMinute(pointerMinute, snap);
   return first === last ? null : { start: Math.min(first, last), end: Math.max(first, last) };
 }
 

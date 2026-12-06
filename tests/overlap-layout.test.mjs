@@ -114,3 +114,137 @@ test('degenerate inputs and extreme narrow/crowded clusters stay bounded and fin
   const b12 = boxesOf(placer, twelve, 140);
   for (let i = 1; i < 12; i++) assert.ok(b12[i - 1].order < b12[i].order);
 });
+
+test('compact title exposure can favor a short card without forcing its paint order', () => {
+  const place = createOverlapPlacer(DAWKLY_CARD_STYLE);
+  const events = [
+    { id: 'study', title: 'Deep study', top: 0, bottom: 40.3333, time: '08:30 - 10:30', showTime: true },
+    { id: 'project', title: 'Side project', top: 15.125, bottom: 50.4167, time: '09:15 - 11:00', showTime: true },
+    { id: 'reading', title: 'Reading', top: 20.1667, bottom: 30.25, time: '', showTime: false, titleOffset: -3 },
+  ];
+
+  const [, narrowProject, narrowReading] = boxesOf(place, events, 82);
+  assert.ok(narrowReading.order > narrowProject.order, 'reading needs foreground room at the narrow width');
+  assert.ok(narrowReading.left > narrowProject.left, 'foreground card keeps its indent');
+
+  const [, wideProject, wideReading] = boxesOf(place, events, 135);
+  assert.ok(wideReading.order < wideProject.order);
+  assert.ok(wideProject.left - wideReading.left > 40, 'leave room for the reading title while it is behind');
+});
+
+test('cached placements account for the title position within a card', () => {
+  const cached = createOverlapPlacer(DAWKLY_CARD_STYLE);
+  const fresh = createOverlapPlacer({ ...DAWKLY_CARD_STYLE, clusterCacheSize: 0 });
+  // Card b starts at y=13: overlaps card a's normal title (y=6..15) at titleOffset=0,
+  // but clears a's compact title (y=3..12) at titleOffset=-3.
+  const normal = [
+    { id: 'a', title: 'Deep study', top: 0, bottom: 26, time: '', showTime: false, titleOffset: 0 },
+    { id: 'b', title: 'Side project', top: 13, bottom: 45, time: '', showTime: false, titleOffset: 0 },
+  ];
+  const compact = [
+    { ...normal[0], titleOffset: -3 },
+    normal[1],
+  ];
+  const first = boxesOf(cached, normal, 120);
+  const second = boxesOf(cached, compact, 120);
+  assert.notDeepEqual(second, first);
+  assert.deepEqual(second, boxesOf(fresh, compact, 120));
+});
+
+test('very short vertically-clipped cards keep readable width instead of being buried as a sliver', () => {
+  const place = createOverlapPlacer(DAWKLY_CARD_STYLE);
+
+  // Busy-week Friday morning cluster (Side project 08:45–10:15, University 09:05–10:10, Reading 09:15–09:30)
+  // across realistic desktop heights/widths including Tauri default (1040x720) and narrow/wide views.
+  const fri = [
+    { id: 'sp', title: 'Side project', s: 525, e: 615, time: '08:45 - 10:15' },
+    { id: 'un', title: 'University', s: 545, e: 610, time: '09:05 - 10:10' },
+    { id: 'rd', title: 'Reading', s: 555, e: 570, time: '09:15 - 09:30' },
+  ];
+  for (const [bodyH, W] of [[484, 83], [484, 137], [624, 128], [624, 133], [704, 163], [804, 190]]) {
+    const events = fri.map(b => {
+      const top = (b.s / 1440) * bodyH, bottom = (b.e / 1440) * bodyH, h = bottom - top;
+      return { id: b.id, title: b.title, top, bottom, time: b.time, showTime: h >= 34, titleOffset: h < 19 ? -3 : 0 };
+    });
+    const [sp, un, rd] = boxesOf(place, events, W);
+    const rdRight = [sp, un].filter(o => o.order > rd.order).reduce((cut, o) => Math.min(cut, o.left), W);
+    const visW = rdRight - rd.left;
+    assert.ok(visW >= 42, `H=${bodyH} W=${W}: Friday Reading should keep >=42px exposed width, got ${visW.toFixed(1)}px`);
+    assert.ok(rd.order > un.order, `H=${bodyH} W=${W}: clipped Friday Reading should come in front of University`);
+  }
+
+  // 15m+ edge cases: 4-card nested stack (Case 7), short 15m opener before taller cards (Case 8),
+  // and 15m nested inside two staggered 60m blocks with 26px flexible time rows (Case 17).
+  const flex = (id, title, s, e, H) => {
+    const top = (s / 1440) * H, bottom = (e / 1440) * H, h = bottom - top;
+    const showTime = h >= 26;
+    const padTop = showTime ? Math.max(0, Math.min(4, h - 27)) : Math.max(0, Math.min(1, (h - 14) / 5)) + Math.max(0, Math.min(3, h - 19));
+    const gap = showTime ? Math.max(0, Math.min(1, h - 26)) : 1;
+    return { id, title, top, bottom, time: '09:00 - 10:00', showTime, titleOffset: padTop - 4, timeOffset: padTop - 4 + (gap - 1) };
+  };
+
+  const stack4 = [
+    flex('d', 'Deep study', 510, 630, 484),
+    flex('u', 'University', 540, 600, 484),
+    flex('s', 'Side project', 555, 585, 484),
+    flex('r', 'Reading', 560, 575, 484),
+  ];
+  const [, u4, s4, r4] = boxesOf(place, stack4, 83);
+  assert.ok(r4.order > u4.order && r4.order > s4.order, '15m card in 4-card stack should sit in front');
+  assert.ok(83 - r4.left >= 38, `15m card in 4-card stack should keep readable width, got ${(83 - r4.left).toFixed(1)}px`);
+
+  const shortOpener = [
+    flex('st', 'Standup', 540, 555, 484),
+    flex('d', 'Deep study', 545, 635, 484),
+    flex('u', 'University', 550, 620, 484),
+  ];
+  const [st8, d8, u8] = boxesOf(place, shortOpener, 83);
+  assert.ok(st8.order > d8.order && st8.order > u8.order, '15m opener should step forward instead of being pinned at z=0');
+
+  const two60 = [
+    flex('d', 'Deep study', 540, 600, 624),
+    flex('u', 'University', 565, 625, 624),
+    flex('r', 'Reading', 575, 590, 624),
+  ];
+  const [, u17, r17] = boxesOf(place, two60, 128);
+  assert.ok(r17.order > u17.order, '15m block inside staggered 60m blocks should sit in front of University');
+  assert.ok(128 - r17.left >= 42, `Reading should keep readable width, got ${(128 - r17.left).toFixed(1)}px`);
+});
+
+test('15-minute blocks retain more than a handle in dense overlaps', () => {
+  const place = createOverlapPlacer(DAWKLY_CARD_STYLE);
+  const cases = [
+    {
+      width: 82, dayHeight: 484, items: [
+        ['Reading', 570, 585], ['Side project', 570, 585], ['Side project', 570, 585],
+        ['Side project', 575, 635], ['QA', 575, 635], ['QA', 580, 595], ['Side project', 575, 650],
+      ],
+    },
+    {
+      width: 137, dayHeight: 704, items: [
+        ['Quick email', 585, 600], ['Deep study', 590, 605], ['Weekly review', 560, 635],
+        ['University', 590, 695], ['QA', 580, 625], ['Side project', 570, 585],
+        ['Coursework', 585, 630], ['Side project', 575, 590],
+      ],
+    },
+  ];
+  for (const { width, dayHeight, items } of cases) {
+    const events = items.map(([title, start, end], id) => {
+      const top = start / 1440 * dayHeight, bottom = end / 1440 * dayHeight;
+      return {
+        id: String(id), title, top, bottom,
+        time: clock(start - 540) + ' - ' + clock(end - 540),
+        showTime: bottom - top >= 34,
+        titleOffset: bottom - top < 19 ? -3 : 0,
+      };
+    });
+    const [target, ...others] = boxesOf(place, events, width);
+    const center = (events[0].top + events[0].bottom) / 2;
+    const edge = others.reduce((right, box, i) => {
+      const event = events[i + 1];
+      return box.order > target.order && event.top <= center && center < event.bottom ? Math.min(right, box.left) : right;
+    }, target.right);
+    assert.ok(edge - target.left >= 11, 'leave space beyond the accent and padding on the short block');
+    assert.ok(others.every(box => box.right === width));
+  }
+});

@@ -1,9 +1,9 @@
 /**
- * Weekly Timetable Overlap Layout Engine (Track-Cascade v4).
+ * Weekly Timetable Overlap Layout Engine.
  *
  * Pure, self-contained TypeScript with zero DOM or Canvas dependencies.
- * Computes horizontal insets and stacking order for overlapping day blocks
- * while keeping title/time readability, alignment, and move/resize grip exposure high.
+ * Computes horizontal insets and paint order for overlapping day blocks using
+ * one unified rectangular glyph-visibility evaluator.
  */
 
 export type OverlapCard = { id: string };
@@ -14,6 +14,8 @@ export type CardGeometry = {
   title: string;
   time: string;
   showTime: boolean;
+  titleOffset?: number;
+  timeOffset?: number;
 };
 
 export type BlockPlacement = {
@@ -63,8 +65,9 @@ export const FIXTURE_CARD_STYLE: CardStyleMetrics = {
 };
 
 const START_WEIGHT = 5, PREFIX_BLEND = 0.75, PREFIX_FLOOR = 0.35, TIME_WEIGHT = 35;
-const SHAPE_WEIGHT = 6, EDGE_REUSE_WEIGHT = 3.0, DEAD_LEFT_WEIGHT = 1.2, CLOSE_CALL = 1.1;
-const EPS = 1e-6;
+const SHAPE_WEIGHT = 6, EDGE_REUSE_WEIGHT = 3.0, DEAD_LEFT_WEIGHT = 3.0;
+const ENCLOSED_CLIP_WEIGHT = 220, EXPOSED_BODY_WEIGHT = 240, CLOSE_CALL = 1.1;
+const LN10 = Math.LN10, EPS = 1e-6;
 
 // Calibrated Segoe UI / system-ui ASCII 32..126 metrics at 14px bold & 11px regular:
 // [advance, ascent, descent, inkLeft, inkRight]
@@ -99,62 +102,38 @@ const LATIN_MAP: Record<string, string> = {
   đ: 'd', Đ: 'D', ł: 'l', Ł: 'L', ø: 'o', Ø: 'O', ß: 's', æ: 'a', Æ: 'A', œ: 'o', Œ: 'O', þ: 'p', Þ: 'P',
 };
 
-// Rank-1 separable 4x4 glyph ink-density profiles: { v: 4 vertical bands, h: 4 horizontal columns }
-type InkProfile = { readonly v: readonly [number, number, number, number]; readonly h: readonly [number, number, number, number] };
-const PROF_UNIFORM: InkProfile = { v: [0.25, 0.25, 0.25, 0.25], h: [0.25, 0.25, 0.25, 0.25] };
-const PROF_COLON: InkProfile = { v: [0.48, 0.02, 0.02, 0.48], h: [0.15, 0.35, 0.35, 0.15] };
-const PROF_ROUND: InkProfile = { v: [0.26, 0.23, 0.23, 0.28], h: [0.33, 0.17, 0.17, 0.33] };
-const PROF_TOP: InkProfile = { v: [0.30, 0.25, 0.21, 0.24], h: [0.26, 0.24, 0.24, 0.26] };
-const PROF_BOT: InkProfile = { v: [0.23, 0.23, 0.25, 0.29], h: [0.28, 0.22, 0.22, 0.28] };
-const PROF_ONE: InkProfile = { v: [0.23, 0.25, 0.25, 0.27], h: [0.12, 0.38, 0.38, 0.12] };
-const PROF_DASH: InkProfile = { v: [0.0, 0.50, 0.50, 0.0], h: [0.25, 0.25, 0.25, 0.25] };
-
-const inkProfileFor = (ch: string): InkProfile =>
-  ch === ':' ? PROF_COLON
-  : ch === '–' || ch === '-' || ch === '—' ? PROF_DASH
-  : ch === '0' || ch === '8' ? PROF_ROUND
-  : ch === '1' ? PROF_ONE
-  : ch === '7' || ch === '9' ? PROF_TOP
-  : ch >= '2' && ch <= '6' ? PROF_BOT
-  : 'OoCcDdGgQqUu'.includes(ch) ? PROF_ROUND : PROF_UNIFORM;
-
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const overlapsY = (a: { top: number; bottom: number }, b: { top: number; bottom: number }) => a.top < b.bottom && b.top < a.bottom;
-const glyphCredit = (covered: number) => 10 ** (-((2 * clamp(covered, 0, 1)) ** 4));
-
-const horizExposure = (h: InkProfile['h'], cut: number, gx0: number, gx1: number): number => {
-  if (cut >= gx1 - EPS) return 1;
-  if (cut <= gx0 + EPS) return 0;
-  const cw = (gx1 - gx0) * 0.25, inv = 1 / cw;
-  return Math.min(
-    1,
-    h[0] * clamp((cut - gx0) * inv, 0, 1) +
-    h[1] * clamp((cut - (gx0 + cw)) * inv, 0, 1) +
-    h[2] * clamp((cut - (gx0 + 2 * cw)) * inv, 0, 1) +
-    h[3] * clamp((cut - (gx0 + 3 * cw)) * inv, 0, 1),
-  );
+const glyphCredit = (covered: number) => {
+  const t = 2 * clamp(covered, 0, 1);
+  const t2 = t * t;
+  return Math.exp(-LN10 * t2 * t2);
 };
 
-type GlyphBox = { left: number; right: number; top: number; bottom: number; prof: InkProfile };
-type CachedRow = { glyphs: GlyphBox[]; curveTot: Float32Array; curvePref: Float32Array; maxRight: number; firstRight: number; maxBottom: number };
-type PrepCard = { id: string; origIndex: number; top: number; bottom: number; title: string; time: string; titleRow: CachedRow | null; timeRow: CachedRow | null };
-type PairStats = { titleLoss: number; titleShare: number; timeLoss: number; timeShare: number; pressure: number; gripExtra: number };
-type Graph = { n: number; adj: number[][]; cliques: number[][]; pair: Map<number, PairStats>[]; rails: number[]; railCount: number };
-type RowSpec = { cardIdx: number; isTime: boolean; data: CachedRow; blockers: { j: number; loss: number }[] };
+type GlyphBox = { left: number; right: number; top: number; bottom: number };
+type TextRow = { glyphs: GlyphBox[]; minTop: number; maxRight: number; maxBottom: number };
+type PrepCard = {
+  id: string; origIndex: number; top: number; bottom: number;
+  title: string; time: string; titleOffset: number; timeOffset: number;
+  titleRow: TextRow | null; timeRow: TextRow | null;
+};
+type RowSpec = {
+  cardIdx: number; isTime: boolean; data: TextRow; originY: number;
+  fullBlockers: number[]; partBlockers: number[];
+  blockers: { j: number; loss: number }[];
+};
 type OrderModel = {
-  n: number; width: number; cap: number; order: number[]; rank: Int32Array; anchor: Uint8Array;
+  n: number; width: number; cap: number; order: number[]; rank: Int32Array;
   backs: number[][]; fronts: number[][]; backGaps: number[][]; frontGaps: number[][];
-  maxDepth: number; maxClique: number; cliques: { lanes: number[]; steps: number[] }[];
-  unbacked: Float64Array; firstClear: Float64Array; rows: RowSpec[]; minX: Float64Array; preferred: Float64Array;
+  maxClique: number; cliques: { lanes: number[]; steps: number[] }[];
+  unbacked: Float64Array; rows: RowSpec[]; minX: Float64Array; preferred: Float64Array;
+  bodyFront: Int32Array; bodyWeight: number; enclosedPenalty: number;
 };
-type EvalState = {
-  x: Float64Array; readability: number; titleRead: number; shapeError: number;
-  extraEdges: number; deadLeft: number; maxUnbacked: number; distinctLefts: number; maxLeft: number; complete: boolean; value: number;
-};
+type EvalState = { x: Float64Array; value: number; read: number; arr: number; complete: boolean };
 
 /**
- * Create a reusable overlap layout placer with bounded per-row and per-cluster LRU caches.
+ * Create a reusable overlap layout placer with bounded text and cluster caches.
  * Defaults to `DAWKLY_CARD_STYLE`; pass `FIXTURE_CARD_STYLE` for fixture benchmarks.
  */
 export function createOverlapPlacer(config: OverlapLayoutConfig = {}) {
@@ -170,8 +149,14 @@ export function createOverlapPlacer(config: OverlapLayoutConfig = {}) {
   };
   const scales = [cfg.titleFontSize / 14, cfg.timeFontSize / 11] as const;
   const baselines = [cfg.titleBaseline, cfg.timeBaseline] as const;
-  const rowCache = new Map<string, CachedRow | null>();
+  const capH = 10 * scales[0];
+  const rowCache = new Map<string, TextRow | null>();
   const clusterCache = new Map<string, readonly BlockPlacement[]>();
+
+  // Reusable buffers for scoring and placement hints.
+  let edgeBuf = new Float64Array(16);
+  let roundBuf = new Float64Array(16);
+  let matBuf = new Float64Array(64);
 
   const scoreTitle = (tot: number, pref: number, n: number) => {
     if (!n) return 100;
@@ -183,22 +168,16 @@ export function createOverlapPlacer(config: OverlapLayoutConfig = {}) {
     const f = clamp(tot / n, 0, 1), tail = Math.max(0, (f - 0.92) / 0.08);
     return TIME_WEIGHT * (0.25 * Math.sqrt(f) + 0.75 * f) + cfg.completeTimeBonus * tail * tail;
   };
-  const lookup = (curve: Float32Array, maxVal: number, edge: number) => {
-    if (edge <= 0) return 0;
-    const last = curve.length - 1;
-    if (edge >= last) return maxVal;
-    const a = edge | 0;
-    return curve[a] + (edge - a) * (curve[a + 1] - curve[a]);
-  };
+  const clipFrac = (c: PrepCard) => c.titleRow ? clamp((c.top + c.titleOffset + cfg.titleBaseline - c.bottom) / capH, 0, 1) : 0;
 
-  function getCachedRow(text: string, type: 0 | 1): CachedRow | null {
+  function getCachedRow(text: string, type: 0 | 1): TextRow | null {
     const key = `${type}|${text}`;
     const hit = rowCache.get(key);
     if (hit !== undefined) return hit;
 
     const table = FONT_TABLES[type], sc = scales[type], base = baselines[type];
     const glyphs: GlyphBox[] = [];
-    let adv = 0, maxRight = 0, maxBottom = -Infinity;
+    let adv = 0, minTop = Infinity, maxRight = 0, maxBottom = -Infinity;
 
     for (const { segment } of segmenter.segment(text)) {
       const stripped = segment.normalize('NFD').replace(/\p{Mark}/gu, '');
@@ -214,183 +193,34 @@ export function createOverlapPlacer(config: OverlapLayoutConfig = {}) {
         w = inkR = type ? 11 : 14; asc = type ? 9 : 12; desc = type ? 2 : 3; inkL = 0;
       }
       if (segment.trim()) {
-        const right = cfg.paddingLeft + (adv + inkR) * sc;
-        const bottom = base + desc * sc;
+        const top = base - asc * sc, right = cfg.paddingLeft + (adv + inkR) * sc, bottom = base + desc * sc;
+        if (top < minTop) minTop = top;
         if (right > maxRight) maxRight = right;
         if (bottom > maxBottom) maxBottom = bottom;
-        glyphs.push({ left: cfg.paddingLeft + (adv - inkL) * sc, right, top: base - asc * sc, bottom, prof: inkProfileFor(mapped) });
+        glyphs.push({ left: cfg.paddingLeft + (adv - inkL) * sc, right, top, bottom });
       }
       adv += w;
     }
 
-    if (!glyphs.length) { rowCache.set(key, null); return null; }
-
-    const len = Math.ceil(maxRight) + 2;
-    const curveTot = new Float32Array(len), curvePref = new Float32Array(len), full = new Uint32Array(len);
-    const buckets: number[][] = Array.from({ length: len }, () => []);
-    for (let i = 0; i < glyphs.length; i++) {
-      const g = glyphs[i], stop = Math.min(len - 1, Math.ceil(g.right));
-      full[stop]++;
-      for (let e = Math.max(0, Math.ceil(g.left)); e < stop; e++) buckets[e].push(i);
-    }
-    let done = 0;
-    const slope = 1 - PREFIX_FLOOR;
-    for (let e = 0; e < len; e++) {
-      done += full[e];
-      let tot = done, pref = done, run = 1;
-      for (const gi of buckets[e]) {
-        const g = glyphs[gi];
-        const cred = glyphCredit(1 - horizExposure(g.prof.h, e, g.left, g.right));
-        tot += cred; pref += cred * run; run *= PREFIX_FLOOR + slope * cred;
-      }
-      curveTot[e] = tot; curvePref[e] = pref;
-    }
-
-    const row: CachedRow = { glyphs, curveTot, curvePref, maxRight, firstRight: glyphs[0].right, maxBottom };
+    const row = glyphs.length ? { glyphs, minTop, maxRight, maxBottom } : null;
     if (rowCache.size > 1024) rowCache.clear();
     rowCache.set(key, row);
     return row;
   }
 
-  function rowOcclusion(card: PrepCard, row: CachedRow | null, front: PrepCard) {
+  function rowOcclusion(card: PrepCard, row: TextRow | null, originY: number, front: PrepCard) {
     if (!row) return { loss: 0, share: 0 };
-    const sh = cfg.shadow;
+    const sh = cfg.shadow, fTop = front.top - sh, fBot = front.bottom + sh;
     let loss = 0, share = 0, cnt = 0;
-    for (const g of row.glyphs) {
-      const y0 = card.top + g.top, y1 = card.top + g.bottom;
-      if (y1 <= y0 || y1 > card.bottom + EPS) continue;
-      const frac = Math.max(0, Math.min(y1, front.bottom + sh) - Math.max(y0, front.top - sh)) / (y1 - y0);
+    for (let i = 0; i < row.glyphs.length; i++) {
+      const g = row.glyphs[i];
+      const y1 = Math.min(originY + g.bottom, card.bottom);
+      const y0 = originY + g.top < y1 - EPS ? originY + g.top : card.top;
+      if (y1 <= y0 + EPS) continue;
+      const frac = Math.max(0, Math.min(y1, fBot) - Math.max(y0, fTop)) / (y1 - y0);
       loss += 1 - glyphCredit(frac); share += frac; cnt++;
     }
     return cnt ? { loss: loss / cnt, share: share / cnt } : { loss: 0, share: 0 };
-  }
-
-  function buildGraph(cards: readonly PrepCard[]): Graph {
-    const n = cards.length;
-    const adj = cards.map((a, i) => cards.flatMap((b, j) => (i !== j && overlapsY(a, b) ? [j] : [])));
-    const pair = cards.map((back, i) => {
-      const m = new Map<number, PairStats>();
-      const tall = back.bottom - back.top >= cfg.minGripHeight;
-      for (const j of adj[i]) {
-        const front = cards[j];
-        const t = rowOcclusion(back, back.titleRow, front);
-        const tm = rowOcclusion(back, back.timeRow, front);
-        const hitsGrip = tall && (
-          (front.top < back.top + cfg.gripHeight && front.bottom > back.top) ||
-          (front.top < back.bottom && front.bottom > back.bottom - cfg.gripHeight)
-        );
-        m.set(j, {
-          titleLoss: t.loss, titleShare: t.share, timeLoss: tm.loss, timeShare: tm.share,
-          pressure: Math.min(1, 2 * Math.max(t.loss, tm.loss)), gripExtra: hitsGrip ? cfg.gripExtra : 0,
-        });
-      }
-      return m;
-    });
-    const ys = [...new Set(cards.map(c => c.top))].sort((a, b) => a - b);
-    const active = ys.map(y => cards.flatMap((c, i) => (c.top <= y && y < c.bottom ? [i] : [])));
-    const cliques = active.filter(
-      (g, i) => g.length > 1 && !active.some((o, j) => (o.length > g.length || (o.length === g.length && j < i)) && g.every(idx => o.includes(idx))),
-    );
-    const laneEnds: number[] = [];
-    const rails = cards.map(c => {
-      let l = laneEnds.findIndex(e => e <= c.top);
-      if (l < 0) l = laneEnds.length;
-      laneEnds[l] = c.bottom;
-      return l;
-    });
-    return { n, adj, cliques, pair, rails, railCount: laneEnds.length };
-  }
-
-  function generateOrders(cards: readonly PrepCard[], g: Graph): number[][] {
-    const n = cards.length, ids = Array.from({ length: n }, (_, i) => i), orders: number[][] = [], seen = new Set<string>();
-    const budget = 28;
-    const initial = ids.filter(i => cards[i].top === cards[0].top).sort((a, b) => cards[b].bottom - cards[a].bottom || cards[a].origIndex - cards[b].origIndex);
-    const isInit = new Uint8Array(n);
-    for (const i of initial) isInit[i] = 1;
-
-    const add = (proposal: number[]) => {
-      if (n > 5 && orders.length >= budget) return;
-      let ptr = 0;
-      const ord = proposal.map(i => (isInit[i] ? initial[ptr++] : i));
-      const rank = new Int32Array(n);
-      for (let r = 0; r < n; r++) rank[ord[r]] = r;
-      if (!initial.some(i => g.adj[i].every(j => rank[j] >= rank[i]))) return;
-      let sig = '';
-      for (let i = 0; i < n; i++) for (const j of g.adj[i]) if (j > i) sig += rank[i] < rank[j] ? '1' : '0';
-      if (seen.has(sig)) return;
-      seen.add(sig); orders.push(ord);
-    };
-
-    add(ids.slice().sort((a, b) => g.rails[a] - g.rails[b] || a - b));
-    add(ids);
-    for (let off = 1; off < Math.min(g.railCount, 4); off++) {
-      add(ids.slice().sort((a, b) => ((g.rails[a] + off) % g.railCount) - ((g.rails[b] + off) % g.railCount) || a - b));
-    }
-
-    if (g.railCount >= 3 && g.railCount <= 4) {
-      const groups: number[][] = Array.from({ length: g.railCount }, () => []);
-      for (let i = 0; i < n; i++) groups[g.rails[i]].push(i);
-      const rest = Array.from({ length: g.railCount - 1 }, (_, k) => k + 1);
-      const perm = (arr: number[], l: number) => {
-        if (l === arr.length) return add([groups[0], ...arr.map(k => groups[k])].flat());
-        for (let i = l; i < arr.length; i++) { [arr[l], arr[i]] = [arr[i], arr[l]]; perm(arr, l + 1); [arr[l], arr[i]] = [arr[i], arr[l]]; }
-      };
-      perm(rest, 0);
-    }
-
-    const peak = Math.max(2, ...g.cliques.map(c => c.length));
-    for (const K of new Set([2, Math.min(3, peak), Math.min(4, peak)])) {
-      for (const titlePenalty of [100, 12]) {
-        const bands: number[][] = Array.from({ length: K }, () => []);
-        const depths = new Int32Array(n);
-        for (let i = 0; i < n; i++) {
-          let bestT = 0, bestCost = Infinity;
-          for (let t = 0; t < K; t++) {
-            let body = 0, titleL = 0, timeL = 0, maxD = -1;
-            for (const p of bands[t]) {
-              const rep = g.pair[p].get(i);
-              if (!rep) continue;
-              body = 1;
-              if (depths[p] > maxD) maxD = depths[p];
-              if (rep.titleLoss > titleL) titleL = rep.titleLoss;
-              if (rep.timeLoss > timeL) timeL = rep.timeLoss;
-            }
-            const cost = titleL * titlePenalty + timeL * 6 + body * (titlePenalty > 50 ? 2 : 0.2) + (maxD + 1) * 1.5 + t * 0.01;
-            if (cost < bestCost) { bestCost = cost; bestT = t; }
-          }
-          let maxD = -1;
-          for (const p of bands[bestT]) if (cards[p].bottom > cards[i].top && depths[p] > maxD) maxD = depths[p];
-          depths[i] = maxD + 1; bands[bestT].push(i);
-        }
-        for (let rot = 0; rot < K; rot++) add([...bands.slice(rot), ...bands.slice(0, rot)].flat());
-        if (K === 3) add([...bands[0], ...bands[2], ...bands[1]]);
-      }
-    }
-
-    if (n <= 5) {
-      const used = new Uint8Array(n), cur: number[] = [];
-      const visit = () => {
-        if (cur.length === n) return add(cur);
-        for (let i = 0; i < n; i++) {
-          if (used[i] || (!cur.length && !isInit[i])) continue;
-          used[i] = 1; cur.push(i); visit(); cur.pop(); used[i] = 0;
-        }
-      };
-      visit();
-    } else {
-      for (let pivot = 1; pivot < n && orders.length < budget; pivot++) {
-        add([0, pivot, ...ids.slice(1).filter(i => i !== pivot)]);
-        add([0, ...ids.slice(1).filter(i => i !== pivot), pivot]);
-      }
-      for (const ord of orders.slice(0, Math.min(4, orders.length))) {
-        for (let i = 1; i < n - 1 && orders.length < budget; i++) {
-          const a = ord[i], b = ord[i + 1];
-          if ((isInit[a] && isInit[b]) || !g.adj[a].includes(b)) continue;
-          const sw = ord.slice(); sw[i] = b; sw[i + 1] = a; add(sw);
-        }
-      }
-    }
-    return orders;
   }
 
   function packDAG(
@@ -419,361 +249,188 @@ export function createOverlapPlacer(config: OverlapLayoutConfig = {}) {
     return x;
   }
 
-  function compileOrder(cards: readonly PrepCard[], g: Graph, order: number[], width: number): OrderModel {
-    const n = cards.length, rank = new Int32Array(n);
-    for (let r = 0; r < n; r++) rank[order[r]] = r;
-
-    const backs: number[][] = Array.from({ length: n }, () => []);
-    const fronts: number[][] = Array.from({ length: n }, () => []);
-    for (let i = 0; i < n; i++) for (const j of g.adj[i]) (rank[j] < rank[i] ? backs[i] : fronts[i]).push(j);
-
-    const anchor = new Uint8Array(n);
-    for (let i = 0, end = 0, released = -Infinity; i < n; i = end) {
-      const start = cards[i].top;
-      for (end = i + 1; end < n && cards[end].top === start; end++) {}
-      if (start < released) continue;
-      let root = i;
-      while (root < end && backs[root].length) root++;
-      if (root < end) { anchor[root] = 1; released = cards[root].bottom; }
-    }
-
-    const depth = new Int32Array(n);
-    let maxDepth = 0;
-    for (const i of order) {
-      for (const j of backs[i]) if (depth[j] + 1 > depth[i]) depth[i] = depth[j] + 1;
-      if (depth[i] > maxDepth) maxDepth = depth[i];
-    }
-    const cap = Math.max(0, width - Math.min(cfg.minCard, width / (maxDepth + 1)));
-    const bGap = Math.min(cfg.bodyGap, cap / Math.max(1, maxDepth));
-    const capArr = new Float64Array(n).fill(cap);
-
-    let gripScale = 1;
-    let minX = packDAG(n, order, backs, (i, _k, bk) => bGap + g.pair[bk].get(i)!.gripExtra, capArr);
-    if (!minX) {
-      let lo = 0, hi = 1;
-      for (let it = 0; it < 9; it++) {
-        const mid = (lo + hi) * 0.5;
-        if (packDAG(n, order, backs, (i, _k, bk) => bGap + g.pair[bk].get(i)!.gripExtra * mid, capArr)) lo = mid; else hi = mid;
-      }
-      gripScale = lo;
-      minX = packDAG(n, order, backs, (i, _k, bk) => bGap + g.pair[bk].get(i)!.gripExtra * gripScale)!;
-    }
-
-    const backGaps = backs.map((bList, i) => bList.map(bk => bGap + g.pair[bk].get(i)!.gripExtra * gripScale));
-    const frontGaps = fronts.map((fList, j) => fList.map(i => backGaps[i][backs[i].indexOf(j)]));
-
-    let maxClique = 1;
-    const cliques = g.cliques.map(group => {
-      if (group.length > maxClique) maxClique = group.length;
-      const lanes = group.slice().sort((a, b) => rank[a] - rank[b]), k = lanes.length;
-      const effIndent = Math.min(cfg.indent, Math.max(0, width - Math.min(cfg.minCard, width / k)) / Math.max(1, k - 1));
-      const pairP: number[] = [], prefP = [0];
-      let sumP = 0;
-      for (let m = 0; m < k - 1; m++) {
-        let need = 0;
-        for (let a = 0; a <= m; a++) {
-          const rem = Math.max(0, (g.pair[lanes[a]].get(lanes[m + 1])?.pressure ?? 0) - (prefP[m] - prefP[a]));
-          if (rem > need) need = rem;
-        }
-        pairP.push(need); sumP += need; prefP.push(sumP);
-      }
-      const wideShare = Math.max(effIndent, (width - (k - 1 - sumP) * effIndent) / (1 + sumP));
-      return { lanes, steps: pairP.map(p => effIndent + (wideShare - effIndent) * p) };
-    });
-
-    const unbacked = new Float64Array(n), firstClear = new Float64Array(n);
-    const spans: [number, number][] = [];
-    for (let i = 0; i < n; i++) {
-      const ci = cards[i], h = ci.bottom - ci.top;
-      firstClear[i] = ci.titleRow ? ci.titleRow.firstRight + cfg.shadow : cfg.indent;
-      if (h <= EPS) continue;
-      const bList = backs[i];
-      if (!bList.length) { unbacked[i] = 1; continue; }
-      spans.length = 0;
-      for (let k = 0; k < bList.length; k++) {
-        const cj = cards[bList[k]], a = ci.top > cj.top ? ci.top : cj.top, b = ci.bottom < cj.bottom ? ci.bottom : cj.bottom;
-        if (b > a) spans.push([a, b]);
-      }
-      let backed = 0;
-      if (spans.length) {
-        if (spans.length > 1) spans.sort((a, b) => a[0] - b[0]);
-        let cs = spans[0][0], ce = spans[0][1];
-        for (let s = 1; s < spans.length; s++) {
-          if (spans[s][0] <= ce) { if (spans[s][1] > ce) ce = spans[s][1]; }
-          else { backed += ce - cs; cs = spans[s][0]; ce = spans[s][1]; }
-        }
-        backed += ce - cs;
-      }
-      unbacked[i] = Math.max(0, 1 - backed / h);
-    }
-
-    const rows: RowSpec[] = [];
-    for (let i = 0; i < n; i++) {
-      const c = cards[i];
-      for (const isTime of [false, true]) {
-        const data = isTime ? c.timeRow : c.titleRow;
-        if (!data) continue;
-        const blockers: { j: number; loss: number }[] = [];
-        for (const j of fronts[i]) {
-          const rep = g.pair[i].get(j)!;
-          if ((isTime ? rep.timeShare : rep.titleShare) > EPS) blockers.push({ j, loss: isTime ? rep.timeLoss : rep.titleLoss });
-        }
-        rows.push({ cardIdx: i, isTime, data, blockers });
-      }
-    }
-
-    const hints = Array.from({ length: n }, () => new Map<number, number>());
-    for (const { lanes, steps } of cliques) {
-      for (let m = 0; m < steps.length; m++) hints[lanes[m + 1]].set(lanes[m], Math.max(hints[lanes[m + 1]].get(lanes[m]) ?? 0, steps[m]));
-    }
-    const preferred = blendToCap(packDAG(n, order, backs, (i, k, bk) => Math.max(backGaps[i][k], hints[i].get(bk) ?? 0))!, minX, cap);
-
-    return { n, width, cap, order, rank, anchor, backs, fronts, backGaps, frontGaps, maxDepth, maxClique, cliques, unbacked, firstClear, rows, minX, preferred };
-  }
-
-  function finishState(m: OrderModel, x: Float64Array, readability: number, titleRead: number, complete: boolean): EvalState {
-    const { n, width } = m;
-    let shapeError = 0;
-    for (let ci = 0; ci < m.cliques.length; ci++) {
-      const { lanes, steps } = m.cliques[ci];
-      shapeError += (x[lanes[0]] / width) ** 2;
-      let acc = 0;
-      for (let k = 0; k < lanes.length; k++) {
-        const wide = (k + 1 < lanes.length ? x[lanes[k + 1]] : width) - x[lanes[k]];
-        const desired = k < steps.length ? steps[k] : Math.max(0, width - acc);
-        acc += desired; shapeError += ((wide - desired) / width) ** 2;
-      }
-    }
-    shapeError /= Math.max(1, m.cliques.length);
-
-    const rounded: number[] = [];
-    for (let i = 0; i < n; i++) { const r = Math.round(x[i] * 2) / 2; if (!rounded.includes(r)) rounded.push(r); }
-    rounded.sort((a, b) => a - b);
-    const distinctLefts = rounded.length, extraEdges = Math.max(0, distinctLefts - m.maxClique) / n;
-
-    if (distinctLefts === m.maxClique && m.maxClique >= 2 && rounded[0] <= 0.5) {
-      let eqErr = 0;
-      for (let t = 0; t < distinctLefts; t++) eqErr += ((rounded[t] - (t / distinctLefts) * width) / width) ** 2;
-      shapeError = Math.min(shapeError, eqErr / distinctLefts);
-    }
-
-    let sumExcess = 0, deadSum = 0, maxUnbacked = 0;
-    for (let i = 0; i < n; i++) {
-      const xi = x[i], excess = xi > cfg.indent ? xi - cfg.indent : 0;
-      sumExcess += excess;
-      if (m.unbacked[i] > EPS && excess > EPS) {
-        deadSum += m.unbacked[i] * (excess / width);
-        if (m.unbacked[i] > 0.2 && xi > maxUnbacked) maxUnbacked = xi;
-      }
-    }
-    const deadLeft = deadSum / n;
-    const value = readability - SHAPE_WEIGHT * shapeError - EDGE_REUSE_WEIGHT * extraEdges - DEAD_LEFT_WEIGHT * deadLeft - 0.25 * (sumExcess / (n * width));
-    return { x, readability, titleRead, shapeError, extraEdges, deadLeft, maxUnbacked, distinctLefts, maxLeft: rounded[distinctLefts - 1] ?? 0, complete, value };
-  }
-
-  function evalFast(m: OrderModel, x: Float64Array): EvalState {
-    const { n, width, rows } = m, sh = cfg.shadow, padR = cfg.paddingRight;
-    let readSum = 0, titleSum = 0, complete = true;
-    for (let ri = 0; ri < rows.length; ri++) {
-      const row = rows[ri], xi = x[row.cardIdx], d = row.data, len = d.glyphs.length;
-      const ownEdge = width - padR - xi, ownTot = lookup(d.curveTot, len, ownEdge);
-      let shown = ownTot, pref = row.isTime ? ownTot : lookup(d.curvePref, len, ownEdge);
-      for (let bi = 0; bi < row.blockers.length; bi++) {
-        const b = row.blockers[bi], cutEdge = x[b.j] - sh - xi;
-        if (cutEdge >= ownEdge) continue;
-        const openTot = lookup(d.curveTot, len, cutEdge), rem = 1 - b.loss;
-        const effTot = openTot + (ownTot - openTot) * rem;
-        if (effTot < shown) shown = effTot;
-        if (!row.isTime) {
-          const openPref = lookup(d.curvePref, len, cutEdge), effPref = openPref + (pref - openPref) * rem * rem;
-          if (effPref < pref) pref = effPref;
-        }
-      }
-      if (shown < len - 1e-4) complete = false;
-      if (row.isTime) readSum += scoreTime(shown, len);
-      else { const ts = scoreTitle(shown, pref, len); titleSum += ts; readSum += ts; }
-    }
-    return finishState(m, x, readSum / n, titleSum / n, complete);
-  }
-
-  function evalExact(cards: readonly PrepCard[], m: OrderModel, x: Float64Array): { state: EvalState; complex: boolean } {
-    const { n, width, rows } = m, sh = cfg.shadow, cornerR = cfg.borderRadius + sh, clipR = width - cfg.paddingRight, slope = 1 - PREFIX_FLOOR;
-    let readSum = 0, titleSum = 0, complete = true, anyComplex = false;
-
-    for (const row of rows) {
-      const card = cards[row.cardIdx], xi = x[row.cardIdx], glyphs = row.data.glyphs, len = glyphs.length;
-      let total = 0, prefix = 0, run = 1;
-
-      for (const g of glyphs) {
-        const gx0 = xi + g.left, gx1 = xi + g.right, gy0 = card.top + g.top, gy1 = card.top + g.bottom, gh = gy1 - gy0;
-        const botClip = Math.min(gy1, card.bottom);
-        let fullCut = clipR;
-        const partials: { left: number; top: number; bot: number }[] = [];
-
-        for (const b of row.blockers) {
-          const fc = cards[b.j], fTop = fc.top - sh, fBot = fc.bottom + sh, fLeft = x[b.j] - sh;
-          if (fTop >= gy1 || fBot <= gy0 || fLeft >= gx1) continue;
-          if (fTop + cornerR <= gy0 + EPS && fBot - cornerR >= gy1 - EPS) { if (fLeft < fullCut) fullCut = fLeft; }
-          else partials.push({ left: fLeft, top: fTop, bot: fBot });
-        }
-
-        let exposed = 0;
-        if (!partials.length && botClip >= gy1 - EPS) {
-          exposed = horizExposure(g.prof.h, fullCut, gx0, gx1);
-        } else if (gx0 < clipR && gh > EPS) {
-          anyComplex = true;
-          const rh = gh * 0.25, pv = g.prof.v, ph = g.prof.h;
-          for (let r = 0; r < 4; r++) {
-            const ry0 = gy0 + r * rh, ry1 = Math.min(gy0 + (r + 1) * rh, botClip);
-            if (ry1 <= ry0 + EPS || pv[r] <= EPS) continue;
-            const edges = [ry0, ry1];
-            for (const p of partials) {
-              if (p.top > ry0 + EPS && p.top < ry1 - EPS) edges.push(p.top);
-              if (p.bot > ry0 + EPS && p.bot < ry1 - EPS) edges.push(p.bot);
-            }
-            if (edges.length > 2) edges.sort((a, b) => a - b);
-            for (let e = 1; e < edges.length; e++) {
-              const sy0 = edges[e - 1], sy1 = edges[e];
-              if (sy1 <= sy0 + EPS) continue;
-              const mid = (sy0 + sy1) * 0.5;
-              let cut = fullCut;
-              for (const p of partials) {
-                if (p.top < mid && p.bot > mid) {
-                  let edge = p.left;
-                  const near = Math.min(mid - p.top, p.bot - mid);
-                  if (cornerR > 0 && near < cornerR) edge += cornerR - Math.sqrt(Math.max(0, cornerR * cornerR - (cornerR - near) ** 2));
-                  if (edge < cut) cut = edge;
-                }
-              }
-              exposed += ((sy1 - sy0) / rh) * pv[r] * horizExposure(ph, cut, gx0, gx1);
-            }
-          }
-          if (exposed > 1) exposed = 1;
-        }
-        const cred = exposed >= 1 - EPS ? 1 : exposed <= EPS ? 0 : glyphCredit(1 - exposed);
-        total += cred; prefix += cred * run; run *= PREFIX_FLOOR + slope * cred;
-      }
-
-      if (total < len - 1e-4) complete = false;
-      if (row.isTime) readSum += scoreTime(total, len);
-      else { const ts = scoreTitle(total, prefix, len); titleSum += ts; readSum += ts; }
-    }
-    return { state: finishState(m, x, readSum / n, titleSum / n, complete), complex: anyComplex };
-  }
-
-  function preferState(a: EvalState, b: EvalState): boolean {
-    if (Math.abs(a.readability - b.readability) > CLOSE_CALL || Math.abs(a.titleRead - b.titleRead) > CLOSE_CALL) return a.value > b.value + EPS;
-    const arrA = SHAPE_WEIGHT * a.shapeError + EDGE_REUSE_WEIGHT * a.extraEdges + DEAD_LEFT_WEIGHT * a.deadLeft;
-    const arrB = SHAPE_WEIGHT * b.shapeError + EDGE_REUSE_WEIGHT * b.extraEdges + DEAD_LEFT_WEIGHT * b.deadLeft;
-    if (Math.abs(arrB - arrA) > 1e-4) return arrA < arrB;
-    if (a.distinctLefts !== b.distinctLefts) return a.distinctLefts < b.distinctLefts;
-    if (Math.abs(b.maxLeft - a.maxLeft) > 0.25) return a.maxLeft < b.maxLeft;
-    return a.value > b.value + EPS;
-  }
-
-  function aimedSeed(m: OrderModel, tFrac: number, mFrac: number): Float64Array | null {
-    const limits = new Float64Array(m.n).fill(m.cap);
-    const req = Array.from({ length: m.n }, () => new Map<number, number>());
-    for (const row of m.rows) {
-      const cnt = Math.ceil(row.data.glyphs.length * (row.isTime ? mFrac : tFrac));
-      if (!cnt) continue;
-      const edge = row.data.glyphs[cnt - 1].right;
-      limits[row.cardIdx] = Math.min(limits[row.cardIdx], m.width - cfg.paddingRight - edge);
-      for (const b of row.blockers) if (b.loss > 0.035) req[b.j].set(row.cardIdx, Math.max(req[b.j].get(row.cardIdx) ?? 0, edge + cfg.shadow));
-    }
-    return packDAG(m.n, m.order, m.backs, (i, k, bk) => Math.max(m.backGaps[i][k], req[i].get(bk) ?? 0), limits);
-  }
-
   function projectInto(m: OrderModel, x: Float64Array, out: Float64Array, i: number, wanted: number): boolean {
-    if (m.anchor[i]) return false;
+    if (!m.backs[i].length) return false;
     const edge = clamp(wanted, 0, m.cap);
     if (Math.abs(edge - x[i]) < 0.25) return false;
     out.set(x); out[i] = edge;
+    const ri = m.rank[i];
     if (edge > x[i]) {
-      for (let p = 0; p < m.n; p++) {
+      for (let p = ri + 1; p < m.n; p++) {
         const j = m.order[p], bList = m.backs[j], bGaps = m.backGaps[j];
         for (let k = 0; k < bList.length; k++) { const req = out[bList[k]] + bGaps[k]; if (req > out[j]) out[j] = req; }
       }
     } else {
-      for (let p = m.n - 1; p >= 0; p--) {
+      for (let p = ri - 1; p >= 0; p--) {
         const j = m.order[p], fList = m.fronts[j], fGaps = m.frontGaps[j];
         for (let k = 0; k < fList.length; k++) { const req = out[fList[k]] - fGaps[k]; if (req < out[j]) out[j] = req; }
       }
     }
-    for (let j = 0; j < m.n; j++) if (out[j] < -EPS || out[j] > m.cap + EPS || (m.anchor[j] && Math.abs(out[j]) > EPS)) return false;
+    for (let j = 0; j < m.n; j++) if (out[j] < -EPS || out[j] > m.cap + EPS) return false;
     return true;
   }
 
-  function polishFast(m: OrderModel, initial: EvalState, scratch: Float64Array): EvalState {
-    if (initial.complete && initial.shapeError < 1e-4 && initial.extraEdges < 1e-4 && initial.deadLeft < 1e-4) return initial;
-    const byCard: RowSpec[][] = Array.from({ length: m.n }, () => []);
-    const byBlocker: RowSpec[][] = Array.from({ length: m.n }, () => []);
-    for (const row of m.rows) {
-      byCard[row.cardIdx].push(row);
-      for (const b of row.blockers) if (b.loss > 0.08) byBlocker[b.j].push(row);
-    }
-
-    let best = initial;
-    const sh = cfg.shadow, padR = cfg.paddingRight, steps = [m.width / 8, m.width / 18, m.width / 40, m.width / 84];
-    for (let round = 0; round < steps.length; round++) {
-      for (let pass = 0; pass < (round < 2 ? 2 : 1); pass++) {
-        let improved = false;
-        for (let i = 0; i < m.n; i++) {
-          if (m.anchor[i]) continue;
-          const xi = best.x[i], probes = [xi - steps[round], xi + steps[round]];
-          for (const row of byBlocker[i]) {
-            const origin = best.x[row.cardIdx] + sh, gl = row.data.glyphs;
-            for (let g = 0; g < gl.length; g++) if (origin + gl[g].right > xi + 0.25) { probes.push(origin + gl[g].right); break; }
-          }
-          for (const row of byCard[i]) {
-            let cut = m.width - padR;
-            for (const b of row.blockers) if (b.loss > 0.4) { const fc = best.x[b.j] - sh; if (fc < cut) cut = fc; }
-            const gl = row.data.glyphs;
-            for (let g = 0; g < gl.length; g++) if (cut - gl[g].right < xi - 0.25) { probes.push(cut - gl[g].right); break; }
-          }
-          for (let k = 0; k < m.backs[i].length; k++) probes.push(best.x[m.backs[i][k]] + m.backGaps[i][k]);
-          for (let k = 0; k < m.fronts[i].length; k++) probes.push(best.x[m.fronts[i][k]] - m.frontGaps[i][k]);
-          if (round === 0 && pass === 0) {
-            probes.push(m.preferred[i]);
-            for (const row of byCard[i]) { const fit = m.width - padR - row.data.maxRight; if (fit >= 0 && fit <= m.cap) probes.push(fit); }
-            for (const bk of m.backs[i]) probes.push(best.x[bk] + m.firstClear[bk]);
-            for (let j = 0; j < m.n; j++) if (j !== i) probes.push(best.x[j]);
-          }
-
-          let bestVal = best.value, bestCopy: Float64Array | null = null, bestState = best;
-          for (let pi = 0; pi < probes.length; pi++) {
-            if (!projectInto(m, best.x, scratch, i, probes[pi])) continue;
-            const st = evalFast(m, scratch);
-            if (st.value > bestVal + EPS) { bestVal = st.value; bestCopy = scratch.slice(); bestState = { ...st, x: bestCopy }; }
-          }
-          if (bestCopy) { best = bestState; improved = true; }
-        }
-        if (!improved) break;
-      }
-    }
-    return best;
+  function preferState(a: EvalState, b: EvalState): boolean {
+    if (Math.abs(a.read - b.read) > CLOSE_CALL) return a.value > b.value + EPS;
+    if (Math.abs(b.arr - a.arr) > Math.max(1e-4, Math.abs(b.read - a.read) * 0.25)) return a.arr < b.arr;
+    return a.value > b.value + EPS;
   }
 
-  function clusterKey(cards: readonly PrepCard[], W: number): string {
-    const baseTop = cards[0].top;
-    let key = String(Math.round(W));
-    for (let i = 0; i < cards.length; i++) {
-      const c = cards[i];
-      // Relative vertical offsets let identical patterns at different times of day share cached results!
-      const rt = Math.round((c.top - baseTop) * 4);
-      const rb = Math.round((c.bottom - baseTop) * 4);
-      key += `|${rt},${rb},${c.title.length}:${c.title},${c.timeRow ? c.time : ''}`;
+  function evaluate(cards: readonly PrepCard[], m: OrderModel, x: Float64Array): EvalState {
+    const { n, width: W } = m, sh = cfg.shadow, clipR = W - cfg.paddingRight, slope = 1 - PREFIX_FLOOR;
+    if (roundBuf.length < n) roundBuf = new Float64Array(n);
+    if (edgeBuf.length < 2 * n + 2) edgeBuf = new Float64Array(2 * n + 2);
+
+    let readSum = 0, complete = true;
+    for (let ri = 0; ri < m.rows.length; ri++) {
+      const row = m.rows[ri], card = cards[row.cardIdx], xi = x[row.cardIdx], glyphs = row.data.glyphs, len = glyphs.length;
+      const fullB = row.fullBlockers, partB = row.partBlockers;
+
+      let fullCut = clipR;
+      for (let bi = 0; bi < fullB.length; bi++) {
+        const fLeft = x[fullB[bi]] - sh;
+        if (fLeft < fullCut) fullCut = fLeft;
+      }
+
+      let total = 0, prefix = 0, run = 1;
+      if (!partB.length) {
+        if (xi + row.data.maxRight <= fullCut + EPS) {
+          total = prefix = len;
+        } else if (xi + glyphs[0].left < fullCut - EPS) {
+          for (let gi = 0; gi < len; gi++) {
+            const g = glyphs[gi], gx0 = xi + g.left, gx1 = xi + g.right;
+            if (gx0 >= fullCut - EPS) break;
+            const cred = fullCut >= gx1 - EPS ? 1 : glyphCredit((gx1 - fullCut) / (gx1 - gx0));
+            total += cred; prefix += cred * run; run *= PREFIX_FLOOR + slope * cred;
+          }
+        }
+      } else {
+        let minPartLeft = fullCut;
+        for (let pi = 0; pi < partB.length; pi++) {
+          const fl = x[partB[pi]] - sh;
+          if (fl < minPartLeft) minPartLeft = fl;
+        }
+        if (xi + row.data.maxRight <= minPartLeft + EPS) {
+          total = prefix = len;
+        } else if (xi + glyphs[0].left < fullCut - EPS) {
+          const originY = row.originY, cardTop = card.top, cardBot = card.bottom;
+          for (let gi = 0; gi < len; gi++) {
+            const g = glyphs[gi], gx0 = xi + g.left, gx1 = xi + g.right, gw = gx1 - gx0;
+            if (gx0 >= fullCut - EPS) break;
+            if (gx1 <= minPartLeft + EPS) {
+              total += 1; prefix += run; continue;
+            }
+            const gy1 = originY + g.bottom < cardBot ? originY + g.bottom : cardBot;
+            const gy0 = originY + g.top < gy1 - EPS ? originY + g.top : cardTop;
+            const gh = gy1 - gy0;
+            let gCut = fullCut, ec = 2;
+            edgeBuf[0] = gy0; edgeBuf[1] = gy1;
+            for (let pi = 0; pi < partB.length; pi++) {
+              const j = partB[pi], fc = cards[j], fLeft = x[j] - sh;
+              if (fLeft >= gx1 || fLeft >= gCut) continue;
+              const fTop = fc.top - sh, fBot = fc.bottom + sh;
+              if (fTop >= gy1 || fBot <= gy0) continue;
+              if (fTop <= gy0 + EPS && fBot >= gy1 - EPS) gCut = fLeft;
+              else {
+                if (fTop > gy0 + EPS && fTop < gy1 - EPS) edgeBuf[ec++] = fTop;
+                if (fBot > gy0 + EPS && fBot < gy1 - EPS) edgeBuf[ec++] = fBot;
+              }
+            }
+            let exposed = 0;
+            if (gh > EPS && gw > EPS) {
+              if (ec === 2) {
+                exposed = gCut >= gx1 - EPS ? 1 : gCut <= gx0 + EPS ? 0 : (gCut - gx0) / gw;
+              } else {
+                for (let a = 1; a < ec; a++) {
+                  const v = edgeBuf[a]; let b = a - 1;
+                  while (b >= 0 && edgeBuf[b] > v) { edgeBuf[b + 1] = edgeBuf[b]; b--; }
+                  edgeBuf[b + 1] = v;
+                }
+                for (let e = 1; e < ec; e++) {
+                  const sy0 = edgeBuf[e - 1], sy1 = edgeBuf[e];
+                  if (sy1 <= sy0 + EPS) continue;
+                  const mid = (sy0 + sy1) * 0.5;
+                  let cut = gCut;
+                  for (let pi = 0; pi < partB.length; pi++) {
+                    const j = partB[pi], fc = cards[j];
+                    if (fc.top - sh < mid && fc.bottom + sh > mid) { const fl = x[j] - sh; if (fl < cut) cut = fl; }
+                  }
+                  exposed += ((sy1 - sy0) / gh) * clamp((cut - gx0) / gw, 0, 1);
+                }
+              }
+            }
+            const cred = exposed >= 1 - EPS ? 1 : exposed <= EPS ? 0 : glyphCredit(1 - exposed);
+            total += cred; prefix += cred * run; run *= PREFIX_FLOOR + slope * cred;
+          }
+        }
+      }
+
+      if (total < len - 1e-4) complete = false;
+      readSum += row.isTime ? scoreTime(total, len) : scoreTitle(total, prefix, len);
     }
-    return key;
+
+    let shapeError = 0;
+    for (let ci = 0; ci < m.cliques.length; ci++) {
+      const { lanes, steps } = m.cliques[ci];
+      shapeError += (x[lanes[0]] / W) ** 2;
+      let acc = 0;
+      for (let k = 0; k < lanes.length; k++) {
+        const wide = (k + 1 < lanes.length ? x[lanes[k + 1]] : W) - x[lanes[k]];
+        const desired = k < steps.length ? steps[k] : Math.max(0, W - acc);
+        acc += desired; shapeError += ((wide - desired) / W) ** 2;
+      }
+    }
+    shapeError /= Math.max(1, m.cliques.length);
+
+    let distinctLefts = 0;
+    for (let i = 0; i < n; i++) {
+      const r = Math.round(x[i] * 2) * 0.5;
+      let dup = false;
+      for (let k = 0; k < distinctLefts; k++) if (roundBuf[k] === r) { dup = true; break; }
+      if (!dup) {
+        let pos = distinctLefts++;
+        while (pos > 0 && roundBuf[pos - 1] > r) { roundBuf[pos] = roundBuf[pos - 1]; pos--; }
+        roundBuf[pos] = r;
+      }
+    }
+    const extraEdges = Math.max(0, distinctLefts - m.maxClique) / n;
+    if (distinctLefts === m.maxClique && m.maxClique >= 2 && roundBuf[0] <= 0.5) {
+      let eqErr = 0;
+      for (let t = 0; t < distinctLefts; t++) eqErr += ((roundBuf[t] - (t / distinctLefts) * W) / W) ** 2;
+      shapeError = Math.min(shapeError, eqErr / distinctLefts);
+    }
+
+    let sumExcess = 0, deadSum = 0, bodyDeficit = 0;
+    for (let i = 0; i < n; i++) {
+      const xi = x[i], excess = xi > cfg.indent ? xi - cfg.indent : 0;
+      sumExcess += excess;
+      if (m.bodyWeight > 0) {
+        const front = m.bodyFront[i], exposed = (front < 0 ? W : x[front]) - xi;
+        const deficit = Math.max(0, 1 - exposed / cfg.indent);
+        bodyDeficit += deficit * deficit;
+      }
+      if (m.unbacked[i] > EPS && excess > EPS) deadSum += m.unbacked[i] * (excess / W);
+    }
+
+    const read = readSum / n;
+    const arr = m.enclosedPenalty + (m.bodyWeight * bodyDeficit + DEAD_LEFT_WEIGHT * deadSum) / n
+      + SHAPE_WEIGHT * shapeError + EDGE_REUSE_WEIGHT * extraEdges;
+    const value = read - arr - 0.25 * (sumExcess / (n * W));
+    return { x, value, read, arr, complete };
   }
 
   function solveCluster(cards: readonly PrepCard[], W: number): readonly BlockPlacement[] {
     const n = cards.length;
     if (n === 1) return [{ startInset: 0, endInset: 0, order: 0 }];
+    if (matBuf.length < n * n) matBuf = new Float64Array(n * n);
 
     let key = '';
     if (cfg.clusterCacheSize > 0) {
-      key = clusterKey(cards, W);
+      const baseTop = cards[0].top;
+      key = String(Math.round(W));
+      for (const c of cards) {
+        key += `|${Math.round((c.top - baseTop) * 4)},${Math.round((c.bottom - baseTop) * 4)},${Math.round(c.titleOffset * 4)},${Math.round(c.timeOffset * 4)},${c.title.length}:${c.title},${c.timeRow ? c.time : ''}`;
+      }
       const cached = clusterCache.get(key);
       if (cached) {
         clusterCache.delete(key);
@@ -782,10 +439,265 @@ export function createOverlapPlacer(config: OverlapLayoutConfig = {}) {
       }
     }
 
-    const graph = buildGraph(cards), orders = generateOrders(cards, graph);
-    const shortlist: { model: OrderModel; state: EvalState }[] = [];
-    const isOptimal = (st: EvalState) => st.complete && st.shapeError < 1e-4 && st.extraEdges < 1e-4 && st.maxUnbacked <= cfg.indent + 1;
-    const finish = (placements: BlockPlacement[]) => {
+    // 1. Overlap graph, pair occlusion stats, maximal cliques, and greedy rails
+    const adj = cards.map((a, i) => cards.flatMap((b, j) => (i !== j && overlapsY(a, b) ? [j] : [])));
+    const pair = cards.map((back, i) => {
+      const m = new Map<number, { titleLoss: number; titleShare: number; timeLoss: number; timeShare: number; pressure: number; gripExtra: number }>();
+      const tall = back.bottom - back.top >= cfg.minGripHeight;
+      for (const j of adj[i]) {
+        const front = cards[j];
+        const t = rowOcclusion(back, back.titleRow, back.top + back.titleOffset, front);
+        const tm = rowOcclusion(back, back.timeRow, back.top + back.timeOffset, front);
+        const hitsGrip = tall && (
+          (front.top < back.top + cfg.gripHeight && front.bottom > back.top) ||
+          (front.top < back.bottom && front.bottom > back.bottom - cfg.gripHeight)
+        );
+        m.set(j, {
+          titleLoss: t.loss, titleShare: t.share, timeLoss: tm.loss, timeShare: tm.share,
+          pressure: Math.min(1, 2 * Math.max(t.loss, tm.loss)), gripExtra: hitsGrip ? cfg.gripExtra : 0,
+        });
+      }
+      return m;
+    });
+    const rawCliques: number[][] = [];
+    let active: number[] = [];
+    let firstEnd = Infinity;
+    for (const [i, card] of cards.entries()) {
+      if (card.bottom <= card.top) continue;
+      if (card.top >= firstEnd) {
+        // Until a card ends, each new start only enlarges the current clique.
+        if (active.length > 1) rawCliques.push(active);
+        active = active.filter(j => cards[j].bottom > card.top);
+        firstEnd = active.reduce((end, j) => Math.min(end, cards[j].bottom), Infinity);
+      }
+      active.push(i);
+      firstEnd = Math.min(firstEnd, card.bottom);
+    }
+    if (active.length > 1) rawCliques.push(active);
+    const laneEnds: number[] = [];
+    const rails = cards.map(c => {
+      let l = laneEnds.findIndex(e => e <= c.top);
+      if (l < 0) l = laneEnds.length;
+      laneEnds[l] = c.bottom;
+      return l;
+    });
+    const railCount = laneEnds.length;
+
+    // 2. Candidate paint orders (allow a taller card to anchor at x=0 when a clipped opener is shorter)
+    const ids = Array.from({ length: n }, (_, i) => i);
+    const initial = ids.filter(i => cards[i].top === cards[0].top);
+    const isInit = new Uint8Array(n);
+    for (const i of initial) isInit[i] = 1;
+    const vClip = Float64Array.from(cards, clipFrac);
+    const rootEligible = initial.slice();
+    if (initial.some(i => vClip[i] > 0.35)) {
+      for (const j of ids) if (!isInit[j] && initial.some(i => cards[j].bottom > cards[i].bottom)) rootEligible.push(j);
+    }
+
+    const orders: number[][] = [], seen = new Set<string>();
+    const budget = 28;
+    const addOrder = (proposal: number[]) => {
+      if (n > 4 && orders.length >= budget) return;
+      let ptr = 0;
+      const ord = proposal.map(i => (isInit[i] ? initial[ptr++] : i));
+      const rank = new Int32Array(n);
+      for (let r = 0; r < n; r++) rank[ord[r]] = r;
+      if (!rootEligible.some(i => adj[i].every(j => rank[j] >= rank[i]))) return;
+      let sig = '';
+      for (let i = 0; i < n; i++) for (const j of adj[i]) if (j > i) sig += rank[i] < rank[j] ? '1' : '0';
+      if (seen.has(sig)) return;
+      seen.add(sig); orders.push(ord);
+    };
+
+    addOrder(ids.slice().sort((a, b) => rails[a] - rails[b] || a - b));
+    addOrder(ids);
+    if (n <= 4) {
+      const used = new Uint8Array(n), cur: number[] = [];
+      const perm = () => {
+        if (cur.length === n) return addOrder(cur);
+        for (let i = 0; i < n; i++) {
+          if (used[i]) continue;
+          used[i] = 1; cur.push(i); perm(); cur.pop(); used[i] = 0;
+        }
+      };
+      perm();
+    } else {
+      for (let off = 1; off < Math.min(railCount, 4); off++) {
+        addOrder(ids.slice().sort((a, b) => ((rails[a] + off) % railCount) - ((rails[b] + off) % railCount) || a - b));
+      }
+      const peak = Math.max(2, ...rawCliques.map(c => c.length));
+      for (const K of new Set([2, Math.min(3, peak), Math.min(4, peak)])) {
+        const bands: number[][] = Array.from({ length: K }, () => []);
+        for (let i = 0; i < n; i++) {
+          let bestT = 0, bestCost = Infinity;
+          for (let t = 0; t < K; t++) {
+            let body = 0, titleL = 0, timeL = 0;
+            for (const p of bands[t]) {
+              const rep = pair[p].get(i);
+              if (!rep) continue;
+              body = 1;
+              if (rep.titleLoss > titleL) titleL = rep.titleLoss;
+              if (rep.timeLoss > timeL) timeL = rep.timeLoss;
+            }
+            const cost = titleL * 100 + timeL * 6 + body * 2 + t * 0.01;
+            if (cost < bestCost) { bestCost = cost; bestT = t; }
+          }
+          bands[bestT].push(i);
+        }
+        for (let rot = 0; rot < K; rot++) addOrder([...bands.slice(rot), ...bands.slice(0, rot)].flat());
+      }
+      for (let pivot = 1; pivot < n && orders.length < budget; pivot++) {
+        addOrder([0, pivot, ...ids.slice(1).filter(i => i !== pivot)]);
+        addOrder([0, ...ids.slice(1).filter(i => i !== pivot), pivot]);
+        if (cards[pivot].bottom > cards[0].bottom) addOrder([pivot, ...ids.filter(i => i !== pivot)]);
+      }
+    }
+
+    // 3. Compile order model (pre-splits full vs partial row blockers and precomputes enclosed clip penalty)
+    const sh = cfg.shadow, clipR = W - cfg.paddingRight;
+    const compileOrder = (order: number[]): OrderModel => {
+      const rank = new Int32Array(n);
+      for (let r = 0; r < n; r++) rank[order[r]] = r;
+      const backs: number[][] = Array.from({ length: n }, () => []);
+      const fronts: number[][] = Array.from({ length: n }, () => []);
+      for (let i = 0; i < n; i++) for (const j of adj[i]) (rank[j] < rank[i] ? backs[i] : fronts[i]).push(j);
+
+      const depth = new Int32Array(n);
+      let maxDepth = 0;
+      for (const i of order) {
+        for (const j of backs[i]) if (depth[j] + 1 > depth[i]) depth[i] = depth[j] + 1;
+        if (depth[i] > maxDepth) maxDepth = depth[i];
+      }
+      const cap = Math.max(0, W - Math.min(cfg.minCard, W / (maxDepth + 1)));
+      const bGap = Math.min(cfg.bodyGap, cap / Math.max(1, maxDepth));
+      const capArr = new Float64Array(n).fill(cap);
+
+      let gripScale = 1;
+      let minX = packDAG(n, order, backs, (i, _k, bk) => bGap + pair[bk].get(i)!.gripExtra, capArr);
+      if (!minX) {
+        let lo = 0, hi = 1;
+        for (let it = 0; it < 8; it++) {
+          const mid = (lo + hi) * 0.5;
+          if (packDAG(n, order, backs, (i, _k, bk) => bGap + pair[bk].get(i)!.gripExtra * mid, capArr)) lo = mid; else hi = mid;
+        }
+        gripScale = lo;
+        minX = packDAG(n, order, backs, (i, _k, bk) => bGap + pair[bk].get(i)!.gripExtra * gripScale)!;
+      }
+      const backGaps = backs.map((bList, i) => bList.map(bk => bGap + pair[bk].get(i)!.gripExtra * gripScale));
+      const frontGaps = fronts.map((fList, j) => fList.map(i => backGaps[i][backs[i].indexOf(j)]));
+
+      let maxClique = 1;
+      const cliques = rawCliques.map(group => {
+        if (group.length > maxClique) maxClique = group.length;
+        const lanes = group.slice().sort((a, b) => rank[a] - rank[b]), k = lanes.length;
+        const effIndent = Math.min(cfg.indent, Math.max(0, W - Math.min(cfg.minCard, W / k)) / Math.max(1, k - 1));
+        const pairP: number[] = [], prefP = [0];
+        let sumP = 0;
+        for (let m = 0; m < k - 1; m++) {
+          let need = 0;
+          for (let a = 0; a <= m; a++) {
+            const rem = Math.max(0, (pair[lanes[a]].get(lanes[m + 1])?.pressure ?? 0) - (prefP[m] - prefP[a]));
+            if (rem > need) need = rem;
+          }
+          pairP.push(need); sumP += need; prefP.push(sumP);
+        }
+        const wideShare = Math.max(effIndent, (W - (k - 1 - sumP) * effIndent) / (1 + sumP));
+        return { lanes, steps: pairP.map(p => effIndent + (wideShare - effIndent) * p) };
+      });
+
+      const unbacked = new Float64Array(n);
+      const bodyWeight = cfg.indent > 0 ? EXPOSED_BODY_WEIGHT * clamp(2 - W / (maxClique * cfg.minCard), 0, 1) : 0;
+      const bodyFront = new Int32Array(n).fill(-1);
+      let buriedSum = 0;
+
+      for (let i = 0; i < n; i++) {
+        const ci = cards[i], h = ci.bottom - ci.top, center = (ci.top + ci.bottom) * 0.5;
+        let enclosed = false;
+        for (const j of fronts[i]) {
+          const cj = cards[j];
+          if (cj.top <= ci.top + EPS && cj.bottom >= ci.bottom - EPS) enclosed = true;
+          if (bodyWeight > 0 && cj.top <= center && center < cj.bottom && (bodyFront[i] === -1 || rank[j] < rank[bodyFront[i]])) {
+            bodyFront[i] = j;
+          }
+        }
+        if (enclosed && vClip[i] > EPS) buriedSum += vClip[i] * vClip[i];
+        if (h <= EPS) continue;
+        if (!backs[i].length) { unbacked[i] = 1; continue; }
+        // Back cards already follow start order, so merge their spans in one pass.
+        let backed = 0, start = ci.top, end = ci.top;
+        for (const j of backs[i]) {
+          const from = Math.max(ci.top, cards[j].top);
+          const to = Math.min(ci.bottom, cards[j].bottom);
+          if (to <= from) continue;
+          if (from > end) {
+            backed += end - start;
+            start = from;
+          }
+          end = Math.max(end, to);
+        }
+        backed += end - start;
+        unbacked[i] = Math.max(0, 1 - backed / h);
+      }
+
+      const rows: RowSpec[] = [];
+      for (let i = 0; i < n; i++) {
+        const c = cards[i];
+        for (const isTime of [false, true]) {
+          const data = isTime ? c.timeRow : c.titleRow;
+          if (!data) continue;
+          const originY = c.top + (isTime ? c.timeOffset : c.titleOffset);
+          const rowBot = Math.min(originY + data.maxBottom, c.bottom);
+          const rowTop = originY + data.minTop < rowBot - EPS ? originY + data.minTop : c.top;
+          const fullBlockers: number[] = [], partBlockers: number[] = [];
+          const blockers: { j: number; loss: number }[] = [];
+          for (const j of fronts[i]) {
+            const p = pair[i].get(j)!;
+            if ((isTime ? p.timeShare : p.titleShare) <= EPS) continue;
+            blockers.push({ j, loss: isTime ? p.timeLoss : p.titleLoss });
+            const fc = cards[j];
+            if (fc.top - sh <= rowTop + EPS && fc.bottom + sh >= rowBot - EPS) fullBlockers.push(j);
+            else partBlockers.push(j);
+          }
+          rows.push({ cardIdx: i, isTime, data, originY, fullBlockers, partBlockers, blockers });
+        }
+      }
+
+      matBuf.fill(0, 0, n * n);
+      for (const { lanes, steps } of cliques) {
+        for (let m = 0; m < steps.length; m++) {
+          const idx = lanes[m + 1] * n + lanes[m];
+          if (steps[m] > matBuf[idx]) matBuf[idx] = steps[m];
+        }
+      }
+      const preferred = blendToCap(packDAG(n, order, backs, (i, k, bk) => Math.max(backGaps[i][k], matBuf[i * n + bk]))!, minX, cap);
+
+      return {
+        n, width: W, cap, order, rank, backs, fronts, backGaps, frontGaps, maxClique,
+        cliques, unbacked, rows, minX, preferred, bodyFront, bodyWeight,
+        enclosedPenalty: (ENCLOSED_CLIP_WEIGHT * buriedSum) / n,
+      };
+    };
+
+    const aimedSeed = (m: OrderModel, tFrac: number, mFrac: number) => {
+      const limits = new Float64Array(n).fill(m.cap);
+      matBuf.fill(0, 0, n * n);
+      for (const row of m.rows) {
+        const cnt = Math.ceil(row.data.glyphs.length * (row.isTime ? mFrac : tFrac));
+        if (!cnt) continue;
+        const edge = row.data.glyphs[cnt - 1].right;
+        limits[row.cardIdx] = Math.min(limits[row.cardIdx], clipR - edge);
+        for (const b of row.blockers) {
+          if (b.loss > 0.035) {
+            const idx = b.j * n + row.cardIdx;
+            if (edge + sh > matBuf[idx]) matBuf[idx] = edge + sh;
+          }
+        }
+      }
+      return packDAG(n, m.order, m.backs, (i, k, bk) => Math.max(m.backGaps[i][k], matBuf[i * n + bk]), limits);
+    };
+
+    const finish = (m: OrderModel, x: Float64Array) => {
+      const placements: BlockPlacement[] = cards.map((_, i) => ({ startInset: Math.max(0, x[i]) / W, endInset: 0, order: m.rank[i] }));
       if (cfg.clusterCacheSize > 0) {
         if (clusterCache.size >= cfg.clusterCacheSize) {
           const oldest = clusterCache.keys().next().value;
@@ -796,65 +708,104 @@ export function createOverlapPlacer(config: OverlapLayoutConfig = {}) {
       return placements;
     };
 
+    // 4. Seed shortlist, then coordinate-descent polish on top orders
+    const shortlist: { m: OrderModel; st: EvalState }[] = [];
     for (let oi = 0; oi < orders.length; oi++) {
-      const m = compileOrder(cards, graph, orders[oi], W);
-      let bestSeed = evalFast(m, m.preferred);
-      if (oi < 2 && isOptimal(bestSeed)) {
-        return finish(cards.map((_, i) => ({ startInset: Math.max(0, bestSeed.x[i]) / W, endInset: 0, order: m.rank[i] })));
-      }
-
+      const m = compileOrder(orders[oi]);
       const seeds = [
+        m.preferred,
         m.minX,
         blendToCap(packDAG(n, m.order, m.backs, (i, k) => Math.max(m.backGaps[i][k], cfg.indent))!, m.minX, m.cap),
-        blendToCap(packDAG(n, m.order, m.backs, (i, k) => Math.max(m.backGaps[i][k], W / (m.maxDepth + 1)))!, m.minX, m.cap),
-        m.maxClique >= 2 && m.maxDepth >= 1 ? blendToCap(packDAG(n, m.order, m.backs, (i, k) => Math.max(m.backGaps[i][k], W / m.maxClique))!, m.minX, m.cap) : null,
-        aimedSeed(m, 1, 1), aimedSeed(m, 0.75, 1), aimedSeed(m, 0.55, 0.55), aimedSeed(m, 0.55, 0),
+        blendToCap(packDAG(n, m.order, m.backs, (i, k) => Math.max(m.backGaps[i][k], W / Math.max(2, m.maxClique)))!, m.minX, m.cap),
+        aimedSeed(m, 1, 1), aimedSeed(m, 0.7, 0.5),
       ];
-      for (const sx of seeds) {
+      let best = evaluate(cards, m, m.preferred);
+      for (let si = 1; si < seeds.length; si++) {
+        const sx = seeds[si];
         if (!sx) continue;
-        const st = evalFast(m, sx);
-        if (oi < 2 && isOptimal(st)) {
-          return finish(cards.map((_, i) => ({ startInset: Math.max(0, st.x[i]) / W, endInset: 0, order: m.rank[i] })));
-        }
-        if (st.value > bestSeed.value + EPS) bestSeed = st;
+        const st = evaluate(cards, m, sx);
+        if (st.value > best.value + EPS) best = st;
       }
-      shortlist.push({ model: m, state: bestSeed });
+      if (oi < 2 && best.complete && best.arr < 1e-4) return finish(m, best.x);
+      shortlist.push({ m, st: best });
     }
 
-    shortlist.sort((a, b) => b.state.value - a.state.value);
-    const scratch = new Float64Array(n), polishK = Math.min(n >= 6 ? 5 : 4, shortlist.length);
-    const finalists: { model: OrderModel; x: Float64Array }[] = [];
-    for (let k = 0; k < polishK; k++) {
-      const { model, state } = shortlist[k];
-      finalists.push({ model, x: state.x });
-      const polished = polishFast(model, state, scratch);
-      if (polished !== state) finalists.push({ model, x: polished.x });
-    }
-    for (let k = polishK; k < Math.min(polishK + 2, shortlist.length); k++) finalists.push({ model: shortlist[k].model, x: shortlist[k].state.x });
+    shortlist.sort((a, b) => b.st.value - a.st.value);
+    const scratch = new Float64Array(n);
+    const bestProjection = new Float64Array(n);
+    const steps = [W / 8, W / 24, W / 64];
+    const finalists: { m: OrderModel; st: EvalState }[] = [];
+    const probes: number[] = [];
 
-    const exactResults = finalists.map(({ model, x }) => ({ model, ...evalExact(cards, model, x) }));
-    let winner = exactResults.reduce((a, b) => (b.state.value > a.state.value + EPS ? b : a));
+    for (let k = 0; k < Math.min(4, shortlist.length); k++) {
+      const { m } = shortlist[k];
+      let cur = shortlist[k].st;
+      finalists.push({ m, st: cur });
+      if (cur.complete && cur.arr < 1e-4) continue;
 
-    if (winner.complex) {
-      let cur = winner.state;
-      for (const step of [W / 28, W / 64]) {
-        let improved = false;
-        for (let i = 0; i < n; i++) {
-          if (winner.model.anchor[i]) continue;
-          const xi = cur.x[i];
-          for (const target of [xi - step, xi + step]) {
-            if (!projectInto(winner.model, cur.x, scratch, i, target)) continue;
-            const { state: st } = evalExact(cards, winner.model, scratch);
-            if (st.value > cur.value + EPS) { cur = { ...st, x: scratch.slice() }; improved = true; }
+      const byCard: RowSpec[][] = Array.from({ length: n }, () => []);
+      const byBlocker: RowSpec[][] = Array.from({ length: n }, () => []);
+      for (const row of m.rows) {
+        byCard[row.cardIdx].push(row);
+        for (const b of row.blockers) if (b.loss > 0.08) byBlocker[b.j].push(row);
+      }
+
+      for (let round = 0; round < steps.length; round++) {
+        for (let pass = 0; pass < 3; pass++) {
+          let improved = false;
+          for (let i = 0; i < n; i++) {
+            if (!m.backs[i].length) continue;
+            const xi = cur.x[i];
+            probes.length = 0;
+            const pushProbe = (v: number) => {
+              const c = clamp(v, 0, m.cap);
+              if (Math.abs(c - xi) < 0.25) return;
+              for (let p = 0; p < probes.length; p++) if (Math.abs(probes[p] - c) < 0.25) return;
+              probes.push(c);
+            };
+            pushProbe(xi - steps[round]); pushProbe(xi + steps[round]);
+            pushProbe(cfg.indent); pushProbe(m.preferred[i]);
+            for (const row of byBlocker[i]) {
+              const origin = cur.x[row.cardIdx] + sh;
+              pushProbe(origin + row.data.maxRight);
+              for (const g of row.data.glyphs) if (origin + g.right > xi + 0.25) { pushProbe(origin + g.right); break; }
+            }
+            for (const row of byCard[i]) {
+              let cut = clipR;
+              for (const b of row.blockers) if (b.loss > 0.4) cut = Math.min(cut, cur.x[b.j] - sh);
+              for (const g of row.data.glyphs) if (cut - g.right < xi - 0.25) { pushProbe(cut - g.right); break; }
+            }
+            for (let b = 0; b < m.backs[i].length; b++) pushProbe(cur.x[m.backs[i][b]] + m.backGaps[i][b]);
+            for (let f = 0; f < m.fronts[i].length; f++) pushProbe(cur.x[m.fronts[i][f]] - m.frontGaps[i][f]);
+            if (round === 0 && pass === 0) {
+              pushProbe(0);
+              for (const row of byCard[i]) pushProbe(clipR - row.data.maxRight);
+              for (let j = 0; j < n; j++) if (j !== i) pushProbe(cur.x[j]);
+            }
+
+            let bestCand: EvalState | null = null;
+            for (let pi = 0; pi < probes.length; pi++) {
+              if (!projectInto(m, cur.x, scratch, i, probes[pi])) continue;
+              const st = evaluate(cards, m, scratch);
+              if (st.value > (bestCand?.value ?? cur.value) + EPS) {
+                bestCand = st;
+                bestProjection.set(scratch);
+              }
+            }
+            if (bestCand) {
+              cur = { ...bestCand, x: bestProjection.slice() };
+              improved = true;
+            }
           }
+          if (!improved) break;
         }
-        if (!improved) break;
       }
-      winner = { ...winner, state: cur };
+      finalists.push({ m, st: cur });
     }
 
-    for (const cand of exactResults) if (cand !== winner && preferState(cand.state, winner.state)) winner = cand;
-    return finish(cards.map((_, i) => ({ startInset: Math.max(0, winner.state.x[i]) / W, endInset: 0, order: winner.model.rank[i] })));
+    let winner = finalists.reduce((a, b) => (b.st.value > a.st.value + EPS ? b : a));
+    for (const cand of finalists) if (cand !== winner && preferState(cand.st, winner.st)) winner = cand;
+    return finish(winner.m, winner.st.x);
   }
 
   return function placeBlocks<T extends OverlapCard>(
@@ -868,10 +819,11 @@ export function createOverlapPlacer(config: OverlapLayoutConfig = {}) {
     const prepared: PrepCard[] = cards
       .map((card, origIndex) => {
         const l = labels(card), top = l.top, bottom = Math.max(top, l.bottom);
+        const titleOffset = l.titleOffset ?? 0, timeOffset = l.timeOffset ?? 0;
         const titleRow = getCachedRow(l.title, 0);
         const rawTime = l.showTime ? getCachedRow(l.time, 1) : null;
-        const timeRow = rawTime && top + rawTime.maxBottom <= bottom + EPS ? rawTime : null;
-        return { id: card.id, origIndex, top, bottom, title: l.title, time: l.time, titleRow, timeRow };
+        const timeRow = rawTime && top + timeOffset + rawTime.maxBottom <= bottom + EPS ? rawTime : null;
+        return { id: card.id, origIndex, top, bottom, title: l.title, time: l.time, titleOffset, timeOffset, titleRow, timeRow };
       })
       .sort((a, b) => a.top - b.top || b.bottom - a.bottom || a.origIndex - b.origIndex);
 

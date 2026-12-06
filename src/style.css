@@ -273,7 +273,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   align-items: stretch;
   gap: 1px;
   overflow: hidden;
-  padding: 4px 5px 2px 7px;
+  --title-pad-top: calc(
+    clamp(0px, (var(--block-height) - 14px) / 5, 1px) +
+    clamp(0px, var(--block-height) - 19px, 3px)
+  );
+  padding: var(--title-pad-top) 5px 2px 7px;
   border: 0;
   border-radius: 5px;
   box-shadow: inset 3px 0 var(--block-color), 0 0 0 1px var(--surface);
@@ -282,6 +286,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   text-align: left;
   cursor: grab;
   container-type: inline-size;
+}
+.time-block.with-time {
+  /* The two line boxes need 26px. Give any extra space to the gap and padding. */
+  --block-time-room: calc(var(--block-height) - 26px);
+  --title-pad-top: clamp(0px, var(--block-time-room) - 1px, 4px);
+  gap: clamp(0px, var(--block-time-room), 1px);
+  padding-bottom: clamp(0px, var(--block-time-room) - 5px, 2px);
 }
 .time-block:hover { background: color-mix(in srgb, var(--block-color) 23%, var(--surface)); }
 .time-block.selected { outline: 1px solid var(--block-color); outline-offset: -1px; }
@@ -297,7 +308,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .time-block:focus-visible { z-index: 100; outline: 2px solid var(--accent); outline-offset: 0; }
 .time-block.moving { z-index: 101; cursor: grabbing; outline: 2px solid var(--block-color); outline-offset: -2px; opacity: .8; }
-.time-block.tiny { padding-top: 1px; }
 .block-label, .block-time { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
 .block-label { font-size: 12px; font-weight: 660; line-height: 14px; }
 .block-time { color: var(--secondary); font-size: 10px; font-variant-numeric: tabular-nums; line-height: 12px; }
@@ -317,7 +327,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding-inline: min(6px, calc(var(--draft-height) / 4));
   border: 1px dashed var(--accent);
   border-radius: min(6px, calc(var(--draft-height) / 4));
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent-soft) 45%, transparent);
   color: var(--accent-ink);
   font-size: 11px;
   font-weight: 650;
