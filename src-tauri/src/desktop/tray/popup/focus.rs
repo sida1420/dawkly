@@ -34,7 +34,7 @@ thread_local! {
     static WATCH: RefCell<Option<JoinHandle<()>>> = const { RefCell::new(None) };
 }
 
-pub(super) fn start(window: &WebviewWindow, opening: OpeningFocus) -> tauri::Result<()> {
+pub(super) fn start(window: &WebviewWindow, opening: OpeningFocus, id: u32) -> tauri::Result<()> {
     let popup = window.hwnd()?.0 as usize;
     stop();
     let owned = window.clone();
@@ -62,7 +62,7 @@ pub(super) fn start(window: &WebviewWindow, opening: OpeningFocus) -> tauri::Res
                     .get_webview_window(super::LABEL)
                     .and_then(|window| window.hwnd().ok())
                     .is_some_and(|hwnd| hwnd.0 as usize == popup);
-                if is_current {
+                if is_current && super::is_current(app, id) {
                     crate::spike_log::record(
                         app,
                         format_args!("tray_popup_dismissed reason=foreground"),

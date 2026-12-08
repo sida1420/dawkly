@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import WeekGrid from './WeekGrid.svelte';
-  import TaskPicker, { pickerHeight, pickerWidth } from './TaskPicker.svelte';
+  import WeekGrid from './timetable/WeekGrid.svelte';
+  import TaskPicker, { pickerHeight, pickerWidth } from './components/TaskPicker.svelte';
   import Settings from './Settings.svelte';
-  import Dialog from './Dialog.svelte';
-  import AlertFields from './AlertFields.svelte';
-  import ColorPicker from './ColorPicker.svelte';
-  import TimeFields from './TimeFields.svelte';
+  import Dialog from './components/Dialog.svelte';
+  import AlertFields from './components/AlertFields.svelte';
+  import ColorPicker from './components/ColorPicker.svelte';
+  import TimeFields from './components/TimeFields.svelte';
   import {
     DAY, activityDraft, blockForActivity, blocksInWeek, builtInSounds, clockMinutes, copyWeek, dateLabel, defaultAlerts, editBlockDetails, editBlockTime, editClockRange,
     intervalLabel, localDay, nameKey, overlapsWindow, plannedTimeByActivity, removeSavedActivity, saveBlockDetails, timeLabel, timetableActiveRange, weekLabel, weekOf,
@@ -16,14 +16,17 @@
   import { exampleSchedule, palette } from './fixtures';
   import { activityChoiceLimit, activityPopularity, type ActivityChoice } from './activityLearning';
   import { loadActivityChoices, loadTimelineView, storeActivityChoices, storeTimelineView, type TimelineView } from './browserStorage';
-  import { isDesktop, setCaptionAppearance, timetableReady, timetableSuspended, watchPresentation, windowAction } from './desktop';
-  import { syncTraySchedule } from './tray/desktop';
+  import {
+    cancelRestore, exportBackup, finishPlanningPrompt, getStartupRegistration, isDesktop, listReminderSounds, loadWorkspace, pendingPlan, previewBackup, restoreBackup,
+    previewReminderSound, saveReminderSound, saveWorkspace, setCaptionAppearance, setStartupRegistration, timetableReady,
+    timetableSuspended, watchPlanningPrompt, watchPresentation, windowAction, type BackupPreview, type PlanningPrompt,
+  } from './desktop';
 
   type Point = { x: number; y: number };
   type MenuCommand = { label: string; shortcut?: string; run: () => void; danger?: boolean; disabled?: boolean };
   type MenuAction = MenuCommand | { label: string; items: MenuCommand[] };
   type BlockEditor = 'details' | 'time' | 'color' | 'notifications';
-  type Modal = BlockEditor | 'activity' | 'delete-activity' | 'duplicate' | 'copy';
+  type Modal = BlockEditor | 'activity' | 'delete-activity' | 'duplicate' | 'copy' | 'reset-preferences' | 'restore-backup';
   type HistoryScope = 'timetable' | 'saved-activities';
   type HistoryEntry = { schedule: Schedule; label: string; scope: HistoryScope; activityChoice?: ActivityChoice };
 
@@ -38,12 +41,20 @@
   let today = $state(localDay());
   let now = $state(0);
   let week = $state(firstWeek);
-  let schedule = $state.raw<Schedule>(exampleSchedule(firstWeek));
+  let schedule = $state.raw<Schedule>(isDesktop ? { activities: [], blocks: [] } : exampleSchedule(firstWeek));
   let undoStack = $state.raw<HistoryEntry[]>([]);
   let redoStack = $state.raw<HistoryEntry[]>([]);
   let activityChoices = $state.raw<ActivityChoice[]>([]);
   let activityScores = $derived(adaptiveSuggestions ? activityPopularity(activityChoices).scores : undefined);
   let preferences = $state({ ...defaultPreferences, activeRange: initialView.activeRange });
+  let workspaceReady = $state(!isDesktop);
+  let storageError = $state('');
+  let lastQueuedWorkspace = '';
+  let pendingSave = Promise.resolve();
+  let saveRetry = $state(0);
+  let startupEnabled = $state<boolean | null>(null);
+  let startupPending = $state(false);
+  let startupError = $state('');
   let expandedHours = $state.raw<Interval>();
   let rangeWeek: number | undefined;
   let settings = $state(false);
@@ -54,7 +65,8 @@
   let zoom = $derived(zoomLevels[zoomIndex]);
   let lastSavedView: TimelineView | undefined;
   let viewSaveTimer: number | undefined;
-  let selected = $state<string | null>(null);
+  let selectedIds = $state.raw<ReadonlySet<string>>(new Set());
+  let selectionFocus = $derived(selectedIds.values().next().value ?? null);
   let pasteTarget = $state<number | null>(null);
   let clipboard = $state.raw<Block>();
   let draftRequest = $state<Interval | number>();
@@ -70,6 +82,8 @@
   let plannedTimePoint = $state<Point>();
   let modal = $state<Modal>();
   let planning = $state(false);
+  let planningPrompt = $state.raw<PlanningPrompt>();
+  let planningError = $state('');
   let announcement = $state('');
   let grid: ReturnType<typeof WeekGrid>;
   let settingsReturnMinute = DAY / 2;
@@ -79,13 +93,18 @@
   let plannedTimeButton = $state<HTMLButtonElement>();
   let audio: AudioContext | undefined;
   let audioPreview: GainNode | undefined;
-  let importedSounds = $state.raw<(SoundOption & { buffer: AudioBuffer })[]>([]);
+  let importedSounds = $state.raw<(SoundOption & { buffer?: AudioBuffer })[]>([]);
   let sounds = $derived([...builtInSounds, ...importedSounds]);
   let idCounter = 0;
 
   let editBlock = $state.raw<Block>();
   let editActivity = $state.raw<Activity>();
-  let deleteTrigger: HTMLButtonElement | undefined;
+  let dialogTrigger: HTMLButtonElement | undefined;
+  let resettingPreferences = $state(false);
+  let backupBusy = $state<'export' | 'choose' | 'restore'>();
+  let backupPreview = $state.raw<BackupPreview>();
+  let backupNotice = $state('');
+  let backupError = $state('');
   let formStart = $state('');
   let formEnd = $state('');
   let formName = $state('');
@@ -137,17 +156,91 @@
     now = date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60;
   }
 
-  let trayBlocks = $derived.by(() => {
-    if (!isDesktop) return [];
-    return schedule.blocks.map(({ start, end, color, activityId }) => ({
-      start, end, color, name: activitiesById.get(activityId)?.name ?? 'Activity',
-    }));
+  $effect(() => {
+    if (!isDesktop || !workspaceReady) return;
+    void saveRetry;
+    queueWorkspaceSave();
   });
 
-  $effect(() => {
-    if (!isDesktop) return;
-    void syncTraySchedule({ blocks: trayBlocks, clock: preferences.clock, theme: preferences.theme }).catch(console.error);
-  });
+  function queueWorkspaceSave() {
+    if (!workspaceReady || backupBusy === 'restore') return;
+    const encoded = JSON.stringify({ schedule, preferences: {
+      ...preferences,
+      advanceMinutes: Math.round(Math.max(1, Math.min(120, preferences.advanceMinutes ?? defaultPreferences.advanceMinutes))),
+    } });
+    if (encoded === lastQueuedWorkspace) return;
+    lastQueuedWorkspace = encoded;
+    pendingSave = pendingSave.catch(() => {}).then(async () => {
+      try {
+        await saveWorkspace(JSON.parse(encoded));
+        storageError = '';
+      } catch (error) {
+        console.error(error);
+        storageError = 'Could not save your timetable. Retry before closing Dawkly.';
+        throw error;
+      }
+    });
+    void pendingSave.catch(() => {});
+  }
+
+  function useWorkspace(saved: Awaited<ReturnType<typeof loadWorkspace>>) {
+    schedule = saved.schedule;
+    preferences = { ...defaultPreferences, activeRange: initialView.activeRange, ...saved.preferences,
+      reminderDefaults: { ...defaultPreferences.reminderDefaults, ...saved.preferences.reminderDefaults },
+    };
+    week = weekOf(today, preferences.firstDay);
+    lastQueuedWorkspace = JSON.stringify({ schedule, preferences });
+    refreshActiveRange();
+    storageError = '';
+    workspaceReady = true;
+  }
+
+  async function restoreWorkspace() {
+    try {
+      useWorkspace(await loadWorkspace());
+      return true;
+    } catch (error) {
+      console.error(error);
+      storageError = typeof error === 'string' ? error : 'Could not open your saved timetable.';
+      return false;
+    }
+  }
+
+  async function toggleStartup(enabled: boolean) {
+    startupPending = true;
+    startupError = '';
+    try { startupEnabled = await setStartupRegistration(enabled); }
+    catch (error) { startupError = String(error); }
+    finally { startupPending = false; }
+  }
+
+  function showPlanningPrompt(prompt: PlanningPrompt) {
+    if (planningPrompt?.target === prompt.target && planningPrompt.can_snooze === prompt.can_snooze
+      && (!prompt.open || planningPrompt.open)) return;
+    planningPrompt = prompt;
+    planningError = '';
+    if (prompt.open && workspaceReady && !settings && !modal && !draft && !menu && !grid?.hasActiveGesture()) {
+      openScheduledPlanning();
+    }
+  }
+
+  function openScheduledPlanning() {
+    if (!planningPrompt) return;
+    navigate(planningPrompt.target);
+    planning = true;
+  }
+
+  async function handlePlanningPrompt(snooze: boolean) {
+    if (!planningPrompt) { planning = false; return; }
+    try {
+      await finishPlanningPrompt(planningPrompt.target, snooze);
+      planningPrompt = undefined;
+      planningError = '';
+      planning = false;
+    } catch (error) {
+      planningError = String(error);
+    }
+  }
 
   $effect(() => {
     if (!nativeCaption) return;
@@ -169,7 +262,7 @@
     let readyFrame: number | undefined;
     let clockTicks = 0;
     let presentationId = 0;
-    let unlisten: (() => void) | undefined;
+    const unlisten: (() => void)[] = [];
     let disposed = false;
 
     function startClock() {
@@ -188,7 +281,18 @@
     }
 
     if (isDesktop) {
-      void watchPresentation(({ id, active, native_caption_height }) => {
+      const keepListener = (cleanup: () => void) => {
+        if (disposed) cleanup(); else unlisten.push(cleanup);
+      };
+      const loaded = restoreWorkspace();
+      void loaded.then(() => watchPlanningPrompt(showPlanningPrompt)).then(async cleanup => {
+        keepListener(cleanup);
+        const prompt = await pendingPlan();
+        if (!disposed && prompt) showPlanningPrompt(prompt);
+      }).catch(console.error);
+      void getStartupRegistration().then(value => startupEnabled = value).catch(error => startupError = String(error));
+      void listReminderSounds().then(value => importedSounds = value).catch(console.error);
+      void loaded.then(() => watchPresentation(({ id, active, native_caption_height }) => {
         if (disposed || id < presentationId) return;
         nativeCaptionHeight = native_caption_height;
         if (id === presentationId) return;
@@ -197,11 +301,15 @@
         if (!active) {
           cancelSubmenuHover();
           saveTimelineView();
-          void timetableSuspended(id, clockTicks).catch(console.error);
+          queueWorkspaceSave();
+          void pendingSave.catch(() => {}).then(() => timetableSuspended(id, clockTicks)).catch(console.error);
           return;
         }
 
         startClock();
+        void pendingPlan().then(prompt => {
+          if (!disposed && prompt) showPlanningPrompt(prompt);
+        }).catch(console.error);
         void tick().then(() => {
           if (disposed || id !== presentationId) return;
           // Give initial layout, scroll restoration and the current-time marker time to paint.
@@ -209,16 +317,13 @@
             readyFrame = requestAnimationFrame(() => {
               readyFrame = undefined;
               const region = document.querySelector(settings ? '.settings-view' : '.calendar-scroll');
-              if (!region?.getBoundingClientRect().height || document.hidden) return;
+              if (!workspaceReady || !region?.getBoundingClientRect().height || document.hidden) return;
               if (!settings && (!region.querySelector('.day-target') || (weekBlocks.length && !region.querySelector('[data-block-id]')))) return;
               void timetableReady(id, clockTicks, settings).catch(console.error);
             });
           });
         });
-      }).then(cleanup => {
-        if (disposed) cleanup();
-        else unlisten = cleanup;
-      }).catch(console.error);
+      })).then(keepListener).catch(console.error);
     } else {
       startClock();
     }
@@ -226,7 +331,7 @@
     return () => {
       disposed = true;
       stopVisualCallbacks();
-      unlisten?.();
+      for (const cleanup of unlisten) cleanup();
       window.clearTimeout(viewSaveTimer);
       cancelSubmenuHover();
       void audio?.close();
@@ -247,7 +352,7 @@
     return activitiesById.get(id)?.name ?? 'Activity';
   }
 
-  function id() { return `new-${++idCounter}`; }
+  function id() { return isDesktop ? crypto.randomUUID() : `new-${++idCounter}`; }
 
   function updateActivityChoices(choice: ActivityChoice | undefined, undone = false) {
     if (!adaptiveSuggestions || !choice) return;
@@ -271,6 +376,7 @@
     undoStack = undoStack.slice(0, -1);
     redoStack = [...redoStack, { ...entry, schedule }];
     schedule = entry.schedule;
+    pruneSelection();
     updateActivityChoices(entry.activityChoice, true);
     announcement = `Undid: ${entry.label}`;
   }
@@ -281,6 +387,7 @@
     redoStack = redoStack.slice(0, -1);
     undoStack = [...undoStack, { ...entry, schedule }];
     schedule = entry.schedule;
+    pruneSelection();
     updateActivityChoices(entry.activityChoice);
     announcement = `Redid: ${entry.label}`;
   }
@@ -298,17 +405,17 @@
     if (restoreFocus) {
       if (wasPlannedTime) plannedTimeButton?.focus({ preventScroll: true });
       else if (trigger) trigger.focus({ preventScroll: true });
-      else grid?.focusBlock(selected);
+      else grid?.focusBlock(selectionFocus);
     }
   }
 
   function navigate(target: number) {
+    grid?.cancelGesture();
     closePopup();
     if (!settings && rangeWeek !== currentWeek) refreshActiveRange();
     week = weekOf(target, preferences.firstDay);
     announcement = weekLabel(week);
-    selected = null;
-    pasteTarget = null;
+    selectBlock(null);
     planning = false;
   }
 
@@ -382,14 +489,26 @@
     commit({ activities: [activity, ...schedule.activities.filter(item => item.id !== activity.id)], blocks: [...schedule.blocks, block] },
       `Scheduled ${activity.name}`, 'timetable', activity);
     closePopup();
-    selected = block.id;
+    selectBlock(block);
     await tick();
     grid.focusBlock(block.id);
   }
 
   function selectBlock(block: Block | null, time?: number) {
-    selected = block?.id ?? null;
+    selectedIds = new Set(block ? [block.id] : []);
     pasteTarget = time ?? null;
+  }
+
+  function selectBlockGroup(ids: Set<string>) {
+    closePopup();
+    selectedIds = ids;
+    pasteTarget = null;
+    announcement = ids.size ? `Selected ${ids.size} ${ids.size === 1 ? 'block' : 'blocks'}` : 'Selection cleared';
+  }
+
+  function pruneSelection() {
+    if (!selectedIds.size) return;
+    selectedIds = new Set(blocksInWeek(schedule.blocks, week).filter(block => selectedIds.has(block.id)).map(block => block.id));
   }
 
   function moveBlock(block: Block, range: Interval) {
@@ -397,9 +516,22 @@
     if (updated !== schedule) commit(updated, `Updated ${activityName(block.activityId)}`);
   }
 
+  function moveBlockGroup(ids: ReadonlySet<string>, delta: number) {
+    if (!delta) return;
+    const blocks = schedule.blocks.map(block => ids.has(block.id)
+      ? { ...block, start: block.start + delta, end: block.end + delta } : block);
+    commit({ ...schedule, blocks }, `Moved ${ids.size} blocks`);
+  }
+
   function deleteBlock(block: Block) {
     commit({ ...schedule, blocks: schedule.blocks.filter(item => item.id !== block.id) }, `Deleted ${activityName(block.activityId)}`);
-    selected = null;
+    selectBlock(null);
+    grid.focusBlock(null);
+  }
+
+  function deleteBlockGroup(ids: ReadonlySet<string>) {
+    commit({ ...schedule, blocks: schedule.blocks.filter(block => !ids.has(block.id)) }, `Deleted ${ids.size} blocks`);
+    selectBlock(null);
     grid.focusBlock(null);
   }
 
@@ -504,6 +636,13 @@
   }
 
   function blockMenu(block: Block | null, time: number, point: Point) {
+    if (block && selectedIds.size > 1 && selectedIds.has(block.id)) {
+      const group = selectedIds;
+      void openMenu(point, [{
+        label: `Delete selected blocks (${group.size})`, shortcut: 'Del', run: () => deleteBlockGroup(group), danger: true,
+      }], { compact: true });
+      return;
+    }
     selectBlock(block, block ? undefined : time);
     void openMenu(point, block ? blockActions(block) : [
       { label: 'Add activity here', run: () => openPicker(time, point) },
@@ -554,7 +693,7 @@
 
   function openBlockEditor(kind: BlockEditor, block: Block) {
     closePopup();
-    selected = block.id;
+    selectBlock(block);
     editBlock = block;
     formStart = timeLabel(block.start, preferences.clock);
     formEnd = timeLabel(block.end, preferences.clock);
@@ -675,7 +814,7 @@
 
   function requestActivityDeletion(activity: Activity, trigger: HTMLButtonElement) {
     editActivity = activity;
-    deleteTrigger = trigger;
+    dialogTrigger = trigger;
     modal = 'delete-activity';
   }
 
@@ -717,14 +856,109 @@
   }
 
   async function closeDialog() {
-    const trigger = deleteTrigger;
-    deleteTrigger = undefined;
+    if (resettingPreferences || backupBusy === 'restore') return;
+    if (modal === 'restore-backup') {
+      backupPreview = undefined;
+      void cancelRestore().catch(console.error);
+    }
+    const trigger = dialogTrigger;
+    dialogTrigger = undefined;
     modal = undefined;
     formError = '';
     await tick();
-    if (!settings) grid?.focusBlock(selected);
+    if (!settings) grid?.focusBlock(selectionFocus);
     else if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     else if (trigger) document.getElementById('add-activity')?.focus({ preventScroll: true });
+  }
+
+  async function saveBackupFile() {
+    backupNotice = backupError = '';
+    backupBusy = 'export';
+    try {
+      queueWorkspaceSave();
+      await pendingSave;
+      if (await exportBackup()) backupNotice = 'Backup exported.';
+    } catch (error) {
+      backupError = `Could not export the backup. ${String(error)}`;
+    } finally {
+      backupBusy = undefined;
+    }
+  }
+
+  async function chooseBackupFile(trigger: HTMLButtonElement) {
+    backupNotice = backupError = '';
+    backupBusy = 'choose';
+    try {
+      const selected = await previewBackup();
+      if (!selected) return;
+      backupPreview = selected;
+      formError = '';
+      dialogTrigger = trigger;
+      modal = 'restore-backup';
+    } catch (error) {
+      backupError = `Could not open the backup. ${String(error)}`;
+    } finally {
+      backupBusy = undefined;
+    }
+  }
+
+  async function replaceFromBackup() {
+    queueWorkspaceSave();
+    backupBusy = 'restore';
+    formError = '';
+    try {
+      await pendingSave;
+      const restored = await restoreBackup();
+      useWorkspace(restored.workspace);
+      importedSounds = restored.sounds;
+      undoStack = [];
+      redoStack = [];
+      clipboard = undefined;
+      selectBlock(null);
+      planning = false;
+      planningPrompt = undefined;
+      planningError = '';
+      activityChoices = [];
+      if (adaptiveSuggestions) storeActivityChoices(activityChoices);
+      saveTimelineView();
+      backupNotice = restored.recoveryFile
+        ? `Backup restored. Recovery copy saved in Backups → Recovery as ${restored.recoveryFile}.`
+        : 'Backup restored. The original database is preserved in the data folder.';
+    } catch (error) {
+      formError = `Could not restore the backup. ${String(error)}`;
+      return;
+    } finally {
+      backupBusy = undefined;
+    }
+    await closeDialog();
+  }
+
+  function requestPreferencesReset(trigger: HTMLButtonElement) {
+    dialogTrigger = trigger;
+    formError = '';
+    modal = 'reset-preferences';
+  }
+
+  async function resetPreferences() {
+    const previous = $state.snapshot(preferences);
+    resettingPreferences = true;
+    formError = '';
+    preferences = structuredClone(defaultPreferences);
+    try {
+      if (isDesktop) {
+        queueWorkspaceSave();
+        await pendingSave;
+      }
+    } catch {
+      preferences = previous;
+      formError = 'Could not save the default preferences. Try again.';
+      return;
+    } finally {
+      resettingPreferences = false;
+    }
+    saveTimelineView();
+    await closeDialog();
+    announcement = 'Preferences reset.';
   }
 
   function openSettings() {
@@ -753,6 +987,14 @@
     if (header.getUint32(0) !== 0x52494646 || header.getUint32(8) !== 0x57415645) {
       throw new Error('Choose a WAV file.');
     }
+    const name = file.name.replace(/\.wav$/i, '') || 'Imported sound';
+    if (isDesktop) {
+      try {
+        const soundId = await saveReminderSound(name, bytes);
+        importedSounds = [...importedSounds, { id: soundId, name }];
+        return name;
+      } catch (error) { throw new Error(String(error)); }
+    }
     let buffer: AudioBuffer;
     try {
       audio ??= new AudioContext();
@@ -761,7 +1003,6 @@
       throw new Error('This WAV file could not be read.');
     }
     if (buffer.duration > 10) throw new Error('Choose a sound that is 10 seconds or shorter.');
-    const name = file.name.replace(/\.wav$/i, '') || 'Imported sound';
     importedSounds = [...importedSounds, { id: `custom:${importedSounds.length + 1}`, name, buffer }];
     return name;
   }
@@ -769,45 +1010,30 @@
   async function previewSound(sound: ReminderSound) {
     if (sound === 'silent') return;
     try {
+      if (isDesktop) {
+        await previewReminderSound(sound, preferences.reminderVolume);
+        return;
+      }
+      const imported = importedSounds.find(item => item.id === sound);
+      if (!imported?.buffer) return;
       audio ??= new AudioContext();
       await audio.resume();
-      const imported = importedSounds.find(item => item.id === sound);
-      if (sound.startsWith('custom:') && !imported) return;
       audioPreview?.disconnect();
       const output = audio.createGain();
       audioPreview = output;
       output.connect(audio.destination);
-      const start = audio.currentTime;
-      const disconnect = () => {
+      const player = audio.createBufferSource();
+      player.buffer = imported.buffer;
+      output.gain.value = preferences.reminderVolume / 100;
+      player.connect(output);
+      player.onended = () => {
         if (audioPreview !== output) return;
         output.disconnect();
         audioPreview = undefined;
       };
-      if (imported) {
-        const player = audio.createBufferSource();
-        player.buffer = imported.buffer;
-        output.gain.value = 0.6;
-        player.connect(output);
-        player.onended = disconnect;
-        player.start();
-        return;
-      }
-      const frequencies = sound === 'Chime' ? [660, 880] : [440, 660];
-      for (const [index, frequency] of frequencies.entries()) {
-        const tone = audio.createOscillator();
-        const envelope = audio.createGain();
-        const onset = start + index * 0.12;
-        tone.frequency.value = frequency;
-        envelope.gain.setValueAtTime(0, onset);
-        envelope.gain.linearRampToValueAtTime(0.072, onset + 0.025);
-        envelope.gain.linearRampToValueAtTime(0, onset + 0.55);
-        tone.connect(envelope).connect(output);
-        tone.start(onset);
-        tone.stop(onset + 0.56);
-        if (index === frequencies.length - 1) tone.onended = disconnect;
-      }
+      player.start();
     } catch {
-      announcement = 'Sound preview is unavailable in this browser.';
+      announcement = 'Sound preview is unavailable.';
     }
   }
 
@@ -818,7 +1044,13 @@
       if (settings) void leaveSettings();
       else if (submenu) closeSubmenu();
       else if (menu || draft || plannedTimePoint) closePopup(true);
-      else grid?.cancelGesture();
+      else {
+        grid?.cancelGesture();
+        if (selectedIds.size) {
+          selectBlock(null);
+          announcement = 'Selection cleared';
+        }
+      }
       return;
     }
     if (menu) {
@@ -847,7 +1079,12 @@
       return;
     }
     if (settings || plannedTimePoint) return;
-    const block = schedule.blocks.find(item => item.id === selected);
+    if (event.key === 'Delete' && selectedIds.size > 1) {
+      event.preventDefault();
+      deleteBlockGroup(selectedIds);
+      return;
+    }
+    const block = selectedIds.size === 1 ? schedule.blocks.find(item => item.id === selectionFocus) : undefined;
     if (command === 'c' && block) {
       event.preventDefault(); copyBlock(block);
     } else if (command === 'v' && pasteTarget !== null && clipboard) {
@@ -914,22 +1151,48 @@
   </header>
 
   <main class="workspace" aria-label="Timetable" hidden={settings}>
-    {#if planning}
-      <div class="planning-toolbar" role="group" aria-label="Planning mode">
-        <span>Planning mode</span>
-        <button class="button" type="button" onclick={openCopy}>Copy previous week</button>
-        <button class="button" type="button" onclick={() => planning = false}>Done</button>
+    {#if storageError}
+      <div class="planning-toolbar" role="alert">
+        <span>{storageError}</span>
+        <button class="button" type="button" onclick={() => {
+          if (workspaceReady) { lastQueuedWorkspace = ''; saveRetry++; }
+          else void restoreWorkspace();
+        }}>Retry</button>
       </div>
     {/if}
+    {#if planningPrompt && !planning && !modal && !draft}
+      <div class="planning-toolbar" role="group" aria-label="Weekly planning reminder">
+        <span>Plan {weekLabel(planningPrompt.target)}</span>
+        <button class="button" type="button" onclick={openScheduledPlanning}>Open week</button>
+        {#if planningPrompt.can_snooze}
+          <button class="button" type="button" onclick={() => handlePlanningPrompt(true)}>Remind in 1 hour</button>
+        {/if}
+        <button class="button" type="button" onclick={() => handlePlanningPrompt(false)}>Dismiss</button>
+      </div>
+    {/if}
+    {#if planning}
+      <div class="planning-toolbar" role="group" aria-label="Planning mode">
+        <span>{planningPrompt?.target === week ? `Plan ${weekLabel(week)}` : 'Planning mode'}</span>
+        <button class="button" type="button" onclick={openCopy}>Copy previous week</button>
+        {#if planningPrompt?.target === week && planningPrompt.can_snooze}
+          <button class="button" type="button" onclick={() => handlePlanningPrompt(true)}>Remind in 1 hour</button>
+        {/if}
+        <button class="button" type="button" onclick={() => {
+          if (planningPrompt?.target === week) void handlePlanningPrompt(false); else planning = false;
+        }}>Done</button>
+      </div>
+    {/if}
+    {#if planningError}<p class="field-error" role="alert">{planningError}</p>{/if}
 
-    <div class="grid-frame">
+    <div class="grid-frame" inert={!workspaceReady}>
       <WeekGrid bind:this={grid} {week} {today} {now} {weekBlocks} {activitiesById}
-        {selected} {draft} {pasteTarget} {zoom} {expandedHours} activeRangeRatio={preferences.activeRange}
+        {selectedIds} {draft} {pasteTarget} {zoom} {expandedHours} activeRangeRatio={preferences.activeRange}
         initialMinute={initialView.minute} onScroll={queueTimelineSave}
         onZoom={stepZoom} onFit={() => setZoom(0)}
         snap={preferences.snap} clock={preferences.clock}
         hoverEnabled={!settings && !modal && !menu && !draft && !plannedTimePoint} showTimes={preferences.blockTimes}
-        onSelect={selectBlock} onDraft={openPicker} onMove={moveBlock} onEdit={(block) => openBlockEditor('details', block)} onMenu={blockMenu} />
+        onSelect={selectBlock} onSelectGroup={selectBlockGroup} onDraft={openPicker} onMove={moveBlock}
+        onMoveGroup={moveBlockGroup} onEdit={(block) => openBlockEditor('details', block)} onMenu={blockMenu} />
     </div>
   </main>
 
@@ -937,13 +1200,21 @@
     <Settings bind:preferences activities={savedActivities} {activityScores} {referencedActivities} {sounds} edit={openActivity}
       canUndo={undoStack.at(-1)?.scope === 'saved-activities'} canRedo={redoStack.at(-1)?.scope === 'saved-activities'}
       undo={() => undo('saved-activities')} redo={() => redo('saved-activities')}
-      {archive} requestDelete={requestActivityDeletion} {importSound} preview={previewSound} back={leaveSettings} />
+      {archive} requestDelete={requestActivityDeletion} {importSound} preview={previewSound} back={leaveSettings}
+      desktop={isDesktop} {startupEnabled} {startupPending} {startupError} {toggleStartup}
+      canReset={workspaceReady} requestReset={requestPreferencesReset} {backupBusy} {backupNotice} {backupError}
+      exportBackup={saveBackupFile} chooseBackup={chooseBackupFile} />
   {/if}
 
   {#if draft && pickerPoint}
-    {@const day = Math.floor(draft.start / DAY)}
+    {@const startDay = Math.floor(draft.start / DAY)}
     {@const endDay = Math.floor(draft.end / DAY)}
-    <TaskPicker activities={schedule.activities} {activityScores} caption={`${dateLabel(day, { weekday: 'short', month: 'short', day: 'numeric' })} · ${intervalLabel(draft.start - day * DAY, draft.end - day * DAY, preferences.clock)}${draft.end > (day + 1) * DAY ? ` (${dateLabel(endDay, { weekday: 'short' })})` : ''}`}
+    {@const dateOptions = { weekday: 'short', month: 'short', day: 'numeric' } as const}
+    {@const startDate = dateLabel(startDay, dateOptions)}
+    {@const caption = draft.end <= (startDay + 1) * DAY
+      ? `${startDate} · ${intervalLabel(draft.start - startDay * DAY, draft.end - startDay * DAY, preferences.clock)}`
+      : `${startDate} · ${timeLabel(draft.start, preferences.clock)} – ${dateLabel(endDay, dateOptions)} · ${timeLabel(draft.end, preferences.clock)}`}
+    <TaskPicker activities={schedule.activities} {activityScores} {caption}
       x={pickerPoint.x} y={pickerPoint.y} onHighlight={typeof draftRequest === 'number' ? (activity) => draftActivity = activity : undefined}
       choose={chooseActivity} cancel={() => closePopup(true)} />
   {/if}
@@ -994,7 +1265,7 @@
         {:else if modal === 'color'}
           <ColorPicker presets={palette} bind:value={formColor} bind:invalid={colorInvalid} onEdit={clearFormError} />
         {:else if modal === 'notifications'}
-          <AlertFields bind:alerts={formAlerts} {sounds} defaultSound={preferences.reminderDefaults.start.sound} preview={previewSound} />
+          <AlertFields bind:alerts={formAlerts} {sounds} defaultSound={preferences.reminderDefaults.start.sound} preview={previewSound} desktop={isDesktop} />
         {:else if modal === 'details'}
           <TaskPicker activities={schedule.activities} {activityScores} selectedName={formActivity?.name ?? ''} choose={changeBlockActivity} bind:pending={activityChoicePending} />
           <label class="field">Description <textarea bind:value={formDescription} oninput={() => descriptionWasEdited = true} rows="4" maxlength="500"></textarea></label>
@@ -1010,7 +1281,7 @@
           <ColorPicker presets={palette} bind:value={formColor} bind:invalid={colorInvalid} onEdit={clearFormError} />
           <details>
             <summary>Default notifications</summary>
-            <AlertFields bind:alerts={formAlerts} {sounds} defaultSound={preferences.reminderDefaults.start.sound} preview={previewSound} />
+            <AlertFields bind:alerts={formAlerts} {sounds} defaultSound={preferences.reminderDefaults.start.sound} preview={previewSound} desktop={isDesktop} />
           </details>
         {/if}
         {#if (modal === 'time' && canRememberBlockDefaults) || modal === 'color' || modal === 'notifications'}
@@ -1038,6 +1309,30 @@
           <button class="button primary" type="submit" disabled={modal === 'details' && activityChoicePending}>Save</button>
         </div>
       </form>
+    </Dialog>
+  {:else if modal === 'restore-backup' && backupPreview}
+    <Dialog title="Restore backup" close={closeDialog}>
+      <p><strong>{backupPreview.fileName}</strong></p>
+      <p>{backupPreview.activities} saved {backupPreview.activities === 1 ? 'activity' : 'activities'} · {backupPreview.blocks} {backupPreview.blocks === 1 ? 'block' : 'blocks'} · {backupPreview.sounds} imported {backupPreview.sounds === 1 ? 'sound' : 'sounds'}</p>
+      <p>This replaces your timetable, app preferences, and imported sounds. {workspaceReady
+        ? 'Dawkly saves a recovery copy in your data folder first.'
+        : 'Dawkly preserves the unreadable database and restores the backup into a new one.'}</p>
+      {#if formError}<p class="field-error" role="alert">{formError}</p>{/if}
+      <div class="dialog-actions">
+        <button class="button" type="button" data-initial-focus disabled={backupBusy === 'restore'} onclick={closeDialog}>Cancel</button>
+        <button class="button primary" type="button" disabled={backupBusy === 'restore'} onclick={replaceFromBackup}>
+          {backupBusy === 'restore' ? 'Restoring…' : 'Restore backup'}
+        </button>
+      </div>
+    </Dialog>
+  {:else if modal === 'reset-preferences'}
+    <Dialog title="Reset preferences" close={closeDialog}>
+      <p>Restore the default timetable, reminder, startup mode, and menu settings. Your timetable, saved activities, and imported sounds will stay.</p>
+      {#if formError}<p class="field-error" role="alert">{formError}</p>{/if}
+      <div class="dialog-actions">
+        <button class="button" type="button" data-initial-focus disabled={resettingPreferences} onclick={closeDialog}>Cancel</button>
+        <button class="button primary" type="button" disabled={resettingPreferences} onclick={resetPreferences}>Reset preferences</button>
+      </div>
     </Dialog>
   {:else if modal === 'delete-activity' && editActivity}
     {@const activity = editActivity}

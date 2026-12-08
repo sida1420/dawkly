@@ -243,11 +243,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   white-space: nowrap;
   pointer-events: none;
 }
-.days-surface { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); position: relative; height: var(--day-height); }
-.hour-lines { position: absolute; inset: 0; width: 100%; height: 100%; stroke: var(--grid-line); pointer-events: none; }
+.days-surface { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); position: relative; z-index: 1; isolation: isolate; height: var(--day-height); }
+.hour-lines { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; stroke: var(--grid-line); pointer-events: none; }
 .day-column {
   --block-end-gap: 8px;
-  --block-lane-gap: 2px;
   position: relative;
   border-right: 1px solid var(--grid-line);
 }
@@ -258,37 +257,57 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .day-column, .time-block { user-select: none; touch-action: none; }
 
 .time-block {
-  --lane-width: calc((100% - var(--block-end-gap) + var(--block-lane-gap)) / var(--lanes));
+  --track-width: calc(100% - var(--block-end-gap));
   --block-fill: light-dark(
     color-mix(in srgb, var(--block-color) 15%, var(--surface)),
     color-mix(in srgb, var(--block-color) 19%, var(--surface))
   );
   --block-ink: light-dark(color-mix(in srgb, var(--block-color) 20%, var(--text)), var(--text));
   position: absolute;
-  z-index: 1;
-  inset-inline-start: calc(var(--lane-width) * var(--lane));
-  width: calc(var(--lane-width) - var(--block-lane-gap));
+  z-index: calc(2 + var(--block-order, 0));
+  inset-inline-start: calc(var(--track-width) * var(--start-inset, 0));
+  width: calc(var(--track-width) * (1 - var(--start-inset, 0) - var(--end-inset, 0)));
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
   align-items: stretch;
   gap: 1px;
   overflow: hidden;
-  padding: 4px 5px 2px 7px;
+  --title-pad-top: calc(
+    clamp(0px, (var(--block-height) - 14px) / 5, 1px) +
+    clamp(0px, var(--block-height) - 19px, 3px)
+  );
+  padding: var(--title-pad-top) 5px 2px 7px;
   border: 0;
   border-radius: 5px;
-  box-shadow: inset 3px 0 var(--block-color);
+  box-shadow: inset 3px 0 var(--block-color), 0 0 0 1px var(--surface);
   background: var(--block-fill);
   color: var(--block-ink);
   text-align: left;
   cursor: grab;
   container-type: inline-size;
 }
+.time-block.with-time {
+  /* The two line boxes need 26px. Give any extra space to the gap and padding. */
+  --block-time-room: calc(var(--block-height) - 26px);
+  --title-pad-top: clamp(0px, var(--block-time-room) - 1px, 4px);
+  gap: clamp(0px, var(--block-time-room), 1px);
+  padding-bottom: clamp(0px, var(--block-time-room) - 5px, 2px);
+}
 .time-block:hover { background: color-mix(in srgb, var(--block-color) 23%, var(--surface)); }
 .time-block.selected { outline: 1px solid var(--block-color); outline-offset: -1px; }
-.time-block:focus-visible { z-index: 2; outline: 2px solid var(--accent); outline-offset: 0; }
-.time-block.moving { cursor: grabbing; outline: 2px solid var(--block-color); outline-offset: -2px; opacity: .8; }
-.time-block.tiny { padding-top: 1px; }
+.time-block.grouped { outline: 1px solid var(--accent); outline-offset: -1px; }
+.block-selection {
+  position: absolute;
+  z-index: 103;
+  min-width: 1px;
+  min-height: 1px;
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  pointer-events: none;
+}
+.time-block:focus-visible { z-index: 100; outline: 2px solid var(--accent); outline-offset: 0; }
+.time-block.moving { z-index: 101; cursor: grabbing; outline: 2px solid var(--block-color); outline-offset: -2px; opacity: .8; }
 .block-label, .block-time { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
 .block-label { font-size: 12px; font-weight: 660; line-height: 14px; }
 .block-time { color: var(--secondary); font-size: 10px; font-variant-numeric: tabular-nums; line-height: 12px; }
@@ -308,19 +327,19 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding-inline: min(6px, calc(var(--draft-height) / 4));
   border: 1px dashed var(--accent);
   border-radius: min(6px, calc(var(--draft-height) / 4));
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent-soft) 45%, transparent);
   color: var(--accent-ink);
   font-size: 11px;
   font-weight: 650;
   line-height: 14px;
-  z-index: 2;
+  z-index: 102;
   pointer-events: none;
 }
-.now-line, .paste-marker { position: absolute; inset-inline: 0; height: 1px; z-index: 2; pointer-events: none; }
+.now-line, .paste-marker { position: absolute; inset-inline: 0; height: 1px; z-index: 102; pointer-events: none; }
 .now-line { background: var(--accent); }
 .now-line::before { content: ''; position: absolute; left: 1px; top: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .paste-marker { border-top: 1px dashed var(--accent); opacity: .55; }
-.empty-hint { position: absolute; left: 50%; transform: translateX(-50%); display: grid; gap: 5px; padding: 14px 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--secondary); text-align: center; white-space: nowrap; pointer-events: none; }
+.empty-hint { position: absolute; z-index: 2; left: 50%; transform: translateX(-50%); display: grid; gap: 5px; padding: 14px 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--secondary); text-align: center; white-space: nowrap; pointer-events: none; }
 .empty-hint strong { color: var(--text); }
 
 
@@ -465,6 +484,10 @@ input[type='checkbox'], input[type='range'] { accent-color: var(--accent); }
 .setting-row:first-child { border-radius: 5px 5px 0 0; }
 .setting-row:last-child { border-bottom-left-radius: 5px; border-bottom-right-radius: 5px; }
 .setting-row + .setting-row { border-top: 1px solid var(--grid-line); }
+.setting-row + .setting-time { border-top: 1px solid var(--grid-line); }
+.setting-time .time-entry { width: 132px; max-width: 50%; }
+.setting-time .time-entry input { min-width: 0; }
+.setting-time .time-choices { width: min(320px, calc(100% - 28px)); margin: 0 14px 10px auto; }
 .setting-row input:not([type='checkbox']), .setting-row select { padding: 4px 7px; }
 .setting-row > select { width: 132px; max-width: 50%; }
 .setting-help-anchor { position: relative; }

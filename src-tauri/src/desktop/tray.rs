@@ -46,6 +46,7 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
             match button {
                 MouseButton::Left => queue_open(app, "tray-left"),
                 MouseButton::Right => {
+                    record(app, format_args!("tray_popup_request"));
                     let owned = app.clone();
                     let fallback = tray.clone();
                     let result = app.run_on_main_thread(move || {

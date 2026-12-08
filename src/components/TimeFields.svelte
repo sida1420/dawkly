@@ -1,9 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { clockMinutes, timeLabel } from './calendar';
+  import { clockMinutes, timeLabel } from '../calendar';
 
   type Boundary = 'start' | 'end';
-  let { start = $bindable(), end = $bindable(), clock }: { start: string; end: string; clock: '24' | '12' } = $props();
+  let { start = $bindable(), end = $bindable(), clock, label = 'Start time', onCommit }: {
+    start: string; end?: string; clock: '24' | '12'; label?: string; onCommit?: (value: string) => void;
+  } = $props();
 
   const id = $props.id();
   const minutes = Array.from({ length: 60 }, (_, number) => number);
@@ -12,10 +14,11 @@
   const periods = [0, 12];
   const twoDigits = (value: number) => String(value).padStart(2, '0');
   let active = $state<Boundary>();
+  let draft = $state<string>();
   let fields: HTMLDivElement;
   let choices = $state<HTMLDivElement>();
   let opener: HTMLButtonElement;
-  let selected = $derived(clockMinutes(active === 'end' ? end : start) ?? 0);
+  let selected = $derived(clockMinutes(active === 'end' ? (end ?? start) : start) ?? 0);
   let hour = $derived(Math.floor(selected / 60));
   let minute = $derived(selected % 60);
 
@@ -25,7 +28,28 @@
   }
 
   function choose(hour: number, minute: number) {
-    if (active) write(active, timeLabel(hour * 60 + minute, clock));
+    if (!active) return;
+    const text = timeLabel(hour * 60 + minute, clock);
+    if (onCommit) onCommit(text);
+    else write(active, text);
+  }
+
+  function commitDraft() {
+    if (draft === undefined) return;
+    const text = draft;
+    draft = undefined;
+    onCommit?.(text);
+  }
+
+  function inputKey(event: KeyboardEvent) {
+    if (draft === undefined) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commitDraft();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      draft = undefined;
+    }
   }
 
   function chooseHour(selectedHour: number) {
@@ -64,14 +88,16 @@
 
 <svelte:window onpointerdown={clickOutside} />
 
-{#snippet field(boundary: Boundary, label: string, text: string)}
-  <div class="field">
-    <label for={`${id}-${boundary}`}>{label}</label>
+{#snippet field(boundary: Boundary, fieldLabel: string, text: string)}
+  {@const chooserLabel = end === undefined ? 'Choose time' : `Choose ${boundary} time`}
+  <div class={end === undefined ? 'setting-row' : 'field'}>
+    <label for={`${id}-${boundary}`}>{fieldLabel}</label>
     <div class="time-entry">
-      <input id={`${id}-${boundary}`} value={text} placeholder={clock === '12' ? '8:35 AM' : '08:35'}
+      <input id={`${id}-${boundary}`} value={draft ?? text} placeholder={clock === '12' ? '8:35 AM' : '08:35'}
         autocomplete="off" spellcheck={false} required onfocus={() => active = undefined}
-        oninput={(event) => write(boundary, event.currentTarget.value)} />
-      <button class="button time-chooser-toggle" type="button" aria-label={`Choose ${boundary} time`}
+        oninput={(event) => { if (onCommit) draft = event.currentTarget.value; else write(boundary, event.currentTarget.value); }}
+        onblur={commitDraft} onkeydown={inputKey} />
+      <button class="button time-chooser-toggle" type="button" aria-label={chooserLabel}
         aria-expanded={active === boundary} aria-controls={active === boundary ? `${id}-choices` : undefined}
         onclick={(event) => toggle(boundary, event.currentTarget)} onkeydown={closeOnEscape}>
         <span class="time-chooser-icon" aria-hidden="true"></span>
@@ -99,13 +125,17 @@
   </div>
 {/snippet}
 
-<div bind:this={fields} onfocusout={leave}>
-  <div class="form-grid">
-    {@render field('start', 'Start time', start)}
-    {@render field('end', 'End time', end)}
-  </div>
+<div class:setting-time={end === undefined} bind:this={fields} onfocusout={leave}>
+  {#if end === undefined}
+    {@render field('start', label, start)}
+  {:else}
+    <div class="form-grid">
+      {@render field('start', label, start)}
+      {@render field('end', 'End time', end)}
+    </div>
+  {/if}
   {#if active}
-    <div id={`${id}-choices`} class="time-choices" role="group" aria-label={`Choose ${active} time`} bind:this={choices}>
+    <div id={`${id}-choices`} class="time-choices" role="group" aria-label={end === undefined ? 'Choose time' : `Choose ${active} time`} bind:this={choices}>
       {@render options('hour', 'Hour', clock === '12' ? hours12 : hours24,
         clock === '12' ? hour % 12 || 12 : hour, clock === '12' ? (value) => value : twoDigits, chooseHour)}
       {@render options('minute', 'Minute', minutes, minute, twoDigits, (value) => choose(hour, value))}

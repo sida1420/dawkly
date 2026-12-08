@@ -1,12 +1,16 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { DAY, dateLabel, localDay, timeLabel } from '../calendar';
-  import { getTraySnapshot, layoutTray, runTrayAction, watchTraySchedule, type TrayAction, type TraySchedule } from './desktop';
+  import {
+    getTraySnapshot, layoutTray, runTrayAction, watchTrayPresentation, watchTraySchedule,
+    type TrayAction, type TrayPresentation, type TraySchedule,
+  } from './desktop';
   import { trayStatus } from './status';
 
   const hoverDelay = 180;
   const flyoutId = $props.id();
-  let snapshot = $state.raw<Awaited<ReturnType<typeof getTraySnapshot>>>();
+  let snapshot = $state.raw<TrayPresentation['snapshot']>(null);
+  let presentationId = $state(-1);
   let liveSchedule = $state.raw<TraySchedule>();
   let surface: HTMLElement;
   let panelHeight = $state(0);
@@ -24,49 +28,68 @@
 
   onMount(() => {
     let disposed = false;
-    let unlisten: (() => void) | undefined;
+    const unlisten: (() => void)[] = [];
     const resize = () => {
+      if (!snapshot) return;
       panelHeight = Math.ceil(surface.getBoundingClientRect().height);
       if (muteOptions) measureFlyout();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(surface);
-    async function load() {
-      const stopListening = await watchTraySchedule(value => { liveSchedule = value; });
-      if (disposed) {
-        stopListening();
-        return;
-      }
-      unlisten = stopListening;
-      const value = await getTraySnapshot();
-      if (disposed) return;
-      snapshot = value;
+    async function present(value: TrayPresentation) {
+      if (disposed || value.id <= presentationId) return;
+      presentationId = value.id;
+      closeFlyout();
+      error = '';
+      liveSchedule = undefined;
+      panelHeight = 0;
+      now = new Date();
+      snapshot = value.snapshot;
       await tick();
-      if (!disposed) resize();
+      if (!disposed && value.id === presentationId) resize();
+    }
+    async function subscribe(listener: Promise<() => void>) {
+      const stop = await listener;
+      if (disposed) stop();
+      else unlisten.push(stop);
+    }
+    async function load() {
+      await Promise.all([
+        subscribe(watchTraySchedule(value => { if (snapshot) liveSchedule = value; })),
+        subscribe(watchTrayPresentation(value => { void present(value); })),
+      ]);
+      if (!disposed) await present(await getTraySnapshot());
     }
     void load().catch(() => { if (!disposed) void act('close'); });
-    const timer = window.setInterval(() => now = new Date(), 1000);
     return () => {
       disposed = true;
-      unlisten?.();
+      for (const stop of unlisten) stop();
       observer.disconnect();
-      window.clearInterval(timer);
       cancelHover();
     };
   });
 
   $effect(() => {
+    if (!snapshot) return;
+    const timer = window.setInterval(() => now = new Date(), 1000);
+    return () => window.clearInterval(timer);
+  });
+
+  $effect(() => {
     if (snapshot && panelHeight) {
-      void layoutTray(panelHeight, muteOptions)
-        .catch(() => { error = 'Could not resize the tray popup.'; });
+      const id = presentationId;
+      void layoutTray(id, panelHeight, muteOptions)
+        .catch(() => { if (id === presentationId) error = 'Could not resize the tray popup.'; });
     }
   });
 
   async function act(action: TrayAction) {
     cancelHover();
     error = '';
+    const id = presentationId;
     try {
       const update = await runTrayAction(action);
+      if (id !== presentationId) return;
       if (update && snapshot) snapshot = { ...snapshot, ...update };
       muteOptions = false;
       if (update) {
@@ -74,7 +97,7 @@
         muteButton?.focus({ preventScroll: true });
       }
     } catch {
-      error = 'Could not complete that action.';
+      if (id === presentationId) error = 'Could not complete that action.';
     }
   }
 

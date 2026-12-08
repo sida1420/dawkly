@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { alertModes, type Alerts, type ReminderSound, type SoundOption } from './calendar';
-  let { alerts = $bindable(), sounds, defaultSound, preview }: {
-    alerts: Alerts; sounds: SoundOption[]; defaultSound: ReminderSound; preview: (sound: ReminderSound) => void;
+  import { alertModes, type Alerts, type ReminderSound, type SoundOption } from '../calendar';
+  let { alerts = $bindable(), sounds, defaultSound, preview, desktop }: {
+    alerts: Alerts; sounds: SoundOption[]; defaultSound: ReminderSound; preview: (sound: ReminderSound) => void; desktop: boolean;
   } = $props();
   let previewChoice = $derived(alerts.sound === 'default' ? defaultSound : alerts.sound);
 </script>
@@ -23,7 +23,8 @@
       {#each sounds as sound (sound.id)}<option value={sound.id}>{sound.name}</option>{/each}
     </select>
   </label>
-  <button class="button" type="button" disabled={previewChoice === 'silent'} onclick={() => preview(previewChoice)}>Play</button>
+  <button class="button" type="button" disabled={previewChoice === 'silent' || (!desktop && previewChoice === 'windows-default')}
+    onclick={() => preview(previewChoice)}>Play</button>
 </div>
 <details open={alerts.before !== 'default' || alerts.end !== 'default'}>
   <summary>Other reminders</summary>

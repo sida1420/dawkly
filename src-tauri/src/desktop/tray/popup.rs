@@ -7,7 +7,7 @@ use tauri::{
 };
 
 use crate::{
-    desktop::{check_main, queue_open, quit_app, MAIN},
+    desktop::{queue_open, quit_app, MAIN},
     reminder::{self, MuteChoice, MuteStatus},
     spike_log::record,
 };
@@ -19,9 +19,10 @@ use placement::{Anchor, FLYOUT_OFFSET, PANEL_WIDTH, SHADOW_SPACE};
 
 pub const LABEL: &str = "tray-popup";
 const SCHEDULE_EVENT: &str = "dawkly://tray-schedule";
+const PRESENTATION_EVENT: &str = "dawkly://tray-presentation";
 
-#[derive(Clone, Deserialize, PartialEq, Serialize)]
-pub struct TrayBlock {
+#[derive(Clone, PartialEq, Serialize)]
+struct TrayBlock {
     start: i64,
     end: i64,
     name: String,
@@ -60,7 +61,15 @@ pub struct TrayPopup {
     #[cfg(windows)]
     opening_focus: Option<focus::OpeningFocus>,
     creating: bool,
+    keep_warm: bool,
+    presentation_id: u32,
     retain_exit: bool,
+}
+
+#[derive(Serialize)]
+pub struct Presentation {
+    id: u32,
+    snapshot: Option<Snapshot>,
 }
 
 #[derive(Serialize)]
@@ -77,6 +86,35 @@ pub struct Snapshot {
 }
 
 impl TrayPopup {
+    fn begin_open(&mut self, anchor: Anchor) -> u32 {
+        self.presentation_id = self.presentation_id.wrapping_add(1);
+        self.anchor = Some(anchor);
+        self.presentation_id
+    }
+
+    fn end_open(&mut self) -> Option<Anchor> {
+        let anchor = self.anchor.take()?;
+        self.presentation_id = self.presentation_id.wrapping_add(1);
+        #[cfg(windows)]
+        {
+            self.opening_focus = None;
+        }
+        Some(anchor)
+    }
+
+    fn anchor_for(&self, id: u32) -> Option<Anchor> {
+        self.anchor.filter(|_| self.presentation_id == id)
+    }
+
+    fn presentation(&self, app: &AppHandle) -> Presentation {
+        Presentation {
+            id: self.presentation_id,
+            snapshot: self
+                .anchor
+                .map(|_| self.snapshot(reminder::mute_status(app))),
+        }
+    }
+
     fn snapshot(&self, mute: MuteStatus) -> Snapshot {
         Snapshot {
             schedule: self.schedule.clone(),
@@ -89,12 +127,52 @@ impl TrayPopup {
     }
 }
 
+pub(crate) fn refresh_workspace(app: &AppHandle, workspace: &crate::workspace::Workspace) {
+    let names: std::collections::HashMap<_, _> = workspace
+        .schedule
+        .activities
+        .iter()
+        .map(|activity| (activity.id.as_str(), activity.name.as_str()))
+        .collect();
+    let schedule = TraySchedule {
+        blocks: workspace
+            .schedule
+            .blocks
+            .iter()
+            .map(|block| TrayBlock {
+                start: block.start,
+                end: block.end,
+                color: block.color.clone(),
+                name: names
+                    .get(block.activity_id.as_str())
+                    .copied()
+                    .unwrap_or("Activity")
+                    .to_string(),
+            })
+            .collect(),
+        clock: preference(&workspace.preferences, "clock"),
+        theme: preference(&workspace.preferences, "theme"),
+    };
+    if let Err(error) = update_schedule(app, schedule) {
+        record(app, format_args!("tray_schedule_failed error={error}"));
+    }
+}
+
+fn preference<T: serde::de::DeserializeOwned + Default>(
+    preferences: &serde_json::Value,
+    key: &str,
+) -> T {
+    preferences
+        .get(key)
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
+}
+
 pub fn toggle(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<()> {
     let state = app.state::<Mutex<TrayPopup>>();
-    if let Some(window) = app.get_webview_window(LABEL) {
-        if window.is_visible()? {
-            dismiss(app);
-        }
+    if state.lock().unwrap().anchor.is_some() {
+        dismiss(app);
         return Ok(());
     }
     let monitor = match app.monitor_from_point(anchor.x, anchor.y)? {
@@ -103,13 +181,43 @@ pub fn toggle(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<(
     };
     {
         let mut popup = state.lock().unwrap();
-        if popup.creating {
-            return Ok(());
-        }
-        popup.anchor = Some(Anchor::new(anchor, monitor.as_ref()));
+        popup.begin_open(Anchor::new(anchor, monitor.as_ref()));
         #[cfg(windows)]
         {
             popup.opening_focus = Some(focus::OpeningFocus::capture(anchor));
+        }
+    }
+    let result = if let Some(window) = app.get_webview_window(LABEL) {
+        let presentation = state.lock().unwrap().presentation(app);
+        window.emit_to(
+            EventTarget::webview_window(LABEL),
+            PRESENTATION_EVENT,
+            &presentation,
+        )
+    } else {
+        build_window(app)
+    };
+    if result.is_err() {
+        dismiss(app);
+    }
+    result
+}
+
+pub fn prewarm(app: &AppHandle) -> tauri::Result<()> {
+    let state = app.state::<Mutex<TrayPopup>>();
+    state.lock().unwrap().keep_warm = true;
+    if app.get_webview_window(LABEL).is_some() {
+        return Ok(());
+    }
+    build_window(app)
+}
+
+fn build_window(app: &AppHandle) -> tauri::Result<()> {
+    let state = app.state::<Mutex<TrayPopup>>();
+    {
+        let mut popup = state.lock().unwrap();
+        if popup.creating {
+            return Ok(());
         }
         popup.creating = true;
     }
@@ -126,35 +234,44 @@ pub fn toggle(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<(
         .focusable(false)
         .inner_size(f64::from(PANEL_WIDTH + 2 * SHADOW_SPACE), 180.0)
         .build();
-    let mut popup = state.lock().unwrap();
-    popup.creating = false;
-    if result.is_err() {
-        popup.anchor = None;
-    }
+    state.lock().unwrap().creating = false;
     result.map(|_| ())
 }
 
 pub fn dismiss(app: &AppHandle) {
+    let state = app.state::<Mutex<TrayPopup>>();
+    let keep_warm = {
+        let mut popup = state.lock().unwrap();
+        if popup.end_open().is_none() {
+            return;
+        }
+        popup.keep_warm
+    };
     let Some(window) = app.get_webview_window(LABEL) else {
         return;
     };
-    let state = app.state::<Mutex<TrayPopup>>();
-    let anchor = {
-        let mut popup = state.lock().unwrap();
-        let Some(anchor) = popup.anchor.take() else {
-            return;
-        };
-        popup.retain_exit = app.get_webview_window(MAIN).is_none();
-        anchor
-    };
     #[cfg(windows)]
     focus::stop();
-    if let Err(error) = window.destroy() {
-        {
-            let mut popup = state.lock().unwrap();
-            popup.anchor = Some(anchor);
-            popup.retain_exit = false;
+    if keep_warm {
+        let hidden = window
+            .hide()
+            .and_then(|()| window.set_focusable(false))
+            .and_then(|()| {
+                let presentation = state.lock().unwrap().presentation(app);
+                window.emit_to(
+                    EventTarget::webview_window(LABEL),
+                    PRESENTATION_EVENT,
+                    &presentation,
+                )
+            });
+        if hidden.is_ok() {
+            return;
         }
+        record(app, format_args!("tray_popup_hide_failed error={hidden:?}"));
+    }
+    state.lock().unwrap().retain_exit = app.get_webview_window(MAIN).is_none();
+    if let Err(error) = window.destroy() {
+        state.lock().unwrap().retain_exit = false;
         record(app, format_args!("tray_popup_destroy_failed error={error}"));
     }
 }
@@ -167,6 +284,15 @@ pub fn stays_open(app: &AppHandle) -> bool {
             .unwrap()
             .anchor
             .is_some()
+}
+
+#[cfg(windows)]
+fn is_current(app: &AppHandle, id: u32) -> bool {
+    app.state::<Mutex<TrayPopup>>()
+        .lock()
+        .unwrap()
+        .anchor_for(id)
+        .is_some()
 }
 
 pub fn take_resident_exit(app: &AppHandle) -> bool {
@@ -193,22 +319,10 @@ fn check_popup(window: &WebviewWindow) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
-pub(crate) fn sync_tray_schedule(
-    window: WebviewWindow,
-    blocks: Vec<TrayBlock>,
-    clock: Clock,
-    theme: Theme,
-) -> Result<(), String> {
-    check_main(&window)?;
+fn update_schedule(app: &AppHandle, schedule: TraySchedule) -> tauri::Result<()> {
     let update = {
-        let state = window.state::<Mutex<TrayPopup>>();
+        let state = app.state::<Mutex<TrayPopup>>();
         let mut popup = state.lock().unwrap();
-        let schedule = TraySchedule {
-            blocks,
-            clock,
-            theme,
-        };
         if popup.schedule == schedule {
             return Ok(());
         }
@@ -216,31 +330,34 @@ pub(crate) fn sync_tray_schedule(
         popup.anchor.map(|_| popup.schedule.clone())
     };
     if let Some(schedule) = update {
-        window
-            .emit_to(EventTarget::webview_window(LABEL), SCHEDULE_EVENT, schedule)
-            .map_err(|error| error.to_string())?;
+        app.emit_to(EventTarget::webview_window(LABEL), SCHEDULE_EVENT, schedule)?;
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn tray_snapshot(window: WebviewWindow) -> Result<Snapshot, String> {
+pub fn tray_snapshot(window: WebviewWindow) -> Result<Presentation, String> {
     check_popup(&window)?;
     Ok(window
         .state::<Mutex<TrayPopup>>()
         .lock()
         .unwrap()
-        .snapshot(reminder::mute_status(window.app_handle())))
+        .presentation(window.app_handle()))
 }
 
 #[tauri::command]
-pub async fn tray_layout(window: WebviewWindow, height: u32, flyout: bool) -> Result<(), String> {
+pub async fn tray_layout(
+    window: WebviewWindow,
+    id: u32,
+    height: u32,
+    flyout: bool,
+) -> Result<(), String> {
     check_popup(&window)?;
     let owned = window.clone();
     let (send, receive) = tokio::sync::oneshot::channel();
     window
         .run_on_main_thread(move || {
-            let result = layout(&owned, height, flyout);
+            let result = layout(&owned, id, height, flyout);
             if let Err(error) = &result {
                 record(
                     owned.app_handle(),
@@ -256,9 +373,9 @@ pub async fn tray_layout(window: WebviewWindow, height: u32, flyout: bool) -> Re
         .map_err(|error| error.to_string())
 }
 
-fn layout(window: &WebviewWindow, height: u32, flyout: bool) -> tauri::Result<()> {
+fn layout(window: &WebviewWindow, id: u32, height: u32, flyout: bool) -> tauri::Result<()> {
     let state = window.state::<Mutex<TrayPopup>>();
-    let Some(anchor) = state.lock().unwrap().anchor else {
+    let Some(anchor) = state.lock().unwrap().anchor_for(id) else {
         return Ok(());
     };
     let (size, position) = anchor.layout(height, flyout);
@@ -273,7 +390,7 @@ fn layout(window: &WebviewWindow, height: u32, flyout: bool) -> tauri::Result<()
         {
             let opening = state.lock().unwrap().opening_focus.take();
             if let Some(opening) = opening {
-                focus::start(window, opening)?;
+                focus::start(window, opening, id)?;
             }
         }
         record(window.app_handle(), format_args!("tray_popup_open"));
@@ -321,4 +438,25 @@ pub async fn tray_action(
     reminder::set_mute(window.app_handle(), choice)
         .map(Some)
         .map_err(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_layout_cannot_reopen_a_hidden_popup_or_move_its_next_opening() {
+        let mut popup = TrayPopup::default();
+        let anchor = Anchor::new(PhysicalPosition::new(100.0, 100.0), None);
+        let first = popup.begin_open(anchor);
+        assert!(popup.anchor_for(first).is_some());
+
+        popup.end_open();
+        assert!(popup.anchor_for(first).is_none());
+
+        let second = popup.begin_open(anchor);
+        assert_ne!(first, second);
+        assert!(popup.anchor_for(first).is_none());
+        assert!(popup.anchor_for(second).is_some());
+    }
 }

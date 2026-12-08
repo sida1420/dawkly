@@ -1,11 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { alertModes, rankActivityMatches, type Activity, type ReminderEvent, type ReminderSound, type SoundOption } from './calendar';
-  import { activeRangeRatios, optionalBlockActions, type OptionalBlockAction, type Preferences } from './preferences';
+  import { alertModes, clockMinutes, rankActivityMatches, timeLabel, type Activity, type ReminderEvent, type ReminderSound, type SoundOption } from './calendar';
+  import { activeRangeRatios, defaultPreferences, optionalBlockActions, type OptionalBlockAction, type Preferences } from './preferences';
+  import { openDataFolder } from './desktop';
+  import TimeFields from './components/TimeFields.svelte';
 
   let {
     preferences = $bindable(), activities, activityScores, referencedActivities, sounds, edit, archive, requestDelete,
     canUndo, canRedo, undo, redo, preview, importSound, back,
+    desktop, startupEnabled, startupPending, startupError, toggleStartup, canReset, requestReset,
+    exportBackup, chooseBackup, backupBusy, backupNotice, backupError,
   }: {
     preferences: Preferences;
     activities: Activity[];
@@ -22,6 +26,18 @@
     preview: (sound: ReminderSound) => void;
     importSound: (file: File) => Promise<string>;
     back: () => void;
+    desktop: boolean;
+    startupEnabled: boolean | null;
+    startupPending: boolean;
+    startupError: string;
+    toggleStartup: (enabled: boolean) => void;
+    canReset: boolean;
+    requestReset: (trigger: HTMLButtonElement) => void;
+    exportBackup: () => void;
+    chooseBackup: (trigger: HTMLButtonElement) => void;
+    backupBusy?: 'export' | 'choose' | 'restore';
+    backupNotice: string;
+    backupError: string;
   } = $props();
 
   const helpId = $props.id();
@@ -37,6 +53,8 @@
   let importing = $state(false);
   let importStatus = $state('');
   let importError = $state('');
+  let folderError = $state('');
+  let planningTime = $derived(timeLabel(clockMinutes(preferences.planningTime) ?? clockMinutes(defaultPreferences.planningTime)!, preferences.clock));
   let activityMatches = $derived(
     rankActivityMatches(activities, search, activityScores, showArchived ? 'all' : 'hide')
       .sort((a, b) => Number(!!a.activity.archived) - Number(!!b.activity.archived)),
@@ -98,6 +116,20 @@
     const hidden = preferences.hiddenBlockActions;
     preferences.hiddenBlockActions = visible ? hidden.filter(action => action !== id) : [...hidden, id];
   }
+
+  function setPlanningTime(text: string) {
+    const minutes = clockMinutes(text);
+    if (minutes !== null) preferences.planningTime = timeLabel(minutes);
+  }
+
+  async function showDataFolder() {
+    folderError = '';
+    try {
+      await openDataFolder();
+    } catch (error) {
+      folderError = String(error);
+    }
+  }
 </script>
 
 <main class="settings-view" aria-labelledby="settings-title" bind:this={settingsView} onpointerout={resetHelp} onfocusout={resetHelp}>
@@ -108,6 +140,29 @@
     </div>
   </header>
   <div class="settings-inner">
+    {#if desktop}
+      <section class="setting-section" aria-labelledby="startup-title">
+        <h2 id="startup-title">Startup</h2>
+        <div class="settings-panel">
+          <label class="setting-row">Start at Windows sign-in
+            <input class="switch" type="checkbox" checked={startupEnabled ?? false}
+              disabled={startupEnabled === null || startupPending}
+              onchange={event => {
+                const checked = event.currentTarget.checked;
+                event.currentTarget.checked = startupEnabled ?? false;
+                toggleStartup(checked);
+              }} />
+          </label>
+          {#if startupError}<p class="field-error setting-feedback" role="alert">{startupError}</p>
+          {:else if startupEnabled === null}<p class="muted setting-feedback">Available in the Windows installation.</p>{/if}
+          <label class="setting-row">On automatic launch
+            <select bind:value={preferences.startupMode}>
+              <option value="smart">Smart daily</option><option value="open">Always open</option><option value="tray">Always tray</option>
+            </select>
+          </label>
+        </div>
+      </section>
+    {/if}
     <section class="setting-section" aria-labelledby="timetable-title">
       <h2 id="timetable-title">Timetable</h2>
       <div class="settings-panel">
@@ -139,6 +194,11 @@
       <div class="settings-panel">
         <label class="setting-row">Activity reminders <input class="switch" type="checkbox" bind:checked={preferences.notifications} /></label>
         {#if preferences.notifications}
+          {#if sounds.some(sound => sound.id.startsWith('custom:'))}
+            <label class="setting-row">Imported sound volume
+              <input type="range" min="0" max="100" bind:value={preferences.reminderVolume} />
+            </label>
+          {/if}
           <div class="setting-row reminder-default-title">
             <h3>Default reminders</h3>
             <button class="button" type="button" title="WAV, up to 10 seconds" disabled={importing} onclick={() => soundPicker?.click()}>Import sound…</button>
@@ -159,7 +219,8 @@
                   {#each sounds as sound (sound.id)}<option value={sound.id}>{sound.name}</option>{/each}
                 </select>
                 <button class="button" type="button" aria-label={`Play ${event.short.toLowerCase()} reminder sound`}
-                  disabled={!audible || config.sound === 'silent'} onclick={() => preview(config.sound)}>Play</button>
+                  disabled={!audible || config.sound === 'silent' || (!desktop && config.sound === 'windows-default')}
+                  onclick={() => preview(config.sound)}>Play</button>
               </div>
             </div>
             {#if event.id === 'before' && config.mode !== 'off'}
@@ -169,6 +230,29 @@
         {/if}
       </div>
     </section>
+
+    {#if desktop}
+      <section class="setting-section" aria-labelledby="planning-title">
+        <h2 id="planning-title">Weekly planning</h2>
+        <div class="settings-panel">
+          <label class="setting-row">Reminder action
+            <select bind:value={preferences.planningAction}>
+              <option value="open">Open timetable</option><option value="notification">Notification only</option><option value="off">Off</option>
+            </select>
+          </label>
+          {#if preferences.planningAction !== 'off'}
+            <label class="setting-row">Day
+              <select bind:value={preferences.planningDay}>
+                {#each ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as day, index (day)}
+                  <option value={index}>{day}</option>
+                {/each}
+              </select>
+            </label>
+            <TimeFields start={planningTime} clock={preferences.clock} label="Time" onCommit={setPlanningTime} />
+          {/if}
+        </div>
+      </section>
+    {/if}
 
     <section class="setting-section" aria-labelledby="context-menu-title">
       <div class="section-heading">
@@ -184,6 +268,27 @@
             {action.label}
           </label>
         {/each}
+      </div>
+    </section>
+
+    <section class="setting-section" aria-labelledby="data-title">
+      <h2 id="data-title">Data</h2>
+      <div class="settings-panel">
+        {#if desktop}
+          <div class="setting-row"><span>Backup and restore</span>
+            <div class="inline-actions">
+              <button class="button" type="button" disabled={!canReset || !!backupBusy} onclick={exportBackup}>Export backup…</button>
+              <button class="button" type="button" disabled={!!backupBusy} onclick={event => chooseBackup(event.currentTarget)}>Restore backup…</button>
+            </div>
+          </div>
+          {#if backupError}<p class="field-error setting-feedback" role="alert">{backupError}</p>{/if}
+          {#if backupNotice}<p class="muted setting-feedback" role="status">{backupNotice}</p>{/if}
+          <div class="setting-row"><span>Data folder</span><button class="button" type="button" onclick={showDataFolder}>Open data folder</button></div>
+          {#if folderError}<p class="field-error setting-feedback" role="alert">{folderError}</p>{/if}
+        {/if}
+        <div class="setting-row"><span>App preferences</span>
+          <button class="button" type="button" disabled={!canReset} onclick={event => requestReset(event.currentTarget)}>Reset preferences</button>
+        </div>
       </div>
     </section>
 

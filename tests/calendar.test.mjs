@@ -142,9 +142,17 @@ test('overnight blocks are clipped to each day without adding a midnight block',
 });
 
 test('selection snaps symmetrically and a zero-length selection has no draft', () => {
-  assert.deepEqual(dragRange(1, 645, 601, 15), { start: 2040, end: 2085 });
-  assert.deepEqual(dragRange(1, 601, 645, 15), { start: 2040, end: 2085 });
-  assert.equal(dragRange(1, 601, 605, 15), null);
+  assert.deepEqual(dragRange(1, 645, 1, 601, 15), { start: 2040, end: 2085 });
+  assert.deepEqual(dragRange(1, 601, 1, 645, 15), { start: 2040, end: 2085 });
+  assert.equal(dragRange(1, 601, 1, 605, 15), null);
+});
+
+test('dragging across day columns makes one snapped interval in either direction', () => {
+  const expected = { start: DAY + 18 * 60, end: 3 * DAY + 9 * 60 };
+  assert.deepEqual(dragRange(1, 1083, 3, 544, 15), expected);
+  assert.deepEqual(dragRange(3, 544, 1, 1083, 15), expected);
+  assert.deepEqual(dragRange(1, 540, 2, 540, 15), { start: DAY + 540, end: 2 * DAY + 540 });
+  assert.equal(dragRange(1, DAY - 1, 2, 1, 15), null);
 });
 
 test('moving an exact-time block by whole snap steps preserves its minutes and duration', () => {

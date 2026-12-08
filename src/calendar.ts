@@ -4,7 +4,8 @@ const DAY_MS = 86_400_000;
 export type Interval = { start: number; end: number };
 export type AlertMode = 'default' | 'popup' | 'sound' | 'both' | 'off';
 export type ReminderEvent = 'before' | 'start' | 'end';
-export type ReminderSound = 'Chime' | 'Soft bell' | 'silent' | `custom:${number}`;
+export const windowsDefaultSound = 'windows-default';
+export type ReminderSound = typeof windowsDefaultSound | 'silent' | `custom:${number}`;
 export type SoundOption = { id: ReminderSound; name: string };
 export type Alerts = Record<ReminderEvent, AlertMode> & { sound: ReminderSound | 'default' };
 export type Activity = {
@@ -24,8 +25,7 @@ export const alertModes = [
   { id: 'both', name: 'Popup and sound' },
 ] as const;
 export const builtInSounds: SoundOption[] = [
-  { id: 'Chime', name: 'Chime' },
-  { id: 'Soft bell', name: 'Soft bell' },
+  { id: windowsDefaultSound, name: 'Windows default' },
   { id: 'silent', name: 'Silent' },
 ];
 
@@ -207,9 +207,9 @@ export function snapMinute(value: number, snap: number) {
   return Math.max(0, Math.min(DAY, Math.round(value / snap) * snap));
 }
 
-export function dragRange(day: number, origin: number, pointer: number, snap: number): Interval | null {
-  const first = day * DAY + snapMinute(origin, snap);
-  const last = day * DAY + snapMinute(pointer, snap);
+export function dragRange(originDay: number, originMinute: number, pointerDay: number, pointerMinute: number, snap: number): Interval | null {
+  const first = originDay * DAY + snapMinute(originMinute, snap);
+  const last = pointerDay * DAY + snapMinute(pointerMinute, snap);
   return first === last ? null : { start: Math.min(first, last), end: Math.max(first, last) };
 }
 
@@ -260,6 +260,23 @@ export function editBlockTime(schedule: Schedule, block: Block, range: Interval,
 export function moveRange(interval: Interval, origin: number, pointer: number, snap: number): Interval {
   const delta = Math.round((pointer - origin) / snap) * snap;
   return { start: interval.start + delta, end: interval.end + delta };
+}
+
+export function groupMoveDelta(blocks: readonly Interval[], week: number, origin: number, pointer: number, snap: number) {
+  if (!blocks.length) return 0;
+  let start = Infinity;
+  let end = -Infinity;
+  for (const block of blocks) {
+    start = Math.min(start, block.start);
+    end = Math.max(end, block.end);
+  }
+  const weekStart = week * DAY;
+  const weekEnd = weekStart + 7 * DAY;
+  // Blocks that already cross a week edge can move inward without being clipped.
+  const earliest = Math.min(0, Math.ceil((weekStart - start) / snap) * snap);
+  const latest = Math.max(0, Math.floor((weekEnd - end) / snap) * snap);
+  const shift = moveRange({ start, end }, origin, pointer, snap).start - start;
+  return Math.max(earliest, Math.min(latest, shift));
 }
 
 export function dayLayout(blocks: Block[], day: number, from = 0, to = DAY): Segment[] {

@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { pickerSuggestions, type Activity, type PickerOption } from './calendar';
+  import { pickerSuggestions, type Activity, type PickerOption } from '../calendar';
   let { activities, activityScores, caption, x, y, selectedName, pending = $bindable(false), onHighlight, choose, cancel }: {
     activities: Activity[]; activityScores?: ReadonlyMap<string, number>; caption?: string; x?: number; y?: number;
     selectedName?: string; pending?: boolean;
