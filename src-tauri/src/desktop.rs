@@ -15,9 +15,12 @@ const MAIN: &str = "main";
 const PRESENTATION_EVENT: &str = "dawkly://presentation-changed";
 const SUSPEND_TIMEOUT: Duration = Duration::from_millis(250);
 
+pub(crate) mod backup_dialog;
 mod lifecycle;
 #[cfg(windows)]
 mod native_frame;
+#[cfg(windows)]
+mod placement;
 pub(crate) mod tray;
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -30,21 +33,40 @@ pub struct Presentation {
 struct Desktop {
     policy: ClosePolicy,
     lifecycle: Mutex<Lifecycle>,
+    #[cfg(windows)]
+    placement: placement::Tracker,
 }
 
-pub fn setup(app: &AppHandle, policy: ClosePolicy, no_tray: bool) -> tauri::Result<()> {
+pub fn setup(
+    app: &AppHandle,
+    policy: ClosePolicy,
+    no_tray: bool,
+    automatic: bool,
+) -> tauri::Result<()> {
     app.manage(Desktop {
         policy,
         lifecycle: Mutex::default(),
+        #[cfg(windows)]
+        placement: placement::Tracker::load(app),
     });
     app.manage(Mutex::new(popup::TrayPopup::default()));
+    let workspace = app.state::<crate::workspace::WorkspaceState>();
+    popup::refresh_workspace(app, &workspace.lock().unwrap().workspace);
     if no_tray {
         record(app, format_args!("tray_disabled"));
     } else if let Err(error) = tray::install(app) {
         record(app, format_args!("tray_unavailable error={error}"));
     }
     record(app, format_args!("startup policy={policy:?}"));
-    open_or_focus(app, "startup")
+    if crate::startup::should_open(app, automatic, tray::is_reachable(app)) {
+        if !automatic {
+            crate::startup::remember(app, false);
+        }
+        open_or_focus(app, "startup")
+    } else {
+        record(app, format_args!("startup_to_tray"));
+        Ok(())
+    }
 }
 
 pub fn queue_open(app: &AppHandle, origin: &'static str) {
@@ -71,6 +93,12 @@ fn open_or_focus(app: &AppHandle, origin: &'static str) -> tauri::Result<()> {
     let desktop = app.state::<Desktop>();
     if !desktop.lifecycle.lock().unwrap().can_open_now() {
         return Ok(());
+    }
+    if matches!(
+        origin,
+        "tray-left" | "tray" | "tray-popup" | "second-launch"
+    ) {
+        crate::startup::remember(app, false);
     }
 
     let window = app.get_webview_window(MAIN);
@@ -116,7 +144,22 @@ fn open_or_focus(app: &AppHandle, origin: &'static str) -> tauri::Result<()> {
             lifecycle.presentation.native_caption_height =
                 native_frame::is_integrated(&window).then_some(native_frame::HEIGHT_DIP);
         }
+        #[cfg(windows)]
+        let maximized = match desktop.placement.restore(window.hwnd()?.0) {
+            Ok(maximized) => maximized,
+            Err(error) => {
+                record(
+                    app,
+                    format_args!("window_placement_restore_failed error={error}"),
+                );
+                false
+            }
+        };
         window.show()?;
+        #[cfg(windows)]
+        if maximized {
+            window.maximize()?;
+        }
         window.set_focus()?;
         let presentation = desktop.lifecycle.lock().unwrap().presentation;
         window.emit(PRESENTATION_EVENT, presentation)?;
@@ -136,11 +179,24 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
     let desktop = app.state::<Desktop>();
     match event {
+        #[cfg(windows)]
+        WindowEvent::Moved(_)
+        | WindowEvent::Resized(_)
+        | WindowEvent::ScaleFactorChanged { .. } => {
+            if let Ok(hwnd) = window.hwnd() {
+                desktop.placement.observe(app, hwnd.0);
+            }
+        }
         WindowEvent::CloseRequested { api, .. } => {
             if desktop.lifecycle.lock().unwrap().exiting {
                 return;
             }
             api.prevent_close();
+            #[cfg(windows)]
+            if let Ok(hwnd) = window.hwnd() {
+                desktop.placement.observe(app, hwnd.0);
+                desktop.placement.flush(app);
+            }
             #[cfg(windows)]
             if window
                 .hwnd()
@@ -215,6 +271,9 @@ fn finish_close(app: &AppHandle, id: u32, clock_ticks: Option<u32>) {
         app,
         format_args!("close_action id={id} action={action:?} result={result:?}"),
     );
+    if matches!(result, Some(Ok(()))) {
+        crate::startup::remember(app, true);
+    }
     if action != ClosePolicy::Destroy || !matches!(result, Some(Ok(()))) {
         let reopen = desktop.lifecycle.lock().unwrap().settle_close();
         if reopen || !matches!(result, Some(Ok(()))) {
@@ -247,8 +306,19 @@ pub fn stop(app: &AppHandle) {
         if !desktop.lifecycle.lock().unwrap().stop() {
             return;
         }
+        #[cfg(windows)]
+        {
+            if let Some(hwnd) = app
+                .get_webview_window(MAIN)
+                .and_then(|window| window.hwnd().ok())
+            {
+                desktop.placement.observe(app, hwnd.0);
+            }
+            desktop.placement.flush(app);
+        }
     }
     reminder::cancel(app);
+    crate::scheduler::stop(app);
     record(app, format_args!("exit"));
 }
 
@@ -257,7 +327,49 @@ fn quit_app(app: &AppHandle) {
     app.exit(0);
 }
 
-fn check_main(window: &WebviewWindow) -> Result<(), String> {
+pub(crate) fn open_folder(_window: &WebviewWindow, path: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::{os::windows::ffi::OsStrExt, ptr::null};
+        use windows_sys::{
+            core::w,
+            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        };
+        let hwnd = _window.hwnd().map_err(|error| error.to_string())?;
+        let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                hwnd.0,
+                w!("open"),
+                path.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result as isize <= 32 {
+            return Err(format!(
+                "Windows could not open the data folder (code {}).",
+                result as isize
+            ));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(opener)
+            .arg(path)
+            .spawn()
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_main(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == MAIN {
         Ok(())
     } else {
@@ -321,7 +433,7 @@ pub fn presentation(window: WebviewWindow) -> Result<Presentation, String> {
 }
 
 #[tauri::command]
-pub fn timetable_ready(
+pub async fn timetable_ready(
     window: WebviewWindow,
     id: u32,
     clock_ticks: u32,
@@ -337,6 +449,27 @@ pub fn timetable_ready(
         window.app_handle(),
         format_args!("ready id={id} clock_ticks={clock_ticks} settings={settings}"),
     );
+    #[cfg(windows)]
+    if id == 1 && desktop.policy == ClosePolicy::Hide {
+        // Creating WebView2 must run after the native IPC callback has returned.
+        let app = window.app_handle().clone();
+        window
+            .run_on_main_thread(move || {
+                if !app.state::<Desktop>().lifecycle.lock().unwrap().exiting
+                    && tray::is_reachable(&app)
+                {
+                    if let Err(error) = popup::prewarm(&app) {
+                        record(
+                            &app,
+                            format_args!("tray_popup_prewarm_failed error={error}"),
+                        );
+                    } else {
+                        record(&app, format_args!("tray_popup_prewarmed"));
+                    }
+                }
+            })
+            .map_err(|error| error.to_string())?;
+    }
     Ok(())
 }
 

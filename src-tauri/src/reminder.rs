@@ -7,17 +7,19 @@ use std::{
 use rodio::DeviceSinkBuilder;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
+#[cfg(not(windows))]
 use tauri_plugin_notification::NotificationExt;
 
 use crate::spike_log::record;
 
 const HOUR_MS: u64 = 3_600_000;
+pub const WINDOWS_DEFAULT: &str = "windows-default";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
     Both,
     Toast,
-    Wav,
+    Sound,
 }
 
 #[derive(Clone, Copy)]
@@ -63,6 +65,7 @@ impl Reminder {
 pub struct Runtime {
     timer: Mutex<Timer>,
     mute: Mutex<Mute>,
+    audio: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -122,31 +125,221 @@ fn deliver(app: &AppHandle, id: u64, delivery: Delivery) {
         return;
     }
     if matches!(delivery, Delivery::Both | Delivery::Toast) {
-        let result = app
-            .notification()
-            .builder()
-            .title("Dawkly test reminder")
-            .body("This reminder was sent by the desktop app.")
-            .show();
-        record(app, format_args!("toast_request id={id} result={result:?}"));
+        show_notification(
+            app,
+            0,
+            "Dawkly test reminder",
+            "This reminder was sent by the desktop app.".into(),
+            None,
+            delivery == Delivery::Both,
+        );
     }
-    if matches!(delivery, Delivery::Both | Delivery::Wav) {
-        let handle = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let result = play_chime();
-            record(
-                &handle,
-                format_args!("wav_playback id={id} result={result:?}"),
-            );
-        });
+    if delivery == Delivery::Sound {
+        play_scheduled(app, WINDOWS_DEFAULT, 100);
     }
 }
 
-fn play_chime() -> Result<(), Box<dyn std::error::Error>> {
-    let clip = include_bytes!("../assets/spike-chime.wav");
-    let stream = DeviceSinkBuilder::open_default_sink()?;
-    let player = rodio::play(stream.mixer(), Cursor::new(clip.as_slice()))?;
+#[cfg(not(windows))]
+pub fn show_notification(
+    app: &AppHandle,
+    id: i32,
+    title: &str,
+    body: String,
+    _: Option<i64>,
+    _: bool,
+) {
+    let result = app
+        .notification()
+        .builder()
+        .id(id)
+        .title(title)
+        .body(body)
+        .show();
+    record(
+        app,
+        format_args!("scheduled_toast id={id} result={result:?}"),
+    );
+}
+
+#[cfg(windows)]
+pub struct NotificationIdentity {
+    id: String,
+    directory: Option<std::path::PathBuf>,
+    registered: Mutex<bool>,
+}
+
+#[cfg(windows)]
+impl NotificationIdentity {
+    pub fn new(app: &AppHandle, isolated: Option<&std::path::Path>) -> Self {
+        let mut id = app.config().identifier.clone();
+        if isolated.is_some() {
+            id.push_str(".Diagnostics");
+        }
+        Self {
+            id,
+            directory: isolated
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| app.path().app_local_data_dir().ok()),
+            registered: Mutex::new(false),
+        }
+    }
+
+    fn register(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let mut registered = self.registered.lock().unwrap();
+        if !*registered {
+            let directory = self
+                .directory
+                .as_ref()
+                .ok_or("Missing notification icon directory.")?;
+            let icon = directory.join("notification-icon.png");
+            std::fs::create_dir_all(directory)?;
+            std::fs::write(&icon, include_bytes!("../icons/icon.png"))?;
+            let key = windows_registry::CURRENT_USER
+                .create(format!(r"Software\Classes\AppUserModelId\{}", self.id))?;
+            key.set_string("DisplayName", "Dawkly")?;
+            key.set_string("IconBackgroundColor", "0")?;
+            key.set_hstring("IconUri", &icon.as_path().into())?;
+            *registered = true;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+pub fn show_notification(
+    app: &AppHandle,
+    id: i32,
+    title: &str,
+    body: String,
+    target: Option<i64>,
+    default_sound: bool,
+) {
+    let app = app.clone();
+    let title = title.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let identity = app.state::<NotificationIdentity>();
+        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+            identity.register()?;
+            let mut toast = tauri_winrt_notification::Toast::new(&identity.id)
+                .title(&title)
+                .text1(&body)
+                .sound(default_sound.then_some(tauri_winrt_notification::Sound::Reminder));
+            if let Some(target) = target {
+                let handle = app.clone();
+                toast = toast.on_activated(move |_| {
+                    crate::scheduler::activate_planning(&handle, Some(target));
+                    Ok(())
+                });
+            }
+            toast.show()?;
+            Ok(())
+        })();
+        record(
+            &app,
+            format_args!("scheduled_toast id={id} result={result:?} default_sound={default_sound}"),
+        );
+    });
+}
+
+pub fn play_scheduled(app: &AppHandle, sound: &str, volume: u8) {
+    let windows_default = sound == WINDOWS_DEFAULT;
+    let custom = sound
+        .strip_prefix("custom:")
+        .filter(|_| volume != 0)
+        .and_then(|id| id.parse().ok())
+        .and_then(|id| {
+            app.state::<crate::workspace::WorkspaceState>()
+                .lock()
+                .unwrap()
+                .sound(id)
+                .ok()
+        });
+    if !windows_default && custom.is_none() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Runtime>();
+        let Ok(_playing) = state.audio.try_lock() else {
+            return;
+        };
+        let result = match custom {
+            Some(wav) => play_sound(wav, f32::from(volume.min(100)) / 100.0),
+            None => play_windows_default(),
+        };
+        record(&app, format_args!("scheduled_audio result={result:?}"));
+    });
+}
+
+#[cfg(windows)]
+fn play_windows_default() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_registry::CURRENT_USER;
+    use windows_sys::{
+        core::w,
+        Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_FILENAME, SND_NODEFAULT, SND_SYSTEM},
+    };
+    const SCHEMES: &str = r"AppEvents\Schemes";
+    const CURRENT: &str = r"AppEvents\Schemes\Apps\.Default\Notification.Reminder\.Current";
+    const NOT_FOUND: i32 = 0x80070002_u32 as i32;
+    let flags = SND_NODEFAULT | SND_SYSTEM;
+    let play =
+        |name, source| unsafe { PlaySoundW(name, std::ptr::null_mut(), flags | source) != 0 };
+    if play(w!("Notification.Reminder"), SND_ALIAS) {
+        return Ok(());
+    }
+    match CURRENT_USER
+        .open(CURRENT)
+        .and_then(|key| key.get_string(""))
+    {
+        Ok(value) if value.is_empty() => return Ok(()),
+        Ok(_) => return Err("Windows could not play the configured reminder sound.".into()),
+        Err(error) if error.code().0 == NOT_FOUND => {}
+        Err(error) => return Err(error.into()),
+    }
+    if CURRENT_USER
+        .open(SCHEMES)
+        .and_then(|key| key.get_string(""))
+        .is_ok_and(|name| name == ".None")
+    {
+        return Ok(());
+    }
+    // Windows can have a default sound before the profile has written a per-event setting.
+    let system = std::env::var_os("SystemRoot").ok_or("Missing Windows system directory.")?;
+    let file = std::path::PathBuf::from(system).join(r"Media\Windows Notify Calendar.wav");
+    let file: Vec<u16> = file
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    if !play(file.as_ptr(), SND_FILENAME) {
+        return Err("Windows could not play the default reminder sound.".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn play_windows_default() -> Result<(), Box<dyn std::error::Error>> {
+    Err("Windows notification audio is unavailable on this platform.".into())
+}
+
+fn play_sound(clip: Vec<u8>, volume: f32) -> Result<(), Box<dyn std::error::Error>> {
+    let output = DeviceSinkBuilder::open_default_sink()?;
+    let player = rodio::Player::connect_new(output.mixer());
+    player.set_volume(volume);
+    player.append(rodio::Decoder::try_from(Cursor::new(clip))?);
     player.sleep_until_end();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn preview_reminder_sound(
+    window: tauri::WebviewWindow,
+    sound: String,
+    volume: u8,
+) -> Result<(), String> {
+    crate::desktop::check_main(&window)?;
+    play_scheduled(window.app_handle(), &sound, volume);
     Ok(())
 }
 
@@ -213,6 +406,7 @@ pub fn set_mute(app: &AppHandle, choice: MuteChoice) -> Result<MuteStatus, &'sta
     let status = mute.status(now);
     *app.state::<Runtime>().mute.lock().unwrap() = mute;
     record(app, format_args!("tray_mute active={}", status.muted));
+    crate::scheduler::wake(app);
     Ok(status)
 }
 
@@ -235,7 +429,7 @@ mod tests {
     #[test]
     fn cancellation_discards_pending_delivery() {
         let mut reminder = Reminder::default();
-        let pending = reminder.arm(Instant::now(), Delivery::Wav);
+        let pending = reminder.arm(Instant::now(), Delivery::Sound);
         reminder.cancel();
         assert_eq!(reminder.take_due(pending.id, pending.at), None);
     }

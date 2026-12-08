@@ -1,4 +1,4 @@
-import type { AlertMode, ReminderEvent, ReminderSound } from './calendar';
+import { windowsDefaultSound, type AlertMode, type ReminderEvent, type ReminderSound } from './calendar';
 
 export const optionalBlockActions = [
   { id: 'time', label: 'Edit time' },
@@ -20,6 +20,11 @@ export type Preferences = {
   blockTimes: boolean;
   activeRange: typeof activeRangeRatios[number];
   notifications: boolean;
+  startupMode: 'smart' | 'open' | 'tray';
+  planningAction: 'open' | 'notification' | 'off';
+  planningDay: number;
+  planningTime: string;
+  reminderVolume: number;
   advanceMinutes: number;
   reminderDefaults: Record<ReminderEvent, { mode: Exclude<AlertMode, 'default'>; sound: ReminderSound }>;
   hiddenBlockActions: OptionalBlockAction[];
@@ -28,10 +33,12 @@ export type Preferences = {
 export const defaultPreferences: Preferences = {
   theme: 'system', firstDay: 1, clock: '24', snap: 15,
   blockTimes: true, activeRange: 1, notifications: true, advanceMinutes: 5,
+  startupMode: 'smart', planningAction: 'open', planningDay: 0, planningTime: '18:00',
+  reminderVolume: 60,
   hiddenBlockActions: [],
   reminderDefaults: {
-    before: { mode: 'off', sound: 'Chime' },
-    start: { mode: 'both', sound: 'Chime' },
-    end: { mode: 'off', sound: 'Soft bell' },
+    before: { mode: 'off', sound: windowsDefaultSound },
+    start: { mode: 'both', sound: windowsDefaultSound },
+    end: { mode: 'off', sound: windowsDefaultSound },
   },
 };

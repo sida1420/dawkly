@@ -1,6 +1,6 @@
 # Dawkly
 
-Dawkly is a Windows-first, local-first weekly timetable for planning reusable activities. The timetable uses sample schedules and in-memory edits. The Tauri desktop spike shares that timetable and adds a Windows tray and a one-shot test reminder.
+Dawkly is a Windows-first, local-first weekly timetable for planning reusable activities. The browser preview uses sample data. The Windows app saves its schedule and settings locally and can deliver reminders while the timetable is closed to the tray.
 
 ## Run the prototype
 
@@ -39,12 +39,18 @@ Drag the empty space in the title bar to move the window. Use the Windows **Clos
 & .\src-tauri\target\release\dawkly.exe --destroy-on-close --no-tray
 ```
 
-Destroy restores the fixture on reopen. Hide keeps in-memory edits. Both modes use the existing saved zoom. Native Close minimizes to the taskbar when the tray is unavailable at startup.
+Both modes reopen the saved timetable and zoom. Hide also keeps the current window and its undo history in memory. Native Close minimizes to the taskbar when the tray is unavailable at startup.
+
+The Windows installation can start Dawkly at sign-in. Choose Smart daily, Always open, or Always tray under **Settings → Startup**. A manual launch opens the timetable. Configure activity sounds and banners under **Reminders**, and the weekly planning time and action under **Weekly planning**. **Windows default** uses the Windows Reminder sound.
+
+## Back up and restore
+
+In **Settings → Data**, use **Export backup** to save activities, blocks, preferences and imported WAVs to one `.dawkly` file. **Restore backup** shows what is in the selected file before replacing the timetable. Dawkly keeps a pre-restore copy under `Backups/Recovery` in its data folder. If the active database cannot be read, restore creates a new one and preserves the original. **Open data folder** shows these files in Explorer. Dawkly keeps up to seven automatic daily backups on days when data changes.
 
 ### Windows acceptance
 
 1. In each mode, edit and zoom the timetable, close it with the Windows **Close** button, and left-click the tray icon to reopen it. Check the expected edit and zoom behavior. Right-click the icon and check the activity summary, mute and resume, and **Open timetable**. Check that Shift-clicking **Close** removes the icon and ends the process. Try reopening through a second executable launch and check that the original process opens one window. Check the Windows **Minimize** and **Maximize** buttons and the **Alt+Space** system menu. Repeat **Close** and taskbar restore with `--no-tray`, then quit with **Ctrl+Shift+Q**.
-2. For Windows notification evidence, build the per-user installer with `npm run tauri -- build --bundles nsis`. The installer is under `src-tauri/target/release/bundle/nsis/`. Install it in a test account. In each policy, start a fresh instance with `--test-reminder`, close the window within ten seconds, and observe one banner and one WAV without the window opening. Record the banner, sound, and Do Not Disturb settings. Use `--test-toast` and `--test-chime` to identify each sound. If Windows adds a toast tone, record it and repeat with Dawkly’s toast sound off and its banners still enabled in the test account. Repeat with notifications muted to verify suppression, and with **Quit** before the deadline to verify cancellation. Mute applies to the native test reminder and resets when the process exits.
+2. For Windows notification evidence, build the per-user installer with `npm run tauri -- build --bundles nsis`. The installer is under `src-tauri/target/release/bundle/nsis/`. Install it in a test account. In each policy, start a fresh instance with `--test-reminder`, close the window within ten seconds, and observe one banner with the Windows notification sound. Use `--test-toast` for a silent banner and `--test-sound` for the Windows sound by itself. Record the banner, sound, and Do Not Disturb settings. Repeat with notifications muted to verify suppression, and with **Quit** before the deadline to verify cancellation. Mute applies to the native test reminder and resets when the process exits.
 3. For Hide, use `--spike-log` to compare `clock_ticks` at `suspended` and at the next `ready` after at least 90 seconds in the tray. Check that the current-time marker refreshes on reopen. Change **Time format** and repeat. Use a separate WebView renderer trace with a visible control sample to confirm whether layout and paint stop while hidden.
 4. In a dedicated Windows test session, separately test Explorer recovery and sign-out for both policies. Restart Explorer after closing Dawkly to the tray. If the icon is temporarily missing, use a second launch to recover the window. Then start a fresh run, close Dawkly to the tray, and manually select **Sign out**. Check that the timetable never reopens and Dawkly never appears as a sign-out blocker.
 

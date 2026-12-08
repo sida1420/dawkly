@@ -21,11 +21,12 @@ type TraySnapshot = TraySchedule & MuteStatus & {
   flyoutLeft: boolean;
 };
 
-export type TrayAction = 'open' | 'close' | 'quit' | 'hour' | 'tomorrow' | 'untilResumed' | 'resume';
+export type TrayPresentation = {
+  id: number;
+  snapshot: TraySnapshot | null;
+};
 
-export function syncTraySchedule(schedule: TraySchedule) {
-  return invoke<void>('sync_tray_schedule', schedule);
-}
+export type TrayAction = 'open' | 'close' | 'quit' | 'hour' | 'tomorrow' | 'untilResumed' | 'resume';
 
 export function watchTraySchedule(update: (schedule: TraySchedule) => void) {
   return listen<TraySchedule>('dawkly://tray-schedule', ({ payload }) => update(payload), {
@@ -33,12 +34,18 @@ export function watchTraySchedule(update: (schedule: TraySchedule) => void) {
   });
 }
 
-export function getTraySnapshot() {
-  return invoke<TraySnapshot>('tray_snapshot');
+export function watchTrayPresentation(update: (presentation: TrayPresentation) => void) {
+  return listen<TrayPresentation>('dawkly://tray-presentation', ({ payload }) => update(payload), {
+    target: { kind: 'WebviewWindow', label: 'tray-popup' },
+  });
 }
 
-export function layoutTray(height: number, flyout: boolean) {
-  return invoke<void>('tray_layout', { height, flyout });
+export function getTraySnapshot() {
+  return invoke<TrayPresentation>('tray_snapshot');
+}
+
+export function layoutTray(id: number, height: number, flyout: boolean) {
+  return invoke<void>('tray_layout', { id, height, flyout });
 }
 
 export function runTrayAction(action: TrayAction) {

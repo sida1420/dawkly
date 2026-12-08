@@ -339,7 +339,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .now-line { background: var(--accent); }
 .now-line::before { content: ''; position: absolute; left: 1px; top: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .paste-marker { border-top: 1px dashed var(--accent); opacity: .55; }
-.empty-hint { position: absolute; left: 50%; transform: translateX(-50%); display: grid; gap: 5px; padding: 14px 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--secondary); text-align: center; white-space: nowrap; pointer-events: none; }
+.empty-hint { position: absolute; z-index: 2; left: 50%; transform: translateX(-50%); display: grid; gap: 5px; padding: 14px 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--secondary); text-align: center; white-space: nowrap; pointer-events: none; }
 .empty-hint strong { color: var(--text); }
 
 
@@ -484,6 +484,10 @@ input[type='checkbox'], input[type='range'] { accent-color: var(--accent); }
 .setting-row:first-child { border-radius: 5px 5px 0 0; }
 .setting-row:last-child { border-bottom-left-radius: 5px; border-bottom-right-radius: 5px; }
 .setting-row + .setting-row { border-top: 1px solid var(--grid-line); }
+.setting-row + .setting-time { border-top: 1px solid var(--grid-line); }
+.setting-time .time-entry { width: 132px; max-width: 50%; }
+.setting-time .time-entry input { min-width: 0; }
+.setting-time .time-choices { width: min(320px, calc(100% - 28px)); margin: 0 14px 10px auto; }
 .setting-row input:not([type='checkbox']), .setting-row select { padding: 4px 7px; }
 .setting-row > select { width: 132px; max-width: 50%; }
 .setting-help-anchor { position: relative; }

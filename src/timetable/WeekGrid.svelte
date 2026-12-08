@@ -373,6 +373,10 @@
     }
   }
 
+  export function hasActiveGesture() {
+    return gesture !== undefined;
+  }
+
   export function cancelGesture() {
     const previous = gesture;
     gesture = undefined;

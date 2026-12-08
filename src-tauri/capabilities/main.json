@@ -13,6 +13,19 @@
     "allow-presentation",
     "allow-timetable-ready",
     "allow-timetable-suspended",
-    "allow-sync-tray-schedule"
+    "allow-load-workspace",
+    "allow-open-data-folder",
+    "allow-export-backup",
+    "allow-preview-backup",
+    "allow-cancel-restore",
+    "allow-restore-backup",
+    "allow-save-workspace",
+    "allow-list-sounds",
+    "allow-import-reminder-sound",
+    "allow-startup-registration",
+    "allow-set-startup-registration",
+    "allow-pending-plan",
+    "allow-finish-plan",
+    "allow-preview-reminder-sound"
   ]
 }
