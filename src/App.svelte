@@ -1160,8 +1160,8 @@
         }}>Retry</button>
       </div>
     {/if}
-    {#if planningPrompt && !planning && !modal && !draft}
-      <div class="planning-toolbar" role="group" aria-label="Weekly planning reminder">
+    {#if planningPrompt && !planning}
+      <div class="planning-toolbar" role="group" aria-label="Weekly planning reminder" inert={!!(modal || draft)}>
         <span>Plan {weekLabel(planningPrompt.target)}</span>
         <button class="button" type="button" onclick={openScheduledPlanning}>Open week</button>
         {#if planningPrompt.can_snooze}
