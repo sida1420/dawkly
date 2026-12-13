@@ -6,9 +6,9 @@
  * one unified rectangular glyph-visibility evaluator.
  */
 
-export type OverlapCard = { id: string };
+type OverlapCard = { id: string };
 
-export type CardGeometry = {
+type CardGeometry = {
   top: number;
   bottom: number;
   title: string;
@@ -27,7 +27,7 @@ export type BlockPlacement = {
   order: number;
 };
 
-export type CardStyleMetrics = {
+type CardStyleMetrics = {
   paddingLeft: number;
   paddingRight: number;
   shadow: number;
@@ -40,7 +40,7 @@ export type CardStyleMetrics = {
   gripHeight: number;
 };
 
-export type OverlapLayoutConfig = Partial<CardStyleMetrics> & {
+type OverlapLayoutConfig = Partial<CardStyleMetrics> & {
   indent?: number;
   minCard?: number;
   bodyGap?: number;
@@ -54,13 +54,6 @@ export type OverlapLayoutConfig = Partial<CardStyleMetrics> & {
 export const DAWKLY_CARD_STYLE: CardStyleMetrics = {
   paddingLeft: 7, paddingRight: 5, shadow: 0.85, borderRadius: 5,
   titleFontSize: 12, titleBaseline: 15, timeFontSize: 10, timeBaseline: 28,
-  minGripHeight: 18, gripHeight: 6,
-};
-
-/** Matches the review/benchmark fixture styling (`14px` bold / `11px` regular). */
-export const FIXTURE_CARD_STYLE: CardStyleMetrics = {
-  paddingLeft: 9, paddingRight: 6, shadow: 0.85, borderRadius: 4,
-  titleFontSize: 14, titleBaseline: 20, timeFontSize: 11, timeBaseline: 36,
   minGripHeight: 18, gripHeight: 6,
 };
 
@@ -134,7 +127,7 @@ type EvalState = { x: Float64Array; value: number; read: number; arr: number; co
 
 /**
  * Create a reusable overlap layout placer with bounded text and cluster caches.
- * Defaults to `DAWKLY_CARD_STYLE`; pass `FIXTURE_CARD_STYLE` for fixture benchmarks.
+ * Defaults to Dawkly's card styling.
  */
 export function createOverlapPlacer(config: OverlapLayoutConfig = {}) {
   const cfg = {

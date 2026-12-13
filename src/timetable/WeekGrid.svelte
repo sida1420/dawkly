@@ -2,10 +2,10 @@
   import { onMount, tick } from 'svelte';
   import { pickerWidth } from '../components/TaskPicker.svelte';
   import {
-    DAY, dateAt, dateLabel, dayLayout, dayTimeLabel, dragRange, groupMoveDelta, headerDate, intervalLabel, moveRange, snapMinute, timetableScale,
+    DAY, dateAt, dateLabel, daySegments, dayTimeLabel, dragRange, groupMoveDelta, headerDate, intervalLabel, moveRange, snapMinute, timetableScale,
     type Activity, type Block, type Interval, type Segment,
   } from '../calendar';
-  import { createOverlapPlacer, DAWKLY_CARD_STYLE, type BlockPlacement } from './overlapLayout';
+  import { createOverlapPlacer, type BlockPlacement } from './overlapLayout';
   import { intersectingBlockIds, selectionRect, type Point, type SelectionRect, type SelectionTarget } from './selection';
 
   type Gesture = {
@@ -79,7 +79,7 @@
     const gap = withTime ? Math.max(0, Math.min(1, height - 26)) : 1;
     return { titleOffset: padTop - 4, timeOffset: padTop - 4 + (gap - 1) };
   };
-  const placeBlocks = createOverlapPlacer(DAWKLY_CARD_STYLE);
+  const placeBlocks = createOverlapPlacer();
   const yAt = (minute: number) => scale.fractionAt(minute) * bodyHeight;
   const minuteAt = (y: number) => scale.minuteAt(y / bodyHeight);
 
@@ -98,7 +98,7 @@
   };
   let dayColumns = $derived.by(() =>
     days.map(info => {
-      const segments = dayLayout(layoutBlocks, info.day);
+      const segments = daySegments(layoutBlocks, info.day);
       const items = segments.map(segment => {
         const name = activitiesById.get(segment.block.activityId)?.name ?? 'Activity';
         const times = intervalLabel(segment.start, segment.end, clock);

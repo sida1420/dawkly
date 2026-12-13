@@ -3,8 +3,8 @@
 ## Product direction
 
 - If the local handoff `weekly-timetable-handoff-v2.md` is available, read it before changing behavior or architecture. Use the project guidance here and the task requirements in public checkouts. Treat confirmed decisions as requirements and provisional defaults as starting points for review.
-- Prioritize the interactive weekly timetable prototype. Compare the proposed visual variants with the same data and interactions, and review them with the user before locking the visual design.
-- Keep the desktop runtime spike narrow. Verify tray and window lifecycle, reminder delivery, and release-build resource use as specified in the handoff.
+- Keep the weekly timetable central to the interface and preserve the established activity and block editing workflows.
+- Check Windows tray and window lifecycle, reminder delivery, and resource use when changing the desktop runtime.
 
 ## Code ownership
 
@@ -15,6 +15,6 @@
 ## Working in this repo
 
 - Investigate the relevant files and prior decisions first. Use reasonable, reversible defaults and surface assumptions that materially affect behavior.
-- Before adding or changing build configuration or repository structure, check the relevant upstream conventions. See the [README's layout references](README.md#layout-for-the-prototype-and-desktop-spike) for the starting points.
+- Before adding or changing build configuration or repository structure, check the relevant upstream conventions. See the [project layout](README.md#project-layout) for the starting points.
 - Give each rule and piece of state a clear owner. Keep changeable inputs separate from the logic that uses them.
 - Verify the behavior affected by each change. Check timetable interactions at realistic desktop sizes and verify desktop lifecycle claims on the relevant platform. Report any material gaps.

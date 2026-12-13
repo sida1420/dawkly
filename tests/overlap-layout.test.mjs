@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createOverlapPlacer, DAWKLY_CARD_STYLE, FIXTURE_CARD_STYLE } from '../src/timetable/overlapLayout.ts';
+import { createOverlapPlacer, DAWKLY_CARD_STYLE } from '../src/timetable/overlapLayout.ts';
 
+// Metrics from the original layout fixtures, retained for those regression cases.
+const fixtureCardStyle = {
+  paddingLeft: 9, paddingRight: 6, shadow: 0.85, borderRadius: 4,
+  titleFontSize: 14, titleBaseline: 20, timeFontSize: 11, timeBaseline: 36,
+  minGripHeight: 18, gripHeight: 6,
+};
 const PX = 1.4;
 const clock = m => String(9 + Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 const mk = list =>
@@ -27,7 +33,7 @@ function boxesOf(placer, events, W) {
 }
 
 test('narrow rows with international names indents late clean stagger normally across all widths', () => {
-  const placer = createOverlapPlacer(FIXTURE_CARD_STYLE);
+  const placer = createOverlapPlacer(fixtureCardStyle);
   const events = mk([
     ['Réunion de préparation', 0, 73],
     ['Ăn trưa', 5, 61],
@@ -43,7 +49,7 @@ test('narrow rows with international names indents late clean stagger normally a
 });
 
 test('long 8-card chain uses clean 2-rail alternation at standard widths', () => {
-  const placer = createOverlapPlacer(FIXTURE_CARD_STYLE);
+  const placer = createOverlapPlacer(fixtureCardStyle);
   const events = mk([
     ['Call', 0, 80], ['Call', 42, 114], ['Coffee', 84, 152], ['Coffee', 126, 194],
     ['東京の調査', 168, 240], ['Call', 210, 290], ['東京の調査', 252, 332], ['Call', 294, 374],
@@ -57,8 +63,8 @@ test('long 8-card chain uses clean 2-rail alternation at standard widths', () =>
   }
 });
 
-test('dawkly card style preset handles realistic desktop widths and enforces positive overlap separation', () => {
-  const placer = createOverlapPlacer(DAWKLY_CARD_STYLE);
+test('default card styling handles realistic desktop widths and enforces positive overlap separation', () => {
+  const placer = createOverlapPlacer();
   const events = mk([
     ['Deep work', 0, 120],
     ['Interview: Priya', 15, 60],
