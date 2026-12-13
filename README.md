@@ -2,6 +2,8 @@
 
 Dawkly is a local-first weekly planner for Windows. Drag activities onto your timetable, see where you’ve allocated your time, and get reminders while the window is closed to the system tray. Your schedule stays on your PC.
 
+![Dawkly’s seven-day timetable with color-coded activity blocks in dark mode](docs/images/weekly-timetable.png)
+
 ## Install on Windows
 
 Look for the x64 setup executable (`Dawkly_<version>_x64-setup.exe`) on the [Releases page](https://github.com/sida1420/dawly/releases). It installs for your Windows account. If an installer is unavailable, follow [Build from source](#build-from-source). Windows may show a SmartScreen warning for an unsigned installer.
