@@ -14,7 +14,7 @@ export type Activity = {
 };
 export type Block = Interval & { id: string; activityId: string; color: string; description?: string; descriptionOverride?: boolean; alerts?: Alerts };
 export type Schedule = { activities: Activity[]; blocks: Block[] };
-export type Segment = Interval & { id: string; block: Block; lane: number; lanes: number };
+export type Segment = Interval & { id: string; block: Block };
 export type PickerOption = { kind: 'select' | 'create' | 'restore'; name: string; activity?: Activity };
 
 export const defaultAlerts: Alerts = { before: 'default', start: 'default', end: 'default', sound: 'default' };
@@ -279,37 +279,15 @@ export function groupMoveDelta(blocks: readonly Interval[], week: number, origin
   return Math.max(earliest, Math.min(latest, shift));
 }
 
-export function dayLayout(blocks: Block[], day: number, from = 0, to = DAY): Segment[] {
+export function daySegments(blocks: readonly Block[], day: number): Segment[] {
   const origin = day * DAY;
-  const start = origin + from;
-  const end = origin + to;
-  const segments = blocks
-    .filter(block => overlapsWindow(block, start, end))
+  return blocks
+    .filter(block => overlapsWindow(block, origin, origin + DAY))
     .map(block => ({
-      id: block.id, block, start: Math.max(from, block.start - origin),
-      end: Math.min(to, block.end - origin), lane: 0, lanes: 1,
+      id: block.id, block, start: Math.max(0, block.start - origin),
+      end: Math.min(DAY, block.end - origin),
     }))
     .sort((a, b) => a.start - b.start || b.end - a.end || a.id.localeCompare(b.id));
-
-  let cluster: Segment[] = [];
-  let laneEnds: number[] = [];
-  let clusterEnd = 0;
-  function finishCluster() {
-    for (const segment of cluster) segment.lanes = laneEnds.length;
-    cluster = [];
-    laneEnds = [];
-  }
-
-  for (const segment of segments) {
-    if (segment.start >= clusterEnd) finishCluster();
-    const lane = laneEnds.findIndex(end => end <= segment.start);
-    segment.lane = lane === -1 ? laneEnds.length : lane;
-    laneEnds[segment.lane] = segment.end;
-    cluster.push(segment);
-    clusterEnd = Math.max(clusterEnd, segment.end);
-  }
-  finishCluster();
-  return segments;
 }
 
 export function plannedTimeByActivity(blocks: Block[], week: number) {

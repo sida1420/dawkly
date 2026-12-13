@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import * as calendar from '../src/calendar.ts';
 import { test } from 'node:test';
 import {
-  blockForActivity, copyWeek, DAY, dayLayout, dragRange, editBlockDetails, editClockRange,
+  blockForActivity, copyWeek, DAY, daySegments, dragRange, editBlockDetails, editClockRange,
   headerDate, moveRange, pickerSuggestions, plannedTimeByActivity, removeSavedActivity, saveBlockDetails,
 } from '../src/calendar.ts';
 
 const block = (id, start, end, activityId = 'study') => ({ id, start, end, activityId, color: '#387e6e' });
 const pickerOptions = (activities, query) => pickerSuggestions(activities, query).options;
-const layout = (blocks, day = 0) => dayLayout(blocks, day).map(({ id, lane, lanes, start, end }) =>
-  [id, lane, lanes, start, end]);
+const segments = (blocks, day = 0) => daySegments(blocks, day).map(({ id, start, end }) => [id, start, end]);
 
 test('the active range uses only the current and previous calendar weeks and counts overlap once', () => {
   const current = 14;
@@ -125,20 +124,19 @@ test('the Edit time checkbox can save a default or keep the change on this block
   assert.equal(calendar.editBlockTime(schedule, original, original, 'block'), schedule);
 });
 
-test('overlap lanes stay independent and adjacent clusters regain full width', () => {
-  assert.deepEqual(layout([
+test('day segments keep overlapping and adjacent blocks in deterministic order', () => {
+  assert.deepEqual(segments([
     block('b', 600, 660), block('a', 600, 720), block('c', 615, 675),
     block('d', 690, 720), block('e', 720, 735),
   ]), [
-    ['a', 0, 3, 600, 720], ['b', 1, 3, 600, 660], ['c', 2, 3, 615, 675],
-    ['d', 1, 3, 690, 720], ['e', 0, 1, 720, 735],
+    ['a', 600, 720], ['b', 600, 660], ['c', 615, 675], ['d', 690, 720], ['e', 720, 735],
   ]);
 });
 
 test('overnight blocks are clipped to each day without adding a midnight block', () => {
   const blocks = [block('overnight', 1410, 1500), block('ends', 1390, 1440)];
-  assert.deepEqual(layout(blocks), [['ends', 0, 2, 1390, 1440], ['overnight', 1, 2, 1410, 1440]]);
-  assert.deepEqual(layout(blocks, 1), [['overnight', 0, 1, 0, 60]]);
+  assert.deepEqual(segments(blocks), [['ends', 1390, 1440], ['overnight', 1410, 1440]]);
+  assert.deepEqual(segments(blocks, 1), [['overnight', 0, 60]]);
 });
 
 test('selection snaps symmetrically and a zero-length selection has no draft', () => {
@@ -210,13 +208,6 @@ test('the visible week includes blocks crossing either edge but excludes blocks 
 test('weekday headers repeat the month only at the beginning of the week or month', () => {
   const monday = Date.UTC(2026, 10, 30) / 86_400_000;
   assert.deepEqual([0, 1, 2, 3].map(offset => headerDate(monday + offset, monday)), ['Nov 30', 'Dec 1', '2', '3']);
-});
-
-test('fit clips intervals at the configured hours without assigning lanes for hidden overlaps', () => {
-  const blocks = [block('early', 300, 420), block('spanning', 390, 450), block('late', 1190, 1250)];
-  assert.deepEqual(dayLayout(blocks, 0, 420, 1200).map(({ id, start, end, lanes }) => [id, start, end, lanes]), [
-    ['spanning', 420, 450, 1], ['late', 1190, 1200, 1],
-  ]);
 });
 
 test('planned time groups by activity and counts every allocation even during overlaps', () => {
