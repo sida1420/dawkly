@@ -1,0 +1,4 @@
+[workspace]
+members = ["crates/dawkly-desktop"]
+exclude = ["src-tauri"]
+resolver = "2"
