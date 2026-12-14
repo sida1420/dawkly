@@ -1,4 +1,9 @@
+import type { RepeatRule } from './recurrence';
+
 export const DAY = 24 * 60;
+// Local calendar limits shared with the desktop workspace.
+export const firstMinute = -10_000_000;
+export const lastMinute = 100_000_000;
 const DAY_MS = 86_400_000;
 
 export type Interval = { start: number; end: number };
@@ -9,11 +14,17 @@ export type ReminderSound = typeof windowsDefaultSound | 'silent' | `custom:${nu
 export type SoundOption = { id: ReminderSound; name: string };
 export type Alerts = Record<ReminderEvent, AlertMode> & { sound: ReminderSound | 'default' };
 export type Activity = {
+  icon?: string;
   id: string; name: string; color: string; description?: string; archived?: boolean;
   removedFromLibrary?: boolean; alerts?: Alerts; defaultDuration?: number; lastDuration?: number;
 };
-export type Block = Interval & { id: string; activityId: string; color: string; description?: string; descriptionOverride?: boolean; alerts?: Alerts };
-export type Schedule = { activities: Activity[]; blocks: Block[] };
+export type Block = Interval & {
+  id: string; activityId: string; color: string; description?: string; descriptionOverride?: boolean; alerts?: Alerts;
+  note?: string; reaction?: string; seriesId?: string; originalDay?: number; originalStart?: number;
+};
+export type Schedule = {
+  activities: Activity[]; blocks: Block[]; series?: RepeatRule[]; reactionChoices?: {name: string; at: number}[];
+};
 export type Segment = Interval & { id: string; block: Block };
 export type PickerOption = { kind: 'select' | 'create' | 'restore'; name: string; activity?: Activity };
 
@@ -254,7 +265,7 @@ export function editBlockTime(schedule: Schedule, block: Block, range: Interval,
 
   const blocks = range.start === block.start && range.end === block.end ? schedule.blocks
     : schedule.blocks.map(item => item.id === block.id ? { ...item, start: range.start, end: range.end } : item);
-  return blocks === schedule.blocks && activities === schedule.activities ? schedule : { activities, blocks };
+  return blocks === schedule.blocks && activities === schedule.activities ? schedule : { ...schedule, activities, blocks };
 }
 
 export function moveRange(interval: Interval, origin: number, pointer: number, snap: number): Interval {
@@ -309,7 +320,8 @@ export function blockForActivity(id: string, activity: Activity, interval: Inter
 }
 
 export function removeSavedActivity(schedule: Schedule, id: string): Schedule {
-  const hasScheduledBlocks = schedule.blocks.some(block => block.activityId === id);
+  const hasScheduledBlocks = schedule.blocks.some(block => block.activityId === id)
+    || schedule.series?.some(rule => rule.template.activityId === id);
   const activities = hasScheduledBlocks
     ? schedule.activities.map(activity => activity.id === id ? { ...activity, removedFromLibrary: true } : activity)
     : schedule.activities.filter(activity => activity.id !== id);
@@ -345,7 +357,7 @@ export function saveBlockDetails(schedule: Schedule, block: Block, activity: Act
     activities = activities.map(item => item.id === activity.id ? savedActivity : item);
   }
   const blocks = blockChanged ? schedule.blocks.map(item => item.id === block.id ? updated : item) : schedule.blocks;
-  return { activities, blocks };
+  return { ...schedule, activities, blocks };
 }
 
 export function nameKey(name: string) {
@@ -421,7 +433,12 @@ export function pickerSuggestions(activities: Activity[], query: string, scores?
   return { options, defaultIndex: typedName && (!best || strongMatch) ? 0 : -1 };
 }
 
-export function copyWeek(blocks: Block[], targetWeek: number, activities: Set<string>) {
+export function independentBlock(block: Block, id: string): Block {
+  const { note, reaction, seriesId, originalDay, originalStart, ...data } = block;
+  return { ...data, id };
+}
+
+export function copyWeek(blocks: Block[], targetWeek: number, activities: Set<string>, days?: Set<number>) {
   const targetStart = targetWeek * DAY;
   const offset = 7 * DAY;
   const key = (block: Pick<Block, 'activityId' | 'start' | 'end'>) => JSON.stringify([block.activityId, block.start, block.end]);
@@ -434,6 +451,8 @@ export function copyWeek(blocks: Block[], targetWeek: number, activities: Set<st
 
   for (const block of blocks) {
     if (block.start < targetStart - offset || block.start >= targetStart || !activities.has(block.activityId)) continue;
+    if (days && !days.has(Math.floor(block.start / DAY))) continue;
+    if (block.seriesId && block.originalStart === block.start) continue;
     const { activityId, color, alerts, description, descriptionOverride } = block;
     const copy = { activityId, color, alerts, description, descriptionOverride, start: block.start + offset, end: block.end + offset };
     const identity = key(copy);

@@ -88,6 +88,21 @@ impl Lifecycle {
         Some(policy)
     }
 
+    // Reopening, even if followed by another close, invalidates the old timer.
+    pub(super) fn release_hidden(&mut self, id: u32) -> bool {
+        if self.exiting
+            || self.creating
+            || self.presentation.active
+            || self.presentation.id != id
+            || self.pending_close.is_some()
+            || self.destruction.is_pending()
+        {
+            return false;
+        }
+        self.destruction.begin();
+        true
+    }
+
     pub(super) fn settle_close(&mut self) -> bool {
         self.destruction = Destruction::Idle;
         self.take_reopen()
@@ -130,6 +145,30 @@ impl Lifecycle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delayed_release_only_targets_the_still_hidden_presentation() {
+        let mut state = Lifecycle::default();
+        state.next_presentation(true);
+        let first = state.begin_close(ClosePolicy::Hide).unwrap();
+        assert!(!state.release_hidden(first.id));
+        state.take_close(first.id);
+        state.settle_close();
+        state.next_presentation(true);
+        assert!(!state.release_hidden(first.id));
+        let second = state.begin_close(ClosePolicy::Hide).unwrap();
+        state.take_close(second.id);
+        state.settle_close();
+        assert!(!state.release_hidden(first.id));
+        assert!(state.release_hidden(second.id));
+        assert!(!state.release_hidden(second.id));
+        assert!(!state.can_open_now());
+        assert!(!state.observe_destroy(false));
+        assert!(state.retain_after_destroy(false));
+        assert!(state.take_reopen());
+        state.stop();
+        assert!(!state.release_hidden(second.id));
+    }
 
     #[test]
     fn hiding_settles_a_queued_reopen_without_arming_process_retention() {

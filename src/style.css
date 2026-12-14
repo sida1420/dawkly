@@ -1,5 +1,12 @@
+/* Twemoji Country Flags (CC BY 4.0). See public/emoji-licenses.txt. */
+@font-face {
+  font-family: 'Twemoji Country Flags';
+  src: url('country-flag-emoji-polyfill/dist/TwemojiCountryFlags.woff2') format('woff2');
+  unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E0063, U+E0065, U+E0067, U+E006C, U+E006E, U+E0073-E0074, U+E0077, U+E007F;
+  font-display: swap;
+}
 :root {
-  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-family: 'Twemoji Country Flags', 'Segoe UI', system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -306,10 +313,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   pointer-events: none;
 }
-.time-block:focus-visible { z-index: 100; outline: 2px solid var(--accent); outline-offset: 0; }
-.time-block.moving { z-index: 101; cursor: grabbing; outline: 2px solid var(--block-color); outline-offset: -2px; opacity: .8; }
+.time-block:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.time-block.moving { cursor: grabbing; outline: 2px solid var(--block-color); outline-offset: -2px; opacity: .8; }
 .block-label, .block-time { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
-.block-label { font-size: 12px; font-weight: 660; line-height: 14px; }
+.block-label { padding-right: var(--label-end, 0px); font-size: 12px; font-weight: 660; line-height: 14px; }
 .block-time { color: var(--secondary); font-size: 10px; font-variant-numeric: tabular-nums; line-height: 12px; }
 @container (max-width: 48px) { .block-time { display: none; } }
 .resize-grip { position: absolute; left: 4px; right: 0; height: var(--resize-grip-height); cursor: ns-resize; }
@@ -368,7 +375,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .picker-results button { min-height: 28px; padding: 4px 7px; }
 .picker-results button span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker-results button.active, .context-menu button:hover, .context-menu button:focus-visible, .context-menu .more-menu-trigger[aria-expanded='true'] { background: var(--accent-soft); color: var(--accent-ink); }
+.context-menu { max-height: calc(100dvh - 16px); overflow-y: auto; }
 .context-menu button { justify-content: space-between; }
+.menu-description {
+  max-height: 92px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: 6px 9px 9px; border-bottom: 1px solid var(--grid-line); font-size: 13px;
+}
+.context-menu:has(.reactions) > button { min-height: 28px; padding-block: 5px; }
 .context-menu.compact-menu { padding: 4px; }
 .compact-menu button { min-height: 28px; padding: 4px 8px; }
 .context-menu button[aria-disabled='true'] { color: var(--quiet); cursor: default; }

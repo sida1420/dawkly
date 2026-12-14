@@ -50,6 +50,8 @@ mod tests {
     }
 }
 pub(crate) mod backup;
+mod recurrence;
+use recurrence::RepeatRule;
 
 use std::{
     collections::HashSet,
@@ -89,6 +91,8 @@ pub struct Alerts {
 #[serde(rename_all = "camelCase")]
 struct ActivityProfile {
     #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     archived: Option<bool>,
@@ -115,6 +119,16 @@ pub struct Activity {
 #[serde(rename_all = "camelCase")]
 struct BlockProfile {
     #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reaction: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    series_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original_day: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original_start: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description_override: Option<bool>,
@@ -140,10 +154,21 @@ impl Block {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+struct ReactionChoice {
+    name: String,
+    at: i64,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Schedule {
     pub activities: Vec<Activity>,
     pub blocks: Vec<Block>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    series: Vec<RepeatRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reaction_choices: Vec<ReactionChoice>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -176,7 +201,12 @@ impl Workspace {
             .blocks
             .iter_mut()
             .filter_map(|block| block.profile.alerts.as_mut());
-        for alerts in activity_alerts.chain(block_alerts) {
+        let templates = self
+            .schedule
+            .series
+            .iter_mut()
+            .filter_map(|rule| rule.template.profile.alerts.as_mut());
+        for alerts in activity_alerts.chain(block_alerts).chain(templates) {
             if matches!(alerts.sound.as_str(), "Chime" | "Soft bell") {
                 alerts.sound = crate::reminder::WINDOWS_DEFAULT.into();
             }
@@ -189,6 +219,7 @@ pub struct Store {
     pub workspace: Workspace,
     directory: Option<PathBuf>,
     recovering: bool,
+    history_through: Option<i64>,
 }
 
 pub type WorkspaceState = Mutex<Store>;
@@ -221,6 +252,7 @@ impl Store {
             )?;
         }
         let workspace = Self::read(&db)?;
+        validate_schedule(&workspace.schedule)?;
         let mut updated = workspace.clone();
         updated.replace_legacy_sounds();
         let mut store = Self {
@@ -228,10 +260,12 @@ impl Store {
             workspace,
             directory: None,
             recovering: false,
+            history_through: None,
         };
         if updated != store.workspace {
             store.save_with_receipts(updated, &[], 0)?;
         }
+        store.reconcile_history(crate::scheduler::local_minute(chrono::Local::now()))?;
         Ok(store)
     }
 
@@ -263,16 +297,14 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        let preferences = db
-            .query_row(
-                "SELECT value FROM metadata WHERE key = 'preferences'",
-                [],
-                |row| json_column(row, 0),
-            )
-            .optional()?
-            .unwrap_or_else(|| serde_json::json!({}));
+        let preferences = metadata(db, "preferences")?.unwrap_or_else(|| serde_json::json!({}));
         Ok(Workspace {
-            schedule: Schedule { activities, blocks },
+            schedule: Schedule {
+                activities,
+                blocks,
+                series: metadata(db, "series")?.unwrap_or_default(),
+                reaction_choices: metadata(db, "reaction-choices")?.unwrap_or_default(),
+            },
             preferences,
         })
     }
@@ -307,12 +339,27 @@ impl Store {
     }
 
     pub fn metadata<T: serde::de::DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
-        Ok(self
-            .db
-            .query_row("SELECT value FROM metadata WHERE key = ?1", [key], |row| {
-                json_column(row, 0)
-            })
-            .optional()?)
+        metadata(&self.db, key)
+    }
+
+    pub fn reconcile_history(&mut self, minute: i64) -> Result<()> {
+        if self.history_through == Some(minute) || self.workspace.schedule.series.is_empty() {
+            return Ok(());
+        }
+        let ended = self
+            .workspace
+            .schedule
+            .elapsed(self.history_through, minute);
+        if !ended.is_empty() {
+            // Hidden windows need no round trip or rewrite of unrelated timetable rows.
+            let tx = self.db.transaction()?;
+            insert_blocks(&tx, &ended, self.workspace.schedule.blocks.len())?;
+            backup::mark_changed(&tx)?;
+            tx.commit()?;
+            self.workspace.schedule.blocks.extend(ended);
+        }
+        self.history_through = Some(minute);
+        Ok(())
     }
 
     pub fn set_metadata(&self, key: &str, value: &impl Serialize) -> Result<()> {
@@ -389,27 +436,59 @@ impl Store {
     }
 }
 
+// Emoji may include skin tones, flags and joined sequences. UI selects one grapheme.
+fn valid_reaction(value: &str) -> bool {
+    value.len() <= 128
+        && !value.chars().any(char::is_control)
+        && value
+            .chars()
+            .any(|ch| matches!(ch as u32, 0xa9 | 0xae | 0x203c..=0x3299 | 0x1f000..=0x1ffff))
+}
+
 fn validate_schedule(schedule: &Schedule) -> Result<()> {
+    if schedule
+        .reaction_choices
+        .iter()
+        .any(|choice| !valid_reaction(&choice.name) || choice.at < 0)
+    {
+        return Err("Invalid reaction selection history.".into());
+    }
     let mut activities = HashSet::new();
     for item in &schedule.activities {
+        if item
+            .profile
+            .icon
+            .as_deref()
+            .is_some_and(|icon| !["💼", "📚", "🏃", "🏠", "🛒", "🍴", "🎮"].contains(&icon))
+        {
+            return Err("Invalid activity icon.".into());
+        }
         if item.id.is_empty() || item.name.trim().is_empty() || !activities.insert(&item.id) {
             return Err("An activity has a missing or duplicate identity.".into());
         }
     }
     let mut blocks = HashSet::new();
     for item in &schedule.blocks {
+        if item
+            .profile
+            .reaction
+            .as_deref()
+            .is_some_and(|reaction| !valid_reaction(reaction))
+        {
+            return Err("Invalid block reaction.".into());
+        }
         // Calendar values are local-wall minutes. Bound them before scheduler arithmetic.
         if item.id.is_empty()
             || !blocks.insert(&item.id)
             || !activities.contains(&item.activity_id)
-            || !(-10_000_000..=100_000_000).contains(&item.start)
+            || item.start < recurrence::FIRST_MINUTE
             || item.end <= item.start
-            || item.end > 100_000_000
+            || item.end > recurrence::LAST_MINUTE
         {
             return Err("A block has an invalid identity, activity, or time range.".into());
         }
     }
-    Ok(())
+    schedule.validate_repeats(&activities)
 }
 
 fn write_workspace(db: &Connection, workspace: &Workspace, write_schedule: bool) -> Result<()> {
@@ -418,6 +497,8 @@ fn write_workspace(db: &Connection, workspace: &Workspace, write_schedule: bool)
     }
     if write_schedule {
         validate_schedule(&workspace.schedule)?;
+        set_metadata(db, "series", &workspace.schedule.series)?;
+        set_metadata(db, "reaction-choices", &workspace.schedule.reaction_choices)?;
         db.execute_batch("DELETE FROM blocks; DELETE FROM activities;")?;
         let mut activity = db.prepare("INSERT INTO activities VALUES (?1,?2,?3,?4,?5)")?;
         for (ordinal, item) in workspace.schedule.activities.iter().enumerate() {
@@ -429,20 +510,33 @@ fn write_workspace(db: &Connection, workspace: &Workspace, write_schedule: bool)
                 serde_json::to_string(&item.profile)?
             ])?;
         }
-        let mut block = db.prepare("INSERT INTO blocks VALUES (?1,?2,?3,?4,?5,?6,?7)")?;
-        for (ordinal, item) in workspace.schedule.blocks.iter().enumerate() {
-            block.execute(params![
-                item.id,
-                ordinal as i64,
-                item.activity_id,
-                item.start,
-                item.end,
-                item.color,
-                serde_json::to_string(&item.profile)?
-            ])?;
-        }
+        insert_blocks(db, &workspace.schedule.blocks, 0)?;
     }
     set_metadata(db, "preferences", &workspace.preferences)
+}
+
+fn insert_blocks(db: &Connection, blocks: &[Block], offset: usize) -> Result<()> {
+    let mut statement = db.prepare("INSERT INTO blocks VALUES (?1,?2,?3,?4,?5,?6,?7)")?;
+    for (ordinal, item) in blocks.iter().enumerate() {
+        statement.execute(params![
+            item.id,
+            (offset + ordinal) as i64,
+            item.activity_id,
+            item.start,
+            item.end,
+            item.color,
+            serde_json::to_string(&item.profile)?
+        ])?;
+    }
+    Ok(())
+}
+
+fn metadata<T: serde::de::DeserializeOwned>(db: &Connection, key: &str) -> Result<Option<T>> {
+    Ok(db
+        .query_row("SELECT value FROM metadata WHERE key = ?1", [key], |row| {
+            json_column(row, 0)
+        })
+        .optional()?)
 }
 
 fn set_metadata(db: &Connection, key: &str, value: &impl Serialize) -> Result<()> {
@@ -486,15 +580,27 @@ pub fn initialize(app: &AppHandle, directory: Option<&std::path::Path>) -> Resul
     Ok(())
 }
 
+#[derive(Serialize)]
+pub struct LoadedWorkspace {
+    #[serde(flatten)]
+    workspace: Workspace,
+    session: Option<String>,
+}
+
 #[tauri::command]
-pub fn load_workspace(window: WebviewWindow) -> std::result::Result<Workspace, String> {
+pub fn load_workspace(window: WebviewWindow) -> std::result::Result<LoadedWorkspace, String> {
     check_main(&window)?;
     let state = window.state::<WorkspaceState>();
     let store = state.lock().unwrap();
     if store.is_recovering() {
         return Err("Dawkly could not open the timetable. The original data is preserved. Use Settings → Data → Restore backup to recover it.".into());
     }
-    Ok(store.workspace.clone())
+    let workspace = store.workspace.clone();
+    drop(store);
+    Ok(LoadedWorkspace {
+        workspace,
+        session: crate::desktop::saved_session(window.app_handle()),
+    })
 }
 
 #[tauri::command]
@@ -513,7 +619,7 @@ pub fn open_data_folder(window: WebviewWindow) -> std::result::Result<(), String
 #[tauri::command]
 pub async fn save_workspace(
     window: WebviewWindow,
-    data: Workspace,
+    mut data: Workspace,
 ) -> std::result::Result<(), String> {
     check_main(&window)?;
     let app = window.app_handle();
@@ -523,10 +629,14 @@ pub async fn save_workspace(
         return Err("Restore a backup before saving this timetable.".into());
     }
     let now = chrono::Local::now();
+    validate_schedule(&data.schedule).map_err(|error| error.to_string())?;
+    let minute = crate::scheduler::local_minute(now);
+    data.schedule.materialize_history(minute);
     let skipped = crate::scheduler::newly_past(&store.workspace, &data, now);
     store
         .save_with_receipts(data, &skipped, now.timestamp())
         .map_err(|error| error.to_string())?;
+    store.history_through = Some(minute);
     crate::desktop::tray::popup::refresh_workspace(app, &store.workspace);
     drop(store);
     crate::scheduler::wake(app);

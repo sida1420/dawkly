@@ -2,8 +2,15 @@ use std::path::PathBuf;
 
 use tauri::WebviewWindow;
 
+#[derive(Clone, Copy)]
+pub enum FileKind {
+    Backup,
+    Range,
+}
+
 pub async fn choose(
     window: &WebviewWindow,
+    kind: FileKind,
     suggested_name: Option<String>,
 ) -> Result<Option<PathBuf>, String> {
     #[cfg(windows)]
@@ -12,7 +19,7 @@ pub async fn choose(
         let owner = window.clone();
         window
             .run_on_main_thread(move || {
-                let selected = windows_dialog(&owner, suggested_name.as_deref());
+                let selected = windows_dialog(&owner, kind, suggested_name.as_deref());
                 let _ = send.send(selected);
             })
             .map_err(|error| error.to_string())?;
@@ -22,14 +29,15 @@ pub async fn choose(
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, suggested_name);
-        Err("The backup file picker is currently available on Windows.".into())
+        let _ = (window, kind, suggested_name);
+        Err("The file picker is currently available on Windows.".into())
     }
 }
 
 #[cfg(windows)]
 fn windows_dialog(
     window: &WebviewWindow,
+    kind: FileKind,
     suggested_name: Option<&str>,
 ) -> Result<Option<PathBuf>, String> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
@@ -71,11 +79,15 @@ fn windows_dialog(
                     FOS_FILEMUSTEXIST
                 };
             dialog.SetOptions(options)?;
+            let (label, pattern, extension) = match kind {
+                FileKind::Backup => (w!("Dawkly backup"), w!("*.dawkly"), w!("dawkly")),
+                FileKind::Range => (w!("Dawkly date range"), w!("*.json"), w!("json")),
+            };
             dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
-                pszName: w!("Dawkly backup"),
-                pszSpec: w!("*.dawkly"),
+                pszName: label,
+                pszSpec: pattern,
             }])?;
-            dialog.SetDefaultExtension(w!("dawkly"))?;
+            dialog.SetDefaultExtension(extension)?;
             if let Some(name) = suggested_name {
                 dialog.SetFileName(&HSTRING::from(name))?;
             }

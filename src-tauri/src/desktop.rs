@@ -12,7 +12,10 @@ use lifecycle::Lifecycle;
 use tray::popup;
 
 const MAIN: &str = "main";
+const MIN_WIDTH: i32 = 640;
+const MIN_HEIGHT: i32 = 460;
 const PRESENTATION_EVENT: &str = "dawkly://presentation-changed";
+const RELEASE_DELAY: Duration = Duration::from_secs(10);
 const SUSPEND_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub(crate) mod backup_dialog;
@@ -33,6 +36,7 @@ pub struct Presentation {
 struct Desktop {
     policy: ClosePolicy,
     lifecycle: Mutex<Lifecycle>,
+    session: Mutex<Option<Vec<u8>>>,
     #[cfg(windows)]
     placement: placement::Tracker,
 }
@@ -46,12 +50,11 @@ pub fn setup(
     app.manage(Desktop {
         policy,
         lifecycle: Mutex::default(),
+        session: Mutex::default(),
         #[cfg(windows)]
         placement: placement::Tracker::load(app),
     });
     app.manage(Mutex::new(popup::TrayPopup::default()));
-    let workspace = app.state::<crate::workspace::WorkspaceState>();
-    popup::refresh_workspace(app, &workspace.lock().unwrap().workspace);
     if no_tray {
         record(app, format_args!("tray_disabled"));
     } else if let Err(error) = tray::install(app) {
@@ -131,7 +134,7 @@ fn open_or_focus(app: &AppHandle, origin: &'static str) -> tauri::Result<()> {
             .title("Dawkly")
             .visible(false)
             .inner_size(1040.0, 720.0)
-            .min_inner_size(640.0, 460.0)
+            .min_inner_size(MIN_WIDTH as f64, MIN_HEIGHT as f64)
             .build();
         desktop.lifecycle.lock().unwrap().creating = false;
         let window = result?;
@@ -250,11 +253,46 @@ fn request_close(window: &Window, desktop: &Desktop) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(SUSPEND_TIMEOUT).await;
         let owned = handle.clone();
-        let _ = handle.run_on_main_thread(move || finish_close(&owned, presentation.id, None));
+        let _ =
+            handle.run_on_main_thread(move || finish_close(&owned, presentation.id, None, None));
     });
 }
 
-fn finish_close(app: &AppHandle, id: u32, clock_ticks: Option<u32>) {
+// Only transient navigation and undo data live here. SQLite owns the timetable.
+pub(crate) fn saved_session(app: &AppHandle) -> Option<String> {
+    let desktop = app.state::<Desktop>();
+    let session = desktop.session.lock().unwrap();
+    let bytes = miniz_oxide::inflate::decompress_to_vec(session.as_ref()?).ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+fn release_hidden(app: &AppHandle, id: u32, session: Vec<u8>) {
+    let desktop = app.state::<Desktop>();
+    let Some(window) = app.get_webview_window(MAIN) else {
+        return;
+    };
+    if !matches!(window.is_visible(), Ok(false))
+        || !tray::is_reachable(app)
+        || !desktop.lifecycle.lock().unwrap().release_hidden(id)
+    {
+        return;
+    }
+    *desktop.session.lock().unwrap() = Some(session);
+    let result = window.destroy();
+    record(
+        app,
+        format_args!("release_hidden id={id} result={result:?}"),
+    );
+    if result.is_err() {
+        desktop.session.lock().unwrap().take();
+        let reopen = desktop.lifecycle.lock().unwrap().settle_close();
+        if reopen {
+            queue_open(app, "release-failed");
+        }
+    }
+}
+
+fn finish_close(app: &AppHandle, id: u32, clock_ticks: Option<u32>, session: Option<Vec<u8>>) {
     let desktop = app.state::<Desktop>();
     let Some(action) = desktop.lifecycle.lock().unwrap().take_close(id) else {
         return;
@@ -262,6 +300,17 @@ fn finish_close(app: &AppHandle, id: u32, clock_ticks: Option<u32>) {
     match clock_ticks {
         Some(ticks) => record(app, format_args!("suspended id={id} clock_ticks={ticks}")),
         None => record(app, format_args!("suspend_timeout id={id}")),
+    }
+    // Never tear down the sole owner of unsaved edits on a timeout or failed save.
+    let mut session = session;
+    let action = if action == ClosePolicy::Destroy && session.is_none() {
+        // take_close armed destruction. A hide settles it below.
+        ClosePolicy::Hide
+    } else {
+        action
+    };
+    if action == ClosePolicy::Destroy {
+        *desktop.session.lock().unwrap() = session.take();
     }
     let result = app.get_webview_window(MAIN).map(|window| match action {
         ClosePolicy::Hide => window.hide(),
@@ -273,6 +322,16 @@ fn finish_close(app: &AppHandle, id: u32, clock_ticks: Option<u32>) {
     );
     if matches!(result, Some(Ok(()))) {
         crate::startup::remember(app, true);
+        if let Some(session) = session {
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(RELEASE_DELAY).await;
+                let owned = handle.clone();
+                let _ = handle.run_on_main_thread(move || release_hidden(&owned, id, session));
+            });
+        } else if action == ClosePolicy::Hide {
+            record(app, format_args!("release_deferred id={id}"));
+        }
     }
     if action != ClosePolicy::Destroy || !matches!(result, Some(Ok(()))) {
         let reopen = desktop.lifecycle.lock().unwrap().settle_close();
@@ -328,6 +387,55 @@ fn quit_app(app: &AppHandle) {
 }
 
 pub(crate) fn open_folder(_window: &WebviewWindow, path: &std::path::Path) -> Result<(), String> {
+    system_open(_window, path.as_os_str())
+}
+
+fn web_link(value: &str) -> Result<tauri::Url, String> {
+    tauri::Url::parse(value)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && value
+                    .split_once(':')
+                    .is_some_and(|(_, rest)| rest.starts_with("//"))
+                && !value.contains('\\')
+                && !value.chars().any(char::is_control)
+        })
+        .ok_or_else(|| "Choose a valid HTTP or HTTPS link.".into())
+}
+
+#[tauri::command]
+pub fn open_external_link(window: WebviewWindow, url: String) -> Result<(), String> {
+    check_main(&window)?;
+    let link = web_link(&url)?;
+    system_open(&window, std::ffi::OsStr::new(link.as_str()))
+}
+
+#[test]
+fn links_only_accept_browser_web_schemes() {
+    assert_eq!(
+        web_link("HTTP://example.org").unwrap().as_str(),
+        "http://example.org/"
+    );
+    assert!(web_link("https://example.org/?q=a%20b#two").is_ok());
+    for bad in [
+        "file:///C:/windows",
+        "mailto:me@example.org",
+        "javascript:void(0)",
+        "https://",
+        "relative",
+        "https://user:pass@example.org/",
+        "https:example.org",
+        "https://example.org/\0",
+    ] {
+        assert!(web_link(bad).is_err());
+    }
+}
+
+fn system_open(_window: &WebviewWindow, target: &std::ffi::OsStr) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::{os::windows::ffi::OsStrExt, ptr::null};
@@ -336,7 +444,7 @@ pub(crate) fn open_folder(_window: &WebviewWindow, path: &std::path::Path) -> Re
             Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         };
         let hwnd = _window.hwnd().map_err(|error| error.to_string())?;
-        let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let path: Vec<u16> = target.encode_wide().chain([0]).collect();
         let result = unsafe {
             ShellExecuteW(
                 hwnd.0,
@@ -349,7 +457,7 @@ pub(crate) fn open_folder(_window: &WebviewWindow, path: &std::path::Path) -> Re
         };
         if result as isize <= 32 {
             return Err(format!(
-                "Windows could not open the data folder (code {}).",
+                "Windows could not open this item (code {}).",
                 result as isize
             ));
         }
@@ -362,7 +470,7 @@ pub(crate) fn open_folder(_window: &WebviewWindow, path: &std::path::Path) -> Re
             "xdg-open"
         };
         std::process::Command::new(opener)
-            .arg(path)
+            .arg(target)
             .spawn()
             .map_err(|error| error.to_string())?;
     }
@@ -449,39 +557,21 @@ pub async fn timetable_ready(
         window.app_handle(),
         format_args!("ready id={id} clock_ticks={clock_ticks} settings={settings}"),
     );
-    #[cfg(windows)]
-    if id == 1 && desktop.policy == ClosePolicy::Hide {
-        // Creating WebView2 must run after the native IPC callback has returned.
-        let app = window.app_handle().clone();
-        window
-            .run_on_main_thread(move || {
-                if !app.state::<Desktop>().lifecycle.lock().unwrap().exiting
-                    && tray::is_reachable(&app)
-                {
-                    if let Err(error) = popup::prewarm(&app) {
-                        record(
-                            &app,
-                            format_args!("tray_popup_prewarm_failed error={error}"),
-                        );
-                    } else {
-                        record(&app, format_args!("tray_popup_prewarmed"));
-                    }
-                }
-            })
-            .map_err(|error| error.to_string())?;
-    }
+    desktop.session.lock().unwrap().take();
     Ok(())
 }
 
 #[tauri::command]
 pub async fn timetable_suspended(
     window: WebviewWindow,
+    session: Option<String>,
     id: u32,
     clock_ticks: u32,
 ) -> Result<(), String> {
     check_main(&window)?;
     let app = window.app_handle().clone();
+    let session = session.map(|text| miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 1));
     window
-        .run_on_main_thread(move || finish_close(&app, id, Some(clock_ticks)))
+        .run_on_main_thread(move || finish_close(&app, id, Some(clock_ticks), session))
         .map_err(|error| error.to_string())
 }

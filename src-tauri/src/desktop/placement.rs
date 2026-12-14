@@ -16,6 +16,18 @@ use crate::{spike_log::record, workspace::WorkspaceState};
 
 const KEY: &str = "window-placement";
 
+fn usable([left, top, right, bottom]: [i32; 4]) -> bool {
+    right.saturating_sub(left) >= super::MIN_WIDTH
+        && bottom.saturating_sub(top) >= super::MIN_HEIGHT
+}
+
+#[test]
+fn rejects_caption_sized_bounds_but_accepts_negative_monitor_coordinates() {
+    assert!(!usable([1107, 517, 1306, 551]));
+    assert!(!usable([0, 0, 1000, 34]));
+    assert!(usable([-640, -460, 0, 0]));
+}
+
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 struct Placement {
     normal: [i32; 4],
@@ -54,7 +66,7 @@ impl Tracker {
             return Ok(false);
         };
         let [left, top, right, bottom] = placement.normal;
-        if right <= left || bottom <= top {
+        if !usable(placement.normal) {
             return Ok(false);
         }
         // Normal bounds are workspace coordinates. Let Windows translate them to the current monitor.
@@ -93,7 +105,7 @@ impl Tracker {
             right,
             bottom,
         } = bounds.rcNormalPosition;
-        if right <= left || bottom <= top {
+        if !usable([left, top, right, bottom]) {
             return;
         }
         let maximized = bounds.showCmd == SW_SHOWMAXIMIZED as u32

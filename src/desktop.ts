@@ -8,6 +8,15 @@ type WindowAction = 'quit' | 'systemMenu';
 
 export const isDesktop = isTauri();
 
+export function openExternalLink(url: string) {
+  if (isDesktop) return invoke<void>('open_external_link', { url });
+  window.open(url, '_blank', 'noopener,noreferrer');
+  return Promise.resolve();
+}
+
+export const exportRangeFile = (json: string) => invoke<boolean>('export_range', { json });
+export const importRangeFile = () => invoke<string | null>('import_range');
+
 export function windowAction(action: WindowAction) {
   return invoke<void>('window_action', { action });
 }
@@ -38,8 +47,8 @@ export function timetableReady(id: number, clockTicks: number, settings: boolean
   return invoke<void>('timetable_ready', { id, clockTicks, settings });
 }
 
-export function timetableSuspended(id: number, clockTicks: number) {
-  return invoke<void>('timetable_suspended', { id, clockTicks });
+export function timetableSuspended(id: number, clockTicks: number, session: string | null) {
+  return invoke<void>('timetable_suspended', { id, clockTicks, session });
 }
 
 export type PlanningPrompt = { target: number; can_snooze: boolean; open: boolean };
@@ -47,7 +56,7 @@ type Workspace = { schedule: Schedule; preferences: Partial<Preferences> };
 export type BackupPreview = { fileName: string; activities: number; blocks: number; sounds: number };
 
 export function loadWorkspace() {
-  return invoke<Workspace>('load_workspace');
+  return invoke<Workspace & { session?: string | null }>('load_workspace');
 }
 
 export function openDataFolder() {

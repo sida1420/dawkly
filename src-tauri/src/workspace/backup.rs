@@ -24,6 +24,7 @@ use super::{
     UserSound, Workspace, WorkspaceState,
 };
 use crate::{desktop, reminder::WINDOWS_DEFAULT, scheduler, spike_log::record};
+use desktop::backup_dialog::{choose, FileKind};
 
 const FORMAT: &str = "dawkly-backup";
 const VERSION: u32 = 1;
@@ -145,6 +146,13 @@ impl Archive {
             .schedule
             .blocks
             .iter()
+            .chain(
+                self.workspace
+                    .schedule
+                    .series
+                    .iter()
+                    .map(|rule| &rule.template),
+            )
             .map(|item| (&item.color, item.alerts()));
         for (color, alerts) in activities.chain(blocks) {
             if !color.strip_prefix('#').is_some_and(|hex| {
@@ -181,9 +189,12 @@ impl Archive {
             schedule: Default::default(),
             preferences: serde_json::json!({}),
         };
-        let skipped = scheduler::newly_past(&empty, &self.workspace, clock);
+        let mut restored = self.workspace.clone();
+        let minute = scheduler::local_minute(clock);
+        restored.schedule.materialize_history(minute);
+        let skipped = scheduler::newly_past(&empty, &restored, clock);
         let tx = store.db.transaction()?;
-        write_workspace(&tx, &self.workspace, true)?;
+        write_workspace(&tx, &restored, true)?;
         tx.execute_batch("DELETE FROM sounds; DELETE FROM receipts; DELETE FROM metadata WHERE key LIKE 'planning:%';")?;
         for item in &self.sounds {
             tx.execute(
@@ -196,7 +207,8 @@ impl Archive {
         claim(&tx, &skipped, now)?;
         mark_changed(&tx)?;
         tx.commit()?;
-        store.workspace = self.workspace.clone();
+        store.workspace = restored;
+        store.history_through = Some(minute);
         Ok(())
     }
 }
@@ -267,7 +279,8 @@ fn validate_preferences(
             "activeRange" => value
                 .as_f64()
                 .is_some_and(|value| [1.0, 1.25, 1.5, 1.75, 2.0].contains(&value)),
-            "blockTimes" | "notifications" => value.is_boolean(),
+            "blockTimes" | "notifications" | "wiggle" => value.is_boolean(),
+            "descriptionDisplay" => contains(&["none", "block", "menu"], value),
             "planningTime" => value
                 .as_str()
                 .is_some_and(|time| chrono::NaiveTime::parse_from_str(time, "%H:%M").is_ok()),
@@ -327,27 +340,72 @@ async fn run_file_work<T: Send + 'static>(
         .map_err(|error| error.to_string())?
 }
 
-fn check_file(path: &Path) -> Result<()> {
+fn check_file(path: &Path, extension: &str) -> Result<()> {
     if !path.is_absolute()
         || !path
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("dawkly"))
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
     {
-        return Err("Choose a file with the .dawkly extension.".into());
+        return Err(format!("Choose a file with the .{extension} extension.").into());
     }
     Ok(())
+}
+
+fn check_range_size(bytes: u64) -> Result<()> {
+    if bytes > MAX_BYTES {
+        return Err("This range exceeds 256 MB.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn export_range(
+    window: WebviewWindow,
+    json: String,
+) -> std::result::Result<bool, String> {
+    desktop::check_main(&window)?;
+    check_range_size(json.len() as u64).map_err(|error| error.to_string())?;
+    let Some(path) = choose(&window, FileKind::Range, Some("Dawkly range.json".into())).await?
+    else {
+        return Ok(false);
+    };
+    run_file_work(move || {
+        check_file(&path, "json")?;
+        write_file(&path, |file| Ok(file.write_all(json.as_bytes())?))?;
+        Ok(true)
+    })
+    .await
+}
+
+fn read_range(path: &Path) -> Result<String> {
+    check_file(path, "json")?;
+    let file = File::open(path)?;
+    check_range_size(file.metadata()?.len())?;
+    let mut json = String::new();
+    file.take(MAX_BYTES + 1).read_to_string(&mut json)?;
+    check_range_size(json.len() as u64)?;
+    Ok(json)
+}
+
+#[tauri::command]
+pub async fn import_range(window: WebviewWindow) -> std::result::Result<Option<String>, String> {
+    desktop::check_main(&window)?;
+    let Some(path) = choose(&window, FileKind::Range, None).await? else {
+        return Ok(None);
+    };
+    run_file_work(move || read_range(&path).map(Some)).await
 }
 
 #[tauri::command]
 pub async fn export_backup(window: WebviewWindow) -> std::result::Result<bool, String> {
     desktop::check_main(&window)?;
     let name = format!("Dawkly-{}.dawkly", Local::now().format("%Y-%m-%d"));
-    let Some(file) = desktop::backup_dialog::choose(&window, Some(name)).await? else {
+    let Some(file) = choose(&window, FileKind::Backup, Some(name)).await? else {
         return Ok(false);
     };
     let app = window.app_handle().clone();
     run_file_work(move || {
-        check_file(&file)?;
+        check_file(&file, "dawkly")?;
         let state = app.state::<WorkspaceState>();
         let archive = {
             let store = state.lock().unwrap();
@@ -366,12 +424,12 @@ pub async fn export_backup(window: WebviewWindow) -> std::result::Result<bool, S
 pub async fn preview_backup(window: WebviewWindow) -> std::result::Result<Option<Preview>, String> {
     desktop::check_main(&window)?;
     *window.state::<Pending>().0.lock().unwrap() = None;
-    let Some(path) = desktop::backup_dialog::choose(&window, None).await? else {
+    let Some(path) = choose(&window, FileKind::Backup, None).await? else {
         return Ok(None);
     };
     let app = window.app_handle().clone();
     run_file_work(move || {
-        check_file(&path)?;
+        check_file(&path, "dawkly")?;
         let archive = Archive::read(File::open(&path)?)?;
         let preview = Preview {
             file_name: path
@@ -540,7 +598,7 @@ fn prune_automatic(directory: &Path) -> Result<()> {
             files.push((day, entry.path()));
         }
     }
-    files.sort_unstable_by(|left, right| right.0.cmp(&left.0));
+    files.sort_unstable_by_key(|file| std::cmp::Reverse(file.0));
     for (_, file) in files.into_iter().skip(RETAIN) {
         fs::remove_file(file)?;
     }

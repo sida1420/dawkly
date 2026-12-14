@@ -127,6 +127,10 @@ pub fn local_day(now: DateTime<Local>) -> i64 {
     now.naive_local().and_utc().timestamp().div_euclid(86400)
 }
 
+pub fn local_minute(now: DateTime<Local>) -> i64 {
+    now.naive_local().and_utc().timestamp().div_euclid(60)
+}
+
 // Calendar minutes intentionally store the local wall clock as a naive date/time.
 fn nominal(minute: i64) -> Option<NaiveDateTime> {
     DateTime::<Utc>::from_timestamp(minute.checked_mul(60)?, 0).map(|instant| instant.naive_utc())
@@ -157,7 +161,7 @@ fn occurrences(
     clock: DateTime<Local>,
     settings: &Settings,
 ) -> Vec<Occurrence> {
-    let minutes = clock.naive_local().and_utc().timestamp().div_euclid(60);
+    let minutes = local_minute(clock);
     let names: HashMap<_, _> = workspace
         .schedule
         .activities
@@ -166,7 +170,10 @@ fn occurrences(
         .collect();
     let mut result = Vec::new();
     let lead = i64::from(settings.advance_minutes.clamp(1, 120));
-    for block in &workspace.schedule.blocks {
+    let generated = workspace
+        .schedule
+        .repeats_in(minutes - 2 * DAY - 1, minutes + 2 * DAY + 1);
+    for block in workspace.schedule.blocks.iter().chain(&generated) {
         if block.end < minutes - 2 * DAY || block.start > minutes + 2 * DAY {
             continue;
         }
@@ -398,10 +405,17 @@ fn reconcile(app: &AppHandle) -> Duration {
     let now = Local::now();
     let timestamp = now.timestamp();
     let muted = reminder::mute_status(app).muted;
+    let tray_open = desktop::tray::popup::stays_open(app);
     let state = app.state::<WorkspaceState>();
     let mut store = state.lock().unwrap();
     if store.is_recovering() {
         return Duration::from_secs(RECHECK);
+    }
+    if let Err(error) = store.reconcile_history(local_minute(now)) {
+        record(app, format_args!("history_save_failed error={error}"));
+    }
+    if tray_open {
+        desktop::tray::popup::refresh_workspace(app, &store.workspace);
     }
     let config = settings(&store.workspace);
     let mut events = occurrences(&store.workspace, now, &config);
@@ -624,6 +638,55 @@ mod tests {
                 "blocks":[{"id":"b","activityId":"a","start":start,"end":start+45,"color":"#428fdf"}]
             }, "preferences": {}
         })).unwrap()
+    }
+
+    #[test]
+    fn generated_alerts_keep_receipt_identity_through_history_and_follow_edits() {
+        let clock = at(2026, 12, 8, 9, 0);
+        let day = local_day(clock);
+        let start = local_minute(clock);
+        let data: Workspace = serde_json::from_value(json!({
+            "schedule": {
+                "activities": [{"id":"a","name":"Study","color":"#428fdf"}],
+                "blocks": [],
+                "series": [{
+                    "id":"r", "firstDay":1, "deletedDays":[day+1],
+                    "template":{"id":"seed","activityId":"a","start":start,"end":start+45,"color":"#428fdf",
+                        "alerts":{"before":"popup","start":"sound","end":"both","sound":"default"}},
+                    "periods":[{"unit":"days","weekdays":[],"interval":1,"anchorDay":day,"fromDay":day,
+                        "untilDay":day+1,"minute":540,"duration":45}]
+                }]
+            }, "preferences": {}
+        })).unwrap();
+        let config = settings(&data);
+        let events = occurrences(&data, clock, &config);
+        let deadlines = |events: &[Occurrence]| {
+            events
+                .iter()
+                .map(|e| e.deadline - clock.timestamp())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(deadlines(&events), [0, 45 * 60, -5 * 60]);
+        assert!(!events[0].popup && events[0].sound.is_some());
+        assert!(events[1].popup && events[1].sound.is_some());
+        assert!(events[2].popup && events[2].sound.is_none());
+
+        let mut saved = data.clone();
+        saved.schedule.blocks = saved.schedule.repeats_in(start, start + 1);
+        let keys = |events: &[Occurrence]| {
+            events
+                .iter()
+                .map(|event| event.key.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&occurrences(&saved, clock, &config)), keys(&events));
+        saved.schedule.blocks[0].start += 60;
+        saved.schedule.blocks[0].end += 60;
+        assert_eq!(
+            deadlines(&occurrences(&saved, clock, &config)),
+            [60 * 60, 105 * 60, 55 * 60]
+        );
+        assert!(newly_past(&data, &saved, clock).is_empty());
     }
 
     #[test]

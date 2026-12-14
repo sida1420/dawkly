@@ -4,7 +4,7 @@ export const optionalBlockActions = [
   { id: 'time', label: 'Edit time' },
   { id: 'color', label: 'Edit color' },
   { id: 'notifications', label: 'Notifications' },
-  { id: 'duplicate', label: 'Duplicate to days' },
+  { id: 'duplicate', label: 'Duplicate' },
 ] as const;
 
 export type OptionalBlockAction = typeof optionalBlockActions[number]['id'];
@@ -18,6 +18,8 @@ export type Preferences = {
   clock: '24' | '12';
   snap: number;
   blockTimes: boolean;
+  descriptionDisplay: 'none' | 'block' | 'menu';
+  wiggle: boolean;
   activeRange: typeof activeRangeRatios[number];
   notifications: boolean;
   startupMode: 'smart' | 'open' | 'tray';
@@ -32,6 +34,7 @@ export type Preferences = {
 
 export const defaultPreferences: Preferences = {
   theme: 'system', firstDay: 1, clock: '24', snap: 15,
+  descriptionDisplay: 'none', wiggle: false,
   blockTimes: true, activeRange: 1, notifications: true, advanceMinutes: 5,
   startupMode: 'smart', planningAction: 'open', planningDay: 0, planningTime: '18:00',
   reminderVolume: 60,

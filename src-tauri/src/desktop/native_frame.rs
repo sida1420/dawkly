@@ -19,12 +19,12 @@ use windows_sys::Win32::{
         Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             GetCursorPos, GetSystemMenu, GetWindowRect, IsIconic, IsZoomed, PostMessageW,
-            SetWindowPos, TrackPopupMenu, HTTOP, HTTOPLEFT, HTTOPRIGHT, NCCALCSIZE_PARAMS,
-            SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CLOSE,
-            WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_GETTITLEBARINFOEX, WM_NCACTIVATE,
-            WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_SHOWWINDOW, WM_SIZE,
-            WM_SYSCOMMAND,
+            SetWindowPos, TrackPopupMenu, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO,
+            NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+            WM_CLOSE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_GETMINMAXINFO,
+            WM_GETTITLEBARINFOEX, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+            WM_NCMOUSELEAVE, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND,
         },
     },
 };
@@ -175,6 +175,13 @@ unsafe extern "system" fn frame_proc(
     frame: usize,
 ) -> LRESULT {
     match msg {
+        WM_GETMINMAXINFO if lparam != 0 => {
+            let result = DefSubclassProc(root, msg, wparam, lparam);
+            let track = &mut (*(lparam as *mut MINMAXINFO)).ptMinTrackSize;
+            track.x = track.x.max(pixels(root, super::MIN_WIDTH));
+            track.y = track.y.max(pixels(root, super::MIN_HEIGHT));
+            return result;
+        }
         WM_NCCALCSIZE if lparam != 0 => {
             // The first RECT has the same layout in both documented forms of WM_NCCALCSIZE.
             let rect = if wparam == 0 {

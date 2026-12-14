@@ -9,7 +9,7 @@
     preferences = $bindable(), activities, activityScores, referencedActivities, sounds, edit, archive, requestDelete,
     canUndo, canRedo, undo, redo, preview, importSound, back,
     desktop, startupEnabled, startupPending, startupError, toggleStartup, canReset, requestReset,
-    exportBackup, chooseBackup, backupBusy, backupNotice, backupError,
+    showExtra, exportBackup, chooseBackup, backupBusy, backupNotice, backupError,
   }: {
     preferences: Preferences;
     activities: Activity[];
@@ -33,6 +33,7 @@
     toggleStartup: (enabled: boolean) => void;
     canReset: boolean;
     requestReset: (trigger: HTMLButtonElement) => void;
+    showExtra: (kind: 'import'|'export'|'shortcuts', trigger: HTMLButtonElement) => void;
     exportBackup: () => void;
     chooseBackup: (trigger: HTMLButtonElement) => void;
     backupBusy?: 'export' | 'choose' | 'restore';
@@ -176,6 +177,13 @@
           </select>
           <span class="setting-tooltip" role="tooltip" id={`${helpId}-snap`}>Sets the step size when dragging or resizing blocks.</span>
         </label>
+        <label class="setting-row">Description
+          <select bind:value={preferences.descriptionDisplay}>
+            <option value="none">None</option><option value="block">In block</option><option value="menu">Right-click menu</option>
+          </select>
+        </label>
+        <label class="setting-row">Locate now with a mouse wiggle <input class="switch" type="checkbox" bind:checked={preferences.wiggle} /></label>
+        <div class="setting-row">Keyboard shortcuts <button class="button" type="button" onclick={event => showExtra('shortcuts', event.currentTarget)}>View shortcuts</button></div>
         <label class="setting-row">Times on blocks <input class="switch" type="checkbox" bind:checked={preferences.blockTimes} /></label>
         <label class="setting-row setting-help-anchor">
           <span id={`${helpId}-range-label`}>Active range</span>
@@ -279,6 +287,12 @@
             <div class="inline-actions">
               <button class="button" type="button" disabled={!canReset || !!backupBusy} onclick={exportBackup}>Export backup…</button>
               <button class="button" type="button" disabled={!!backupBusy} onclick={event => chooseBackup(event.currentTarget)}>Restore backup…</button>
+            </div>
+          </div>
+          <div class="setting-row"><span>Date range</span>
+            <div class="inline-actions">
+              <button class="button" type="button" disabled={!canReset || !!backupBusy} onclick={event => showExtra('export', event.currentTarget)}>Export date range…</button>
+              <button class="button" type="button" disabled={!canReset || !!backupBusy} onclick={event => showExtra('import', event.currentTarget)}>Import date range…</button>
             </div>
           </div>
           {#if backupError}<p class="field-error setting-feedback" role="alert">{backupError}</p>{/if}

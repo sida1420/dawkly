@@ -749,6 +749,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
+ "miniz_oxide 0.9.1",
  "rodio",
  "rusqlite",
  "serde",

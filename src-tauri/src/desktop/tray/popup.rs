@@ -23,6 +23,7 @@ const PRESENTATION_EVENT: &str = "dawkly://tray-presentation";
 
 #[derive(Clone, PartialEq, Serialize)]
 struct TrayBlock {
+    id: String,
     start: i64,
     end: i64,
     name: String,
@@ -61,7 +62,6 @@ pub struct TrayPopup {
     #[cfg(windows)]
     opening_focus: Option<focus::OpeningFocus>,
     creating: bool,
-    keep_warm: bool,
     presentation_id: u32,
     retain_exit: bool,
 }
@@ -128,18 +128,35 @@ impl TrayPopup {
 }
 
 pub(crate) fn refresh_workspace(app: &AppHandle, workspace: &crate::workspace::Workspace) {
+    if !stays_open(app) {
+        return;
+    }
+    let schedule = schedule_at(
+        workspace,
+        crate::scheduler::local_minute(chrono::Local::now()),
+    );
+    if let Err(error) = update_schedule(app, schedule) {
+        record(app, format_args!("tray_schedule_failed error={error}"));
+    }
+}
+
+fn schedule_at(workspace: &crate::workspace::Workspace, minute: i64) -> TraySchedule {
     let names: std::collections::HashMap<_, _> = workspace
         .schedule
         .activities
         .iter()
         .map(|activity| (activity.id.as_str(), activity.name.as_str()))
         .collect();
-    let schedule = TraySchedule {
+    let generated = workspace.schedule.tray_repeats(minute);
+    TraySchedule {
         blocks: workspace
             .schedule
             .blocks
             .iter()
+            .chain(&generated)
+            .filter(|block| block.end > minute)
             .map(|block| TrayBlock {
+                id: block.id.clone(),
                 start: block.start,
                 end: block.end,
                 color: block.color.clone(),
@@ -152,9 +169,6 @@ pub(crate) fn refresh_workspace(app: &AppHandle, workspace: &crate::workspace::W
             .collect(),
         clock: preference(&workspace.preferences, "clock"),
         theme: preference(&workspace.preferences, "theme"),
-    };
-    if let Err(error) = update_schedule(app, schedule) {
-        record(app, format_args!("tray_schedule_failed error={error}"));
     }
 }
 
@@ -175,12 +189,19 @@ pub fn toggle(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<(
         dismiss(app);
         return Ok(());
     }
+    // A just-resumed computer may not have reached the scheduler's next check.
+    let workspace = app.state::<crate::workspace::WorkspaceState>();
+    let schedule = schedule_at(
+        &workspace.lock().unwrap().workspace,
+        crate::scheduler::local_minute(chrono::Local::now()),
+    );
     let monitor = match app.monitor_from_point(anchor.x, anchor.y)? {
         Some(monitor) => Some(monitor),
         None => app.primary_monitor()?,
     };
     {
         let mut popup = state.lock().unwrap();
+        popup.schedule = schedule;
         popup.begin_open(Anchor::new(anchor, monitor.as_ref()));
         #[cfg(windows)]
         {
@@ -201,15 +222,6 @@ pub fn toggle(app: &AppHandle, anchor: PhysicalPosition<f64>) -> tauri::Result<(
         dismiss(app);
     }
     result
-}
-
-pub fn prewarm(app: &AppHandle) -> tauri::Result<()> {
-    let state = app.state::<Mutex<TrayPopup>>();
-    state.lock().unwrap().keep_warm = true;
-    if app.get_webview_window(LABEL).is_some() {
-        return Ok(());
-    }
-    build_window(app)
 }
 
 fn build_window(app: &AppHandle) -> tauri::Result<()> {
@@ -240,35 +252,18 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn dismiss(app: &AppHandle) {
     let state = app.state::<Mutex<TrayPopup>>();
-    let keep_warm = {
+    {
         let mut popup = state.lock().unwrap();
         if popup.end_open().is_none() {
             return;
         }
-        popup.keep_warm
-    };
+        popup.schedule = TraySchedule::default();
+    }
     let Some(window) = app.get_webview_window(LABEL) else {
         return;
     };
     #[cfg(windows)]
     focus::stop();
-    if keep_warm {
-        let hidden = window
-            .hide()
-            .and_then(|()| window.set_focusable(false))
-            .and_then(|()| {
-                let presentation = state.lock().unwrap().presentation(app);
-                window.emit_to(
-                    EventTarget::webview_window(LABEL),
-                    PRESENTATION_EVENT,
-                    &presentation,
-                )
-            });
-        if hidden.is_ok() {
-            return;
-        }
-        record(app, format_args!("tray_popup_hide_failed error={hidden:?}"));
-    }
     state.lock().unwrap().retain_exit = app.get_webview_window(MAIN).is_none();
     if let Err(error) = window.destroy() {
         state.lock().unwrap().retain_exit = false;
@@ -443,6 +438,29 @@ pub async fn tray_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_looks_past_distant_deleted_slots_and_keeps_running_overnights() {
+        let data = serde_json::from_value(serde_json::json!({
+            "schedule": {
+                "activities": [{"id":"a","name":"Study","color":"#428fdf"}],
+                "blocks": [],
+                "series": [{
+                    "id":"r", "firstDay":1, "deletedDays":[705],
+                    "template":{"id":"seed","activityId":"a","start":0,"end":60,"color":"#428fdf"},
+                    "periods":[{"unit":"weeks","weekdays":[2],"interval":100,"anchorDay":5,"fromDay":5,
+                        "untilDay":1405,"minute":1410,"duration":60}]
+                }]
+            }, "preferences": {"clock":"12"}
+        })).unwrap();
+        let schedule = schedule_at(&data, 6 * 1440);
+        assert_eq!(schedule.blocks.len(), 2);
+        assert_eq!(schedule.blocks[0].id, "repeat:r:5");
+        assert_eq!(schedule.blocks[1].id, "repeat:r:1405");
+        assert_eq!(schedule.blocks[1].name, "Study");
+        assert_eq!(schedule_at(&data, 6 * 1440 + 30).blocks.len(), 1);
+        assert!(schedule_at(&data, 1406 * 1440 + 30).blocks.is_empty());
+    }
 
     #[test]
     fn a_late_layout_cannot_reopen_a_hidden_popup_or_move_its_next_opening() {

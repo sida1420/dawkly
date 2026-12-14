@@ -186,7 +186,7 @@
       {#if status.additional}<p class="quiet additional">+{status.additional} running</p>{/if}
     {/if}
     {#if status.next}
-      <p class="next" style:--activity-color={status.next.color}><span class="next-label">Next</span> {status.next.name} · {nextTime(status.next.start)}</p>
+      <p class="next" style:--activity-color={status.next.color}><span class="next-label">Next</span> {status.next.name}{#if status.nextAdditional} +{status.nextAdditional} more{/if} · {nextTime(status.next.start)}</p>
     {/if}
   </section>
   {/if}

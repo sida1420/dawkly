@@ -28,11 +28,35 @@ test('tray prefers the current block that started first and counts overlaps', ()
   assert.equal(status.next, undefined);
 });
 
-test('current ties use the earlier end and next ties keep schedule order', () => {
+test('current ties use the earlier end and next ties use the longer duration', () => {
   const status = trayStatus([
     block('Longer', 1080, 1140), block('Shorter', 1080, 1130),
-    block('First next', 1200, 1260), block('Second next', 1200, 1240),
+    block('Second next', 1200, 1240), block('First next', 1200, 1260),
   ], minute);
   assert.equal(status.current.name, 'Shorter');
   assert.equal(status.next.name, 'First next');
+});
+
+test('next counts only the earliest future group and preserves order for equal durations', () => {
+  const blocks = [
+    block('Late', 1215, 1300), block('Also late', 1215, 1250),
+    block('Brief', 1200, 1220), block('Long', 1200, 1250), block('Equal', 1200, 1250),
+  ];
+  const before = trayStatus(blocks, day + 1199.99);
+  assert.equal(before.next.name, 'Long');
+  assert.equal(before.nextAdditional, 2);
+  const atStart = trayStatus(blocks, day + 1200);
+  assert.equal(atStart.additional, 2);
+  assert.equal(atStart.next.name, 'Late');
+  assert.equal(atStart.nextAdditional, 1);
+  assert.equal(trayStatus(blocks, day + 1215).next, undefined);
+});
+
+test('equal next ranges follow calendar ID order across generated and saved blocks', () => {
+  const status = trayStatus([
+    { ...block('One-off', 1200, 1250), id: 'z' },
+    { ...block('Repeat', 1200, 1250), id: 'repeat:a:20' },
+  ], minute);
+  assert.equal(status.next.name, 'Repeat');
+  assert.equal(status.nextAdditional, 1);
 });
