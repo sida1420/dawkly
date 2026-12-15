@@ -18,3 +18,10 @@
 - Before adding or changing build configuration or repository structure, check the relevant upstream conventions. See the [project layout](README.md#project-layout) for the starting points.
 - Give each rule and piece of state a clear owner. Keep changeable inputs separate from the logic that uses them.
 - Verify the behavior affected by each change. Check timetable interactions at realistic desktop sizes and verify desktop lifecycle claims on the relevant platform. Report any material gaps.
+
+## Shared behavior across Dawkly
+
+- When a defect appears in one place, look for every place that implements the same behavior. Fix the shared owner and migrate duplicate implementations that follow the same rule. Preserve intentional differences and unrelated working behavior.
+- Keep common appearance, spacing, interaction, focus, dismissal and validation rules in reusable components or functions. Callers supply content, data and the actions specific to their task. Use the established behavior unless a newer user decision changes it.
+- A child picker opens over its parent without replacing or reflowing it. Preserve the draft and scroll position. Escape or an outside click dismisses the topmost picker without activating the control beneath it. Keep controls reachable at window edges.
+- Reproduce the reported case and verify the shared fix from more than one entry point. For visual or input bugs, exercise the rebuilt app using the reported interaction, including mouse drag and release when relevant. Check both selection and cancellation and report any untested cases.

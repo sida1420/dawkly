@@ -25,16 +25,19 @@
 .card-frame .time-block.elapsed { background: color-mix(in srgb, var(--block-fill) 75%, var(--surface)); }
 .card-frame .time-block.elapsed:hover { background: color-mix(in srgb, var(--block-color) 17%, var(--surface)); }
 .card-frame .time-block .resize-grip { z-index: 1; }
-.card-frame .time-block.now-cue, .now-line.now-cue {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
 @media (prefers-reduced-motion: no-preference) {
-  .now-cue { animation: locate-time 700ms ease-out; }
+  .now-cue {
+    transform-origin: var(--pivot-x, 50%) var(--pivot-y);
+    animation: locate-time 740ms cubic-bezier(.33,0,.67,1);
+  }
 }
 @keyframes locate-time {
-  from { outline-offset: 0; }
-  to { outline-offset: 3px; outline-color: transparent; }
+  0%, 100% { transform: scale(1) rotate(0); }
+  22% { transform: scale(1.09) rotate(0); }
+  34% { transform: scale(1.09) rotate(-3deg); }
+  49% { transform: scale(1.09) rotate(2.7deg); }
+  63% { transform: scale(1.0846) rotate(-1.65deg); }
+  77% { transform: scale(1.0684) rotate(.75deg); }
 }
 .description-hit, .card-description {
   position: absolute;

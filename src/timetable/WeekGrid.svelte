@@ -79,7 +79,18 @@
   let currentWeek = $derived(today >= week && today < week + 7);
   let instant = $derived(today * DAY + now);
   let upcoming = $derived(nextStart(weekBlocks, instant).next?.start);
-  let activeNow = $derived(currentWeek && weekBlocks.some(block => block.start <= instant && instant < block.end));
+  let cueCenter = $derived.by(() => {
+    const y = yAt(now);
+    if (!cue || !currentWeek) return y;
+    let top = y, bottom = y;
+    for (const block of weekBlocks) {
+      if (block.start <= instant && instant < block.end) {
+        top = Math.min(top, yAt(Math.max(0, block.start - today * DAY)));
+        bottom = Math.max(bottom, yAt(Math.min(DAY, block.end - today * DAY)));
+      }
+    }
+    return (top + bottom) / 2;
+  });
   let ghostIds = $derived(new Set(ghosts.map(block => block.id)));
   let previewBlocks = $derived(transfer?.blocks.map(block => transfer?.mode === 'copy'
     ? { ...block, id: 'preview:' + block.id } : block) ?? []);
@@ -374,6 +385,7 @@
   function begin(event: PointerEvent, day: number, segment?: Segment) {
     if ((event.button !== 0 && event.button !== 2) || !event.isPrimary || gesture || !hoverEnabled) return;
     clearHover();
+    cue = false;
     wiggles.reset();
     const { minute } = coordinates(event.clientX, event.clientY);
     const block = segment?.block;
@@ -452,7 +464,7 @@
     if (!currentWeek) return;
     cue = true;
     window.clearTimeout(cueTimer);
-    cueTimer = window.setTimeout(() => cue = false, 700);
+    cueTimer = window.setTimeout(() => cue = false, 740);
   }
 
   function move(event: PointerEvent) {
@@ -818,6 +830,9 @@
               {@const extra = decorations(item, placed)}
               {@const tab = tabStop.day === day && tabStop.id === block.id && !ghost}
               <div class="card-frame" class:ghost class:raising={moving} inert={ghost}
+                class:now-cue={cue && !ghost && day === today && block.start <= instant && instant < block.end}
+                style:--pivot-x="{surfaceWidth / 14 - placement.startInset * dayTrackWidth}px"
+                style:--pivot-y="{cueCenter - blockTop}px"
                 style:--block-color={block.color}
                 style:--block-height="{blockHeight}px"
                 style:--start-inset={placement.startInset}
@@ -826,7 +841,6 @@
                 style:top="{blockTop}px">
                 <button class="time-block" class:with-time={displayTime} class:selected={highlighted} class:grouped class:moving
                   class:elapsed={currentWeek && block.end <= instant}
-                  class:now-cue={cue && day === today && block.start <= instant && instant < block.end}
                   type="button" data-block-id={ghost ? undefined : block.id} tabindex={tab ? 0 : -1}
                   aria-label={label} aria-pressed={highlighted}
                   onpointerdown={(event) => begin(event, day, segment)}
@@ -865,7 +879,7 @@
               </div>
             {/if}
             {#if day === today}
-              <div class="now-line" class:now-cue={cue && !activeNow} style:top="{yAt(now)}px" title="Current time" aria-hidden="true"></div>
+              <div class="now-line" class:now-cue={cue} style:--pivot-y="{cueCenter - yAt(now)}px" style:top="{yAt(now)}px" title="Current time" aria-hidden="true"></div>
             {/if}
           </div>
         {/each}

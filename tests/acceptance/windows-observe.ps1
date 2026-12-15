@@ -7,7 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Get-Process -Id $RootPid
-if ($root.ProcessName -ne 'dawkly') { throw "PID $RootPid is not Dawkly." }
+if ($root.ProcessName -notin 'dawkly','dawkly-preview') { throw "PID $RootPid is not Dawkly." }
 $started = $root.StartTime
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $samples = [Collections.Generic.List[object]]::new()
@@ -37,14 +37,20 @@ while ($true) {
         }
         $lastCpu[$key] = $cpu
     }
+    $privateWs = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Property IDProcess,WorkingSetPrivate |
+        Where-Object { $owned.Contains([int]$_.IDProcess) })
+    if (!$privateWs.Count) { throw 'No private working set counters for this process.' }
     $samples.Add([pscustomobject]@{
         elapsedSeconds = [Math]::Round($elapsed, 3)
         processCount = $current.Count
+        privateWorkingSetBytes = ($privateWs | Measure-Object WorkingSetPrivate -Sum).Sum
         privateBytes = ($current | Measure-Object PrivateMemorySize64 -Sum).Sum
         workingSetBytes = ($current | Measure-Object WorkingSet64 -Sum).Sum
     })
     if ($elapsed -ge $Seconds) { break }
-    Start-Sleep -Milliseconds ([int](1000 * [Math]::Min($SampleEvery, $Seconds - $elapsed)))
+    $next = [Math]::Min($Seconds, $samples.Count * $SampleEvery)
+    $wait = [Math]::Ceiling(1000 * ($next - $timer.Elapsed.TotalSeconds))
+    if ($wait -gt 0) { Start-Sleep -Milliseconds $wait }
 }
 
 $samples | Export-Csv -LiteralPath $OutputCsv -NoTypeInformation
@@ -53,7 +59,10 @@ $middle = [int][Math]::Floor($ordered.Count / 2)
 $median = if ($ordered.Count % 2) { $ordered[$middle] } else { ($ordered[$middle] + $ordered[$middle - 1]) / 2 }
 $totalCpu = 0.0
 foreach ($key in $lastCpu.Keys) { $totalCpu += $lastCpu[$key] - $baselineCpu[$key] }
+$ws = @($samples.privateWorkingSetBytes | Sort-Object)
 [pscustomobject]@{
+    p95PrivateWorkingSetBytes = $ws[[int][Math]::Ceiling(0.95 * $ws.Count) - 1]
+    peakPrivateWorkingSetBytes = $ws[-1]
     rootPid = $RootPid
     elapsedSeconds = $samples[-1].elapsedSeconds
     samples = $samples.Count

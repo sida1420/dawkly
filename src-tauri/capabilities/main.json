@@ -23,6 +23,7 @@
     "allow-cancel-restore",
     "allow-restore-backup",
     "allow-save-workspace",
+    "allow-sync-view",
     "allow-list-sounds",
     "allow-import-reminder-sound",
     "allow-startup-registration",

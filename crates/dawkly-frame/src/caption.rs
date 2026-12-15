@@ -36,7 +36,7 @@ use super::{pixels, post_shift_close};
 mod accessibility;
 
 pub const HEIGHT: i32 = 38;
-const BUTTON_WIDTH: i32 = 48;
+const BUTTON_WIDTH: i32 = super::WIDTH_DIP / 3;
 const BUTTONS: [u32; 3] = [HTMINBUTTON, HTMAXBUTTON, HTCLOSE];
 const PANEL_SUBCLASS: usize = 1;
 const MINIMIZE_ICON: u16 = 0xe921;
@@ -46,6 +46,7 @@ const CLOSE_ICON: u16 = 0xe8bb;
 
 pub struct Frame {
     pub webview: HWND,
+    pub insets: (i32, i32),
     pub panel: HWND,
     controls: [HWND; 3],
     maximized: Cell<bool>,
@@ -56,7 +57,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub unsafe fn create(root: HWND, webview: HWND) -> Option<usize> {
+    pub unsafe fn create(root: HWND, webview: HWND, insets: (i32, i32)) -> Option<usize> {
         let panel = CreateWindowExW(
             0,
             w!("STATIC"),
@@ -106,6 +107,7 @@ impl Frame {
         }
         let data = Box::into_raw(Box::new(Self {
             webview,
+            insets,
             panel,
             controls,
             maximized: Cell::new(false),

@@ -102,34 +102,32 @@ export function noteExcerpt(text: string) {
 }
 
 export function wiggleDetector() {
-  let turns: number[] = [];
-  let last: Point | undefined;
+  let strokes: { time: number; travel: number }[] = [];
+  let edge: (Point & { time: number }) | undefined;
   let direction = 0;
   let cooldown = 0;
-  function reset() { turns = []; last = undefined; direction = 0; }
+  function reset() { strokes = []; edge = undefined; direction = 0; }
   function sample(point: Point, time: number) {
     if (time < cooldown) return false;
-    if (!last || time - turns[0] > 450 || Math.abs(point.y - last.y) > 16) {
+    if (!edge || time - edge.time > 360) {
       reset();
-      last = point;
-      turns.push(time);
+      edge = { ...point, time };
       return false;
     }
-    const dx = point.x - last.x;
-    const next = Math.sign(dx);
-    if (next === direction) {
-      last = point;
-    } else if (Math.abs(dx) >= 12) {
-      if (direction) turns.push(time);
-      last = point;
-      direction = next;
-      if (turns.length === 4) {
-        reset();
-        cooldown = time + 2000;
-        return true;
-      }
+    const dx = point.x - edge.x;
+    if (dx * direction > 0) {
+      edge = { ...point, time };
+      return false;
     }
-    return false;
+    if (Math.abs(dx) < 9) return false;
+    strokes = strokes.filter(s => time - s.time <= 650).slice(-2);
+    strokes.push({ time: edge.time, travel: Math.abs(dx) - Math.abs(point.y - edge.y) });
+    edge = { ...point, time };
+    direction = Math.sign(dx);
+    if (strokes.length !== 3 || strokes.reduce((sum, s) => sum + s.travel, 0) <= 0) return false;
+    reset();
+    cooldown = time + 1000;
+    return true;
   }
   return { reset, sample };
 }

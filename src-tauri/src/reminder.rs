@@ -1,10 +1,9 @@
 use std::{
-    io::Cursor,
     sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use rodio::DeviceSinkBuilder;
+use dawkly_audio::{play_sound, play_windows_default};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 #[cfg(not(windows))]
@@ -13,7 +12,7 @@ use tauri_plugin_notification::NotificationExt;
 use crate::spike_log::record;
 
 const HOUR_MS: u64 = 3_600_000;
-pub const WINDOWS_DEFAULT: &str = "windows-default";
+pub use dawkly_core::WINDOWS_DEFAULT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
@@ -269,67 +268,6 @@ pub fn play_scheduled(app: &AppHandle, sound: &str, volume: u8) {
         };
         record(&app, format_args!("scheduled_audio result={result:?}"));
     });
-}
-
-#[cfg(windows)]
-fn play_windows_default() -> Result<(), Box<dyn std::error::Error>> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_registry::CURRENT_USER;
-    use windows_sys::{
-        core::w,
-        Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_FILENAME, SND_NODEFAULT, SND_SYSTEM},
-    };
-    const SCHEMES: &str = r"AppEvents\Schemes";
-    const CURRENT: &str = r"AppEvents\Schemes\Apps\.Default\Notification.Reminder\.Current";
-    const NOT_FOUND: i32 = 0x80070002_u32 as i32;
-    let flags = SND_NODEFAULT | SND_SYSTEM;
-    let play =
-        |name, source| unsafe { PlaySoundW(name, std::ptr::null_mut(), flags | source) != 0 };
-    if play(w!("Notification.Reminder"), SND_ALIAS) {
-        return Ok(());
-    }
-    match CURRENT_USER
-        .open(CURRENT)
-        .and_then(|key| key.get_string(""))
-    {
-        Ok(value) if value.is_empty() => return Ok(()),
-        Ok(_) => return Err("Windows could not play the configured reminder sound.".into()),
-        Err(error) if error.code().0 == NOT_FOUND => {}
-        Err(error) => return Err(error.into()),
-    }
-    if CURRENT_USER
-        .open(SCHEMES)
-        .and_then(|key| key.get_string(""))
-        .is_ok_and(|name| name == ".None")
-    {
-        return Ok(());
-    }
-    // Windows can have a default sound before the profile has written a per-event setting.
-    let system = std::env::var_os("SystemRoot").ok_or("Missing Windows system directory.")?;
-    let file = std::path::PathBuf::from(system).join(r"Media\Windows Notify Calendar.wav");
-    let file: Vec<u16> = file
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    if !play(file.as_ptr(), SND_FILENAME) {
-        return Err("Windows could not play the default reminder sound.".into());
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn play_windows_default() -> Result<(), Box<dyn std::error::Error>> {
-    Err("Windows notification audio is unavailable on this platform.".into())
-}
-
-fn play_sound(clip: Vec<u8>, volume: f32) -> Result<(), Box<dyn std::error::Error>> {
-    let output = DeviceSinkBuilder::open_default_sink()?;
-    let player = rodio::Player::connect_new(output.mixer());
-    player.set_volume(volume);
-    player.append(rodio::Decoder::try_from(Cursor::new(clip))?);
-    player.sleep_until_end();
-    Ok(())
 }
 
 #[tauri::command]

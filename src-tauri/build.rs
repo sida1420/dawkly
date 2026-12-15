@@ -20,6 +20,7 @@ fn main() {
         "cancel_restore",
         "restore_backup",
         "save_workspace",
+        "sync_view",
         "list_sounds",
         "import_reminder_sound",
         "startup_registration",

@@ -102,11 +102,15 @@ test('note limits use graphemes, countdown uses whole minutes, and wiggle needs 
   assert.equal(countdown(0.5), 'Starts in <1 min');
   assert.equal(countdown(2.75), 'Starts in 2 min');
   const detector = wiggleDetector();
-  const sample = (time, y = 0) => [0,20,0,20,0].map((x,i) => detector.sample({x,y:y*i},time+50*i)).at(-1);
-  assert.equal(sample(0,30),false);
-  assert.equal(sample(500),true);
-  assert.equal(sample(1000),false);
-  assert.equal(sample(2800),true);
+  for (const [i, x] of [0, 11, 0].entries()) {
+    assert.equal(detector.sample({x, y: 0}, 100*i), false);
+  }
+  assert.equal(detector.sample({x: 11, y: 0}, 300), true);
+  const sample = (time, y = 0) => [0,11,0,11].some((x,i) => detector.sample({x,y:y*i},time+150*i));
+  assert.equal(sample(1500,30),false);
+  assert.equal(sample(2600,3),true);
+  assert.equal(sample(3300),false);
+  assert.equal(sample(5000),true);
 });
 
 test('resizing either edge keeps one snap interval, even with Shift', () => {

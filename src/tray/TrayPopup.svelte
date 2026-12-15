@@ -179,14 +179,14 @@
     {#if status.current}
       <p class="quiet">Current task</p>
       <div class="task">
-        <strong><span class="dot" style:--activity-color={status.current.color} aria-hidden="true"></span>{status.current.name}</strong>
+        <strong>{status.current.name}</strong>
         <span class="quiet">{status.minutesLeft} min left</span>
       </div>
       <progress value={status.progress} max="1" aria-label="Task progress" style:--activity-color={status.current.color}></progress>
       {#if status.additional}<p class="quiet additional">+{status.additional} running</p>{/if}
     {/if}
     {#if status.next}
-      <p class="next" style:--activity-color={status.next.color}><span class="next-label">Next</span> {status.next.name}{#if status.nextAdditional} +{status.nextAdditional} more{/if} · {nextTime(status.next.start)}</p>
+      <p class="next" style:--activity-color={status.next.color}>Next <span class="activity-swatch" aria-hidden="true"></span> {status.next.name}{#if status.nextAdditional} +{status.nextAdditional} more{/if} · {nextTime(status.next.start)}</p>
     {/if}
   </section>
   {/if}
@@ -248,12 +248,11 @@
   .task { display: flex; align-items: baseline; justify-content: space-between; gap: 7px; margin-top: 3px; }
   .task strong { font-size: 14px; overflow-wrap: anywhere; }
   .task .quiet { flex-shrink: 0; }
-  .dot { display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--activity-color); }
+  .activity-swatch { display: inline-block; width: 10px; height: 10px; margin: 0 2px; border-radius: 3px; vertical-align: middle; background: var(--activity-color); }
   progress { display: block; width: 100%; height: 4px; margin-top: 8px; border: 0; border-radius: 2px; appearance: none; background: var(--hover); }
   progress::-webkit-progress-bar { background: var(--hover); border-radius: 2px; }
   progress::-webkit-progress-value { background: var(--activity-color); border-radius: 2px; }
   .additional, .status p:not(:first-child).next { margin-top: 6px; }
-  .next-label { margin-right: 3px; color: color-mix(in srgb, var(--activity-color) 55%, var(--text)); }
   .actions, .quit { border-top: 1px solid var(--line); padding-top: 3px; }
   .actions:first-child { border-top: 0; padding-top: 0; }
   .quit { margin-top: 3px; }

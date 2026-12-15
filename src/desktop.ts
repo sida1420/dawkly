@@ -83,6 +83,14 @@ export function saveWorkspace(data: { schedule: Schedule; preferences: Preferenc
   return invoke<void>('save_workspace', { data });
 }
 
+let viewWrites = Promise.resolve();
+export function syncView(view: import('./browserStorage').TimelineView | null, choices: readonly import('./activityLearning').ActivityChoice[] | null, initial = false) {
+  if (!isDesktop) return;
+  // Keep the next successful update usable after a failed write.
+  viewWrites = viewWrites.then(() => invoke<void>('sync_view', { view, choices, initial }))
+    .catch(error => console.warn('Could not save the native view state', error));
+}
+
 export function getStartupRegistration() {
   return invoke<boolean | null>('startup_registration');
 }

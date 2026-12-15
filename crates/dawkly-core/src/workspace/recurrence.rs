@@ -4,9 +4,13 @@ use super::{Block, Result, Schedule};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-const DAY: i64 = 1440;
-pub(super) const FIRST_MINUTE: i64 = -10_000_000;
-pub(super) const LAST_MINUTE: i64 = 100_000_000;
+use crate::calendar::DAY;
+mod analyze;
+mod edit;
+pub use analyze::{Suggestion, SuggestionKind};
+pub use edit::{RepeatPlan, RepeatSettings};
+pub(crate) const FIRST_MINUTE: i64 = -10_000_000;
+pub(crate) const LAST_MINUTE: i64 = 100_000_000;
 const FIRST_DAY: i64 = FIRST_MINUTE.div_euclid(DAY);
 const LAST_DAY: i64 = LAST_MINUTE / DAY;
 
@@ -20,9 +24,9 @@ pub(super) struct RepeatRule {
     deleted_days: Vec<i64>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Unit {
+pub enum Unit {
     Days,
     Weeks,
 }
@@ -42,6 +46,13 @@ struct Period {
 }
 
 impl Period {
+    fn same_cadence(&self, other: &Self) -> bool {
+        self.unit == other.unit
+            && self.interval == other.interval
+            && (self.unit == Unit::Days
+                || self.weekdays.len() == other.weekdays.len()
+                    && self.weekdays.iter().all(|day| other.weekdays.contains(day)))
+    }
     fn valid(&self) -> bool {
         (1..=i64::from(i32::MAX)).contains(&self.interval)
             && (0..DAY).contains(&self.minute)
@@ -121,7 +132,7 @@ impl Schedule {
             if rule.id.is_empty()
                 || rules.insert(rule.id.as_str(), rule).is_some()
                 || !(0..=1).contains(&rule.first_day)
-                || !activities.contains(&template.activity_id)
+                || !template.valid_title(activities)
                 || template.id.is_empty()
                 || template.start < FIRST_MINUTE
                 || template.end > LAST_MINUTE
@@ -238,5 +249,20 @@ impl Schedule {
 
     pub(super) fn materialize_history(&mut self, minute: i64) {
         self.blocks.extend(self.elapsed(None, minute));
+    }
+}
+impl Schedule {
+    pub(crate) fn has_template(&self, id: &str) -> bool {
+        self.series.iter().any(|r| r.template.activity_id == id)
+    }
+    pub fn remove_block(&mut self, block: &Block) {
+        self.blocks.retain(|b| b.id != block.id);
+        if let (Some(id), Some(day)) = (&block.profile.series_id, block.profile.original_day) {
+            if let Some(rule) = self.series.iter_mut().find(|s| &s.id == id) {
+                if !rule.deleted_days.contains(&day) {
+                    rule.deleted_days.push(day)
+                }
+            }
+        }
     }
 }

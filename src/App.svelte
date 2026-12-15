@@ -30,7 +30,7 @@
   import { loadActivityChoices, loadTimelineView, storeActivityChoices, storeTimelineView, type TimelineView } from './browserStorage';
   import {
     openExternalLink, cancelRestore, exportBackup, finishPlanningPrompt, getStartupRegistration, isDesktop, listReminderSounds, loadWorkspace, pendingPlan, previewBackup, restoreBackup,
-    previewReminderSound, saveReminderSound, saveWorkspace, setCaptionAppearance, setStartupRegistration, timetableReady,
+    previewReminderSound, saveReminderSound, saveWorkspace, syncView, setCaptionAppearance, setStartupRegistration, timetableReady,
     timetableSuspended, watchPlanningPrompt, watchPresentation, windowAction, type BackupPreview, type PlanningPrompt,
   } from './desktop';
 
@@ -276,6 +276,7 @@
     try {
       const saved = await loadWorkspace();
       useWorkspace(saved);
+      syncView(loadTimelineView(), loadActivityChoices(), true);
       if (saved.session) {
         const state: ReturnType<typeof traySession> = JSON.parse(saved.session);
         undoStack = state.undoStack;
@@ -453,7 +454,7 @@
     if (!adaptiveSuggestions || !choice) return;
     activityChoices = undone ? activityChoices.filter(item => item !== choice)
       : [...activityChoices, choice].slice(-activityChoiceLimit);
-    storeActivityChoices(activityChoices);
+    if (storeActivityChoices(activityChoices)) syncView(null, activityChoices);
   }
 
   function commit(nextSchedule: Schedule, label: string, scope: HistoryScope = 'timetable', activity?: Activity) {
@@ -533,7 +534,10 @@
     const minute = Math.round(settings ? settingsReturnMinute : grid.minuteAtViewportFraction());
     const view = { zoom, minute, activeRange: preferences.activeRange };
     if (view.zoom === lastSavedView?.zoom && view.minute === lastSavedView.minute && view.activeRange === lastSavedView.activeRange) return;
-    if (storeTimelineView(view)) lastSavedView = view;
+    if (storeTimelineView(view)) {
+      lastSavedView = view;
+      syncView(view, null);
+    }
   }
 
   async function setZoom(index: number, anchor = 0.5) {
@@ -1084,7 +1088,7 @@
       planningPrompt = undefined;
       planningError = '';
       activityChoices = [];
-      if (adaptiveSuggestions) storeActivityChoices(activityChoices);
+      if (adaptiveSuggestions && storeActivityChoices(activityChoices)) syncView(null, activityChoices);
       saveTimelineView();
       backupNotice = restored.recoveryFile
         ? `Backup restored. Recovery copy saved in Backups → Recovery as ${restored.recoveryFile}.`

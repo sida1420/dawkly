@@ -2,6 +2,59 @@
 
 Build the release executable and NSIS installer using the [project README](../../README.md). Use a disposable Windows profile for install, sign-out, and Explorer recovery checks.
 
+## Native Iced preview
+
+Run these checks from a clean PowerShell 7 session on an unobstructed Windows desktop after a release build.
+
+```powershell
+cargo test --release --workspace --locked
+pwsh -File tests/acceptance/iced-preview.ps1
+pwsh -File tests/acceptance/iced-startup.ps1
+pwsh -File tests/acceptance/iced-reopen.ps1
+```
+
+For the drag benchmark, run `cargo test --release --locked -p dawkly-desktop drag_render_cost -- --ignored --test-threads=1 --nocapture` separately from other builds and tests.
+
+To check note overlap with the mouse, add a two-line note to the Monday morning block in `--demo`. Ctrl-drag a copy down until the copy covers part of the note. Hold before releasing. The uncovered portion should stay visible during the drag and after release. Move the copy up past the bubble’s midpoint and check that the bubble shifts left. Press Escape to restore the original position. Click the covered area to verify the foreground block receives the click.
+
+The caption test invokes the named Windows controls and checks that Close exits when the tray is disabled.
+
+The startup test uses Node with `node:sqlite` to create an isolated workspace with the tray preference. It simulates sign-in with `--autostart`, verifies that duplicate automatic launches stay in the tray, then checks manual activation and the no-tray fallback. Pass `-IdleSeconds 600` to measure the resident process before the manual launch. It never changes Windows startup registration.
+
+The reopen test uses the temporary demo. It sends 30 left-click callbacks to that process’s tray receiver and reads the Monday morning card from the window capture, using device pixels at the current DPI. It alternates Home and End and checks the exact new selection in the accessible window name. After timing, it checks F2, Enter and Escape against the same selection. A timeout fails the run. This measures the app from its tray callback onward and excludes the Shell’s mouse dispatch. The window name check alone cannot establish Narrator support for the timetable.
+
+To observe a visible build with a real SQLite workspace and the scheduler active, start a fresh copy of the six-block fixture. Use the same Windows session for both builds. Keep the window open at the same size throughout each measurement.
+
+```powershell
+$fixture = node tests/acceptance/windows-fixture.mjs | ConvertFrom-Json
+if (!$fixture.workspace) { throw 'Fixture creation failed' }
+$exe = Resolve-Path target/release/dawkly-preview.exe
+$preview = Start-Process $exe -ArgumentList '--workspace-dir', ('"' + $fixture.workspace + '"'), '--no-tray' -PassThru
+try {
+    Start-Sleep -Seconds 15
+    if ($preview.HasExited) { throw 'Preview exited during startup' }
+    $csv = Join-Path $fixture.root 'visible.csv'
+    ./tests/acceptance/windows-observe.ps1 -RootPid $preview.Id -OutputCsv $csv -Seconds 600 -SampleEvery 1
+} finally {
+    if (!$preview.HasExited) { [void]$preview.CloseMainWindow() }
+    $preview.Dispose()
+}
+```
+
+For the Tauri comparison, quit any existing release instance, use a different fixture, and point `$env:WEBVIEW2_USER_DATA_FOLDER` to `Join-Path $fixture.root WebView` before launching `src-tauri/target/release/dawkly.exe` with the same arguments. Verify the WebView child belongs to that directory and match the window sizes before starting the observer. Quit the isolated instance when finished.
+
+The observer follows the process tree. The CSV keeps private working set, private committed bytes and total working set separate. Use the median of three one-minute p95 private working sets for the visible target. Use the full ten-minute period for idle CPU. The output `averageMachineCpuPercent` is a percentage of total machine capacity. Inspect the CSV for missing samples or unexpected changes in process count.
+
+For a release decision, use a disposable Windows account or VM.
+
+1. Compare fresh installation, preview update, uninstall, reinstall and rollback. Verify that exiting the old tray is required before replacing a running binary. Check that the installed Tauri app and its workspace remain independent of this preview.
+2. Try a copy of an existing backup, including imported sounds. Edit a generated repeat and an overnight block, export again, restore in a clean workspace and compare dates, notes, reminders and exceptions. Check the recovery path for a damaged archive.
+3. Test manual launch, smart startup, tray-only startup, Windows startup approval, sign-out, Explorer recovery, notification clicks, mute and one audible alert. Check that each reminder has one receipt even after reopening.
+4. At minimum size and mixed DPI, check keyboard focus, IME input, Narrator and clipping on short dense events. Exercise both resize handles, a group move, a repeat preview, copy previous week, cancel and Undo.
+5. Measure idle CPU and private working set for ten minutes per fixture. Compare the same machine, data and sample interval with the Tauri build. Confirm actual tray clicks independently of the callback test.
+
+The remaining sections refer to the Tauri release.
+
 ## Automated checks
 
 From the repository root, run:

@@ -85,6 +85,7 @@ pub fn run() {
             backup::cancel_restore,
             backup::restore_backup,
             workspace::save_workspace,
+            workspace::sync_view,
             workspace::list_sounds,
             workspace::import_reminder_sound,
             startup::startup_registration,

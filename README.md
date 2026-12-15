@@ -32,6 +32,34 @@ To package the Windows installer, quit any running Dawkly instance, including it
 
 See the [Windows acceptance guide](tests/acceptance/README.md) for automated checks and desktop verification.
 
+## Try the native Windows preview
+
+The Iced preview runs separately from the Tauri release. With the Rust MSVC toolchain and C++ Build Tools installed, run this from the repository root.
+
+```powershell
+cargo run --locked --release -p dawkly-desktop -- --demo
+```
+
+Use `--dense` for a busier sample week. Both sample modes create temporary workspaces and disable scheduled reminders. Omit the flag to keep a separate timetable in `%LOCALAPPDATA%\Dawkly-Iced`. Close the window to use the tray. Shift-click Close or choose **Quit** to exit.
+
+The preview has its own Windows identity, tray process, startup setting and workspace. To try your timetable, export a backup from the release app and restore that copy in the preview. The two copies do not sync. Undo history lasts for the current session.
+
+To build an independent per-user preview installer with NSIS 3 on your PATH, run these commands from the repository root.
+
+```powershell
+cargo build --release --locked -p dawkly-desktop
+makensis packaging/windows/preview.nsi
+```
+
+The installer is `target/release/Dawkly-Iced-Preview-Setup.exe`. It targets `%LOCALAPPDATA%\Programs\Dawkly Iced Preview`. Quit the preview before updating it. The uninstaller leaves the timetable and backups in place. Installed upgrade and rollback testing is still required before the native app can replace the release.
+
+Run `cargo test --workspace --locked` for the native tests. On a Windows desktop, `pwsh -File tests/acceptance/iced-preview.ps1` exercises the release build’s caption controls in a disposable sample window. The [migration fixtures](tests/fixtures/migration/) compare the Rust implementation with the existing scheduling and placement rules. To regenerate them after an intentional change to those rules, run these commands from the root and review the resulting differences.
+
+```powershell
+node --experimental-strip-types tests/fixtures/migration/reference.mjs
+node --experimental-strip-types tests/fixtures/migration/timetable.mjs
+```
+
 ## Project layout
 
 | Path | Responsibility |
@@ -39,5 +67,10 @@ See the [Windows acceptance guide](tests/acceptance/README.md) for automated che
 | `src/` | Svelte interface and scheduling interactions |
 | `src/timetable/` | Grid, overlap placement, and block selection |
 | `src/tray/` | Tray popup |
-| `src-tauri/` | Windows integration, SQLite, reminders, backup, and packaging |
-| `tests/` | Frontend tests and Windows acceptance tools |
+| `src-tauri/` | Windows integration, Tauri commands, and release packaging |
+| `crates/dawkly-core/` | Timetable rules, SQLite, backups, and reminder scheduling |
+| `crates/dawkly-audio/` | Shared reminder sound playback |
+| `crates/dawkly-frame/` | Shared Windows caption, window placement and accessibility controls |
+| `packaging/windows/` | Standalone Iced preview installer |
+| `crates/dawkly-desktop/` | Native Iced preview, timetable rendering, and Windows host |
+| `tests/` | Frontend tests, migration fixtures, and Windows acceptance tools |

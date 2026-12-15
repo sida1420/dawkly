@@ -131,6 +131,36 @@ fn damaged_database_remains_in_place_on_recovery_and_restart() {
 }
 
 #[test]
+fn first_backup_includes_standalone_blocks_without_revision_metadata() {
+    let directory = Scratch::new();
+    let mut store = Store::open_directory(directory.0.clone()).unwrap();
+    let mut data = store.workspace.clone();
+    data.schedule.blocks.push(crate::workspace::Block::titled(
+        "b".into(),
+        "Lab".into(),
+        "#347660".into(),
+        12000,
+        12045,
+    ));
+    store.save(data.clone()).unwrap();
+    store
+        .db
+        .execute("DELETE FROM metadata WHERE key=?1", [REVISION])
+        .unwrap();
+    automatic_backup(
+        &Mutex::new(store),
+        NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+    )
+    .unwrap();
+    let file = directory
+        .0
+        .join("Backups/Automatic/automatic-2026-12-01.dawkly");
+    assert_eq!(
+        Archive::read(File::open(file).unwrap()).unwrap().workspace,
+        data
+    );
+}
+#[test]
 fn automatic_backups_follow_daily_changes_and_keep_seven() {
     let directory = Scratch::new();
     let state = Mutex::new(Store::open_directory(directory.0.clone()).unwrap());
@@ -172,7 +202,7 @@ fn repeats() -> serde_json::Value {
                     "periods":[{"unit":"weeks","weekdays":[4,2],"interval":2,"anchorDay":5,"fromDay":5,
                         "untilDay":21,"minute":1410,"duration":60}]
                 }]
-            }, "preferences": {"firstDay":0,"descriptionDisplay":"menu","wiggle":true}
+            }, "preferences": {"firstDay":0,"descriptionDisplay":"menu","wiggle":true,"blockIcons":false,"blockNotes":false,"blockReactions":true,"dimPastBlocks":true}
         }
     })
 }
@@ -255,6 +285,10 @@ fn invalid_repeat_and_annotation_data_is_rejected_before_restore() {
         ("/schedule/series/0/periods/0/weekdays", json!([])),
         ("/preferences/descriptionDisplay", json!("bad")),
         ("/preferences/wiggle", json!("true")),
+        ("/preferences/blockIcons", json!("false")),
+        ("/preferences/blockNotes", json!(0)),
+        ("/preferences/blockReactions", json!([])),
+        ("/preferences/dimPastBlocks", json!(1)),
     ] {
         let mut input = repeats();
         *input["workspace"].pointer_mut(path).unwrap() = invalid;

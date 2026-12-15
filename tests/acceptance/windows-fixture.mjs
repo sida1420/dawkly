@@ -31,6 +31,7 @@ const blocks = [
   alerts,
 }));
 const preferences = { theme: 'dark', planningAction: 'off', notifications: false };
+if (process.argv.includes('--tray')) preferences.startupMode = 'tray';
 const wav = Buffer.alloc(44 + 1600);
 wav.write('RIFF', 0);
 wav.writeUInt32LE(wav.length - 8, 4);

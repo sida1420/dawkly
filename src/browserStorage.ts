@@ -50,5 +50,5 @@ export function loadActivityChoices() {
 }
 
 export function storeActivityChoices(choices: readonly ActivityChoice[]) {
-  write(choicesKey, choices);
+  return write(choicesKey, choices);
 }

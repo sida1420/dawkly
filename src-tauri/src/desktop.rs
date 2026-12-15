@@ -12,7 +12,11 @@ use lifecycle::Lifecycle;
 use tray::popup;
 
 const MAIN: &str = "main";
+#[cfg(windows)]
+use dawkly_frame::{MIN_HEIGHT, MIN_WIDTH};
+#[cfg(not(windows))]
 const MIN_WIDTH: i32 = 640;
+#[cfg(not(windows))]
 const MIN_HEIGHT: i32 = 460;
 const PRESENTATION_EVENT: &str = "dawkly://presentation-changed";
 const RELEASE_DELAY: Duration = Duration::from_secs(10);
