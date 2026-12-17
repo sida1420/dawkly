@@ -1,0 +1,723 @@
+{
+ "activities": [
+  {
+   "id": "study",
+   "name": "Deep study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems."
+  },
+  {
+   "id": "coding",
+   "name": "Side project",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session."
+  },
+  {
+   "id": "exercise",
+   "name": "Strength training",
+   "color": "#8a54a2"
+  },
+  {
+   "id": "class",
+   "name": "University",
+   "color": "#b4632e"
+  },
+  {
+   "id": "lunch",
+   "name": "Lunch break",
+   "color": "#32808a"
+  },
+  {
+   "id": "reading",
+   "name": "Reading",
+   "color": "#a2496e"
+  },
+  {
+   "id": "planning",
+   "name": "Weekly review",
+   "color": "#68733a"
+  },
+  {
+   "id": "errand",
+   "name": "Errands",
+   "color": "#727b88"
+  }
+ ],
+ "blocks": [
+  {
+   "start": -9570,
+   "end": -9450,
+   "id": "example-0",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": -9360,
+   "end": -9315,
+   "id": "example-1",
+   "activityId": "lunch",
+   "color": "#32808a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": -9255,
+   "end": -9150,
+   "id": "example-2",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": -9075,
+   "end": -9015,
+   "id": "example-3",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": -8100,
+   "end": -7980,
+   "id": "example-4",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": -7950,
+   "end": -7890,
+   "id": "example-5",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": -7845,
+   "end": -7740,
+   "id": "example-6",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": -6690,
+   "end": -6585,
+   "id": "example-7",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": -6630,
+   "end": -6555,
+   "id": "example-8",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": -6480,
+   "end": -6435,
+   "id": "example-9",
+   "activityId": "lunch",
+   "color": "#32808a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": -6255,
+   "end": -6180,
+   "id": "example-10",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": -5205,
+   "end": -5100,
+   "id": "example-11",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": -5040,
+   "end": -4995,
+   "id": "example-12",
+   "activityId": "lunch",
+   "color": "#32808a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": -4935,
+   "end": -4830,
+   "id": "example-13",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": -4785,
+   "end": -4740,
+   "id": "example-14",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 510,
+   "end": 630,
+   "id": "example-15",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 720,
+   "end": 765,
+   "id": "example-16",
+   "activityId": "lunch",
+   "color": "#32808a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 825,
+   "end": 930,
+   "id": "example-17",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 1005,
+   "end": 1065,
+   "id": "example-18",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 1980,
+   "end": 2100,
+   "id": "example-19",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 2130,
+   "end": 2190,
+   "id": "example-20",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 2235,
+   "end": 2340,
+   "id": "example-21",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 3390,
+   "end": 3495,
+   "id": "example-22",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 3450,
+   "end": 3525,
+   "id": "example-23",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 3600,
+   "end": 3645,
+   "id": "example-24",
+   "activityId": "lunch",
+   "color": "#32808a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 3825,
+   "end": 3900,
+   "id": "example-25",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 4875,
+   "end": 4980,
+   "id": "example-26",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 5040,
+   "end": 5085,
+   "id": "example-27",
+   "activityId": "lunch",
+   "color": "#32808a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 5145,
+   "end": 5250,
+   "id": "example-28",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 5295,
+   "end": 5340,
+   "id": "example-29",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 6285,
+   "end": 6375,
+   "id": "example-30",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 6390,
+   "end": 6450,
+   "id": "example-31",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 6555,
+   "end": 6660,
+   "id": "example-32",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 6720,
+   "end": 6780,
+   "id": "example-33",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 7770,
+   "end": 7830,
+   "id": "example-34",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 7875,
+   "end": 7920,
+   "id": "example-35",
+   "activityId": "errand",
+   "color": "#727b88",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 8040,
+   "end": 8130,
+   "id": "example-36",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 9240,
+   "end": 9330,
+   "id": "example-37",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 9600,
+   "end": 9660,
+   "id": "example-38",
+   "activityId": "planning",
+   "color": "#68733a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 10590,
+   "end": 10710,
+   "id": "example-39",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 10800,
+   "end": 10845,
+   "id": "example-40",
+   "activityId": "lunch",
+   "color": "#32808a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 10905,
+   "end": 11010,
+   "id": "example-41",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 11085,
+   "end": 11145,
+   "id": "example-42",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 12060,
+   "end": 12180,
+   "id": "example-43",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 12210,
+   "end": 12270,
+   "id": "example-44",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 12315,
+   "end": 12420,
+   "id": "example-45",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 13470,
+   "end": 13575,
+   "id": "example-46",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 13530,
+   "end": 13605,
+   "id": "example-47",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 13680,
+   "end": 13725,
+   "id": "example-48",
+   "activityId": "lunch",
+   "color": "#32808a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 13905,
+   "end": 13980,
+   "id": "example-49",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 14955,
+   "end": 15060,
+   "id": "example-50",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 15120,
+   "end": 15165,
+   "id": "example-51",
+   "activityId": "lunch",
+   "color": "#32808a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 15225,
+   "end": 15330,
+   "id": "example-52",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 15375,
+   "end": 15420,
+   "id": "example-53",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 16365,
+   "end": 16455,
+   "id": "example-54",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 16470,
+   "end": 16530,
+   "id": "example-55",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 16635,
+   "end": 16740,
+   "id": "example-56",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 16800,
+   "end": 16860,
+   "id": "example-57",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 17850,
+   "end": 17910,
+   "id": "example-58",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 17955,
+   "end": 18000,
+   "id": "example-59",
+   "activityId": "errand",
+   "color": "#727b88",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 18120,
+   "end": 18210,
+   "id": "example-60",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 19320,
+   "end": 19410,
+   "id": "example-61",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 19680,
+   "end": 19740,
+   "id": "example-62",
+   "activityId": "planning",
+   "color": "#68733a",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 10635,
+   "end": 10740,
+   "id": "example-63",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 10650,
+   "end": 10680,
+   "id": "example-64",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 12080,
+   "end": 12100,
+   "id": "example-65",
+   "activityId": "study",
+   "color": "#347660",
+   "description": "Review notes, then work through the practice problems.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 12085,
+   "end": 12125,
+   "id": "example-66",
+   "activityId": "exercise",
+   "color": "#8a54a2",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 13545,
+   "end": 13565,
+   "id": "example-67",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 13605,
+   "end": 13620,
+   "id": "example-68",
+   "activityId": "errand",
+   "color": "#727b88",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 14970,
+   "end": 14985,
+   "id": "example-69",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 14975,
+   "end": 15025,
+   "id": "example-70",
+   "activityId": "coding",
+   "color": "#385ea1",
+   "description": "Pick one task and leave a note for the next session.",
+   "descriptionOverride": false
+  },
+  {
+   "start": 16385,
+   "end": 16450,
+   "id": "example-71",
+   "activityId": "class",
+   "color": "#b4632e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 16395,
+   "end": 16410,
+   "id": "example-72",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 17865,
+   "end": 17890,
+   "id": "example-73",
+   "activityId": "errand",
+   "color": "#727b88",
+   "description": "",
+   "descriptionOverride": false
+  },
+  {
+   "start": 17250,
+   "end": 17310,
+   "id": "example-74",
+   "activityId": "reading",
+   "color": "#a2496e",
+   "description": "",
+   "descriptionOverride": false
+  }
+ ]
+}

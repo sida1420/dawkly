@@ -1,0 +1,641 @@
+use super::{
+    now,
+    session::{id, Change},
+    timetable::DropPlan,
+    App, Editor, Message, Panel, COLORS,
+};
+use crate::editor::{planning, Field};
+use crate::Preference;
+use chrono::Local;
+use dawkly_core::activity::{BlockChange, DurationScope};
+use dawkly_core::{calendar::DAY, workspace::Block};
+use iced::Task;
+use std::sync::Arc;
+
+impl App {
+    pub fn planning_time(&self) -> String {
+        let time = self.session.data.preferences["planningTime"]
+            .as_str()
+            .unwrap_or("18:00");
+        self.grid
+            .time(dawkly_core::calendar::clock_minutes(time).unwrap_or(18 * 60))
+    }
+    pub fn open_editor(&mut self, panel: Panel, range: Option<(i64, i64)>) -> Task<Message> {
+        if self.grid.color_preview.take().is_some() {
+            self.grid.clear_render_data()
+        }
+        self.error = None;
+        self.grid.hot = None;
+        if self.copy_hover || self.copy_focus {
+            self.copy_focus = false;
+            self.copy_hover = false;
+            self.preview_previous();
+        }
+        self.archive = None;
+        let b = self.grid.first_selected();
+        let mut e = Editor::new(
+            panel,
+            range
+                .or_else(|| b.map(|b| (b.start, b.end)))
+                .unwrap_or_default(),
+        );
+        if matches!(
+            panel,
+            Panel::Details
+                | Panel::Time
+                | Panel::Color
+                | Panel::MenuDescription
+                | Panel::Note
+                | Panel::Alerts
+                | Panel::Repeat
+        ) {
+            if let Some(b) = b {
+                e.fill(b, self.grid.name(b));
+                e.icon = self
+                    .session
+                    .data
+                    .schedule
+                    .activity(&b.activity_id)
+                    .and_then(|a| a.profile.icon.clone())
+                    .or_else(|| b.profile.icon.clone());
+                if panel == Panel::Time {
+                    e.start = self.grid.time(b.start.rem_euclid(DAY));
+                    e.end = self.grid.time(b.end.rem_euclid(DAY));
+                }
+                if panel == Panel::Repeat {
+                    e.set_repeat(b, self.session.data.schedule.repeat_settings(b), &self.grid);
+                }
+            } else if panel != Panel::Details {
+                return Task::none();
+            }
+        }
+        match panel {
+            Panel::Settings => e.planning_time = self.planning_time(),
+            Panel::Export => {
+                e.from_settings = self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|e| e.panel == Panel::Settings);
+                e.start = planning::date(self.grid.week / DAY);
+                e.end = planning::date(self.grid.week / DAY + 6);
+            }
+            Panel::Transfer => {
+                if self.grid.selected.is_empty() {
+                    return Task::none();
+                }
+                e.transfer = Some(crate::editor::transfer::Draft::new(
+                    self.grid
+                        .selected
+                        .iter()
+                        .map(|&i| self.grid.blocks[i].clone())
+                        .collect(),
+                ));
+                if let Some(t) = &mut e.transfer {
+                    t.time = self.grid.time(e.range.0.rem_euclid(DAY))
+                }
+                e.original_week = Some(self.grid.week);
+            }
+            Panel::Import => e.original_week = Some(self.grid.week),
+            _ => {}
+        }
+        if matches!(
+            panel,
+            Panel::Menu
+                | Panel::MenuDescription
+                | Panel::More
+                | Panel::Create
+                | Panel::Emoji
+                | Panel::Details
+                | Panel::Time
+                | Panel::Color
+                | Panel::Alerts
+                | Panel::Repeat
+                | Panel::Transfer
+        ) {
+            e.anchor = if panel == Panel::Create {
+                self.grid.anchor(e.range.0)
+            } else {
+                self.editor
+                    .as_ref()
+                    .and_then(|previous| previous.anchor)
+                    .or_else(|| {
+                        self.grid
+                            .selected
+                            .first()
+                            .and_then(|&i| self.grid.anchor(self.grid.segment_start(i)))
+                    })
+            };
+        }
+        self.editor = Some(e);
+        match panel {
+            Panel::CopyWeek => {
+                self.refresh_copy();
+                Task::none()
+            }
+            Panel::Repeat => {
+                self.refresh_repeat();
+                Task::none()
+            }
+            Panel::Create => {
+                self.preview_choice();
+                iced::widget::operation::focus("activity")
+            }
+            Panel::Details | Panel::Emoji => iced::widget::operation::focus("activity")
+                .chain(iced::widget::operation::select_all("activity")),
+            Panel::MenuDescription => iced::widget::operation::focus("description"),
+            Panel::Note => iced::widget::operation::focus("note"),
+            Panel::Transfer => iced::widget::operation::focus("target-time"),
+            Panel::Time => iced::widget::operation::focus("start"),
+            _ => Task::none(),
+        }
+    }
+    pub fn close_panel(&mut self) {
+        let parent = self.editor.as_mut().and_then(|e| e.analysis.take());
+        self.cancel();
+        self.editor = parent.map(|e| *e);
+    }
+    pub fn cancel(&mut self) {
+        if let Some(week) = self.editor.as_ref().and_then(|e| e.original_week) {
+            self.grid.week = week;
+            self.grid.refresh(&self.session.data.schedule);
+            if let Some(draft) = self.editor.as_ref().and_then(|e| e.transfer.as_ref()) {
+                self.grid.selected = draft
+                    .source_ids()
+                    .filter_map(|id| self.grid.blocks.iter().position(|b| b.id == id))
+                    .collect();
+                self.grid.focus = self.grid.selected.first().copied();
+            }
+        }
+        self.select_after_save.clear();
+        self.import = None;
+        self.grid.corner = None;
+        self.grid.preview(vec![], false);
+        if self.grid.color_preview.take().is_some() {
+            self.grid.clear_render_data()
+        }
+        self.library_query.clear();
+        self.show_archived = false;
+        self.editor = None;
+        self.error = None;
+        self.archive = None;
+        self.last = None;
+    }
+    pub fn field(&mut self, f: Field) {
+        let Some(e) = &mut self.editor else { return };
+        match f {
+            Field::PlanningTime(s) => e.planning_time = s,
+            Field::Slider(key, value) => e.slider = Some((key, value)),
+            Field::EmojiCategory(index) => {
+                e.emoji_category = index;
+                e.emoji_page = 0;
+                if e.icons_open {
+                    e.icon_query.clear()
+                } else {
+                    e.name.clear()
+                }
+            }
+            Field::EmojiPage(delta) => {
+                e.emoji_page = e.emoji_page.saturating_add_signed(delta as isize)
+            }
+            Field::Color(s) => {
+                e.color = s;
+                e.hsv = None;
+            }
+            Field::Hex(s) => e.set_custom(s),
+            Field::Hsv(h, s) => {
+                e.hsv = Some(h);
+                e.color = s;
+            }
+            Field::CustomColor => {
+                e.icons_open = false;
+                if e.hsv.is_some() {
+                    e.hsv = None
+                } else {
+                    e.set_custom(e.color.clone())
+                }
+            }
+            Field::Across(v) => e.across = v,
+            Field::Sound(s) => e.alerts.sound = s,
+            Field::Duration(s) => e.duration = s,
+            Field::ToggleIcons => {
+                e.hsv = None;
+                e.icons_open = !e.icons_open;
+                e.icon_query.clear();
+                e.emoji_page = 0;
+            }
+            Field::IconQuery(query) => {
+                e.icon_query = query;
+                e.emoji_page = 0;
+            }
+            Field::Icon(icon) => {
+                e.icons_open = false;
+                e.icon = (!icon.is_empty()).then_some(icon);
+            }
+            Field::Alert(key, choice) => {
+                let mode = match key {
+                    "before" => &mut e.alerts.before,
+                    "start" => &mut e.alerts.start,
+                    _ => &mut e.alerts.end,
+                };
+                *mode = choice;
+            }
+            Field::CopyDay(i) => e.days[i] = !e.days[i],
+            Field::CopyActivity(id) => {
+                if e.excluded.contains(&id) {
+                    e.excluded.retain(|v| v != &id);
+                } else {
+                    e.excluded.push(id)
+                }
+            }
+            Field::Interval(s) => e.every = s,
+            Field::Until(s) => e.until = s,
+            Field::Day(day) => {
+                if let Some(r) = &mut e.repeat {
+                    if r.weekdays.contains(&day) {
+                        r.weekdays.retain(|d| *d != day);
+                    } else {
+                        r.weekdays.push(day);
+                        r.weekdays.sort_unstable();
+                    }
+                }
+            }
+            Field::Unit(unit) => {
+                if let Some(r) = &mut e.repeat {
+                    r.unit = unit;
+                    if r.weekdays.is_empty() {
+                        r.weekdays
+                            .push((e.range.0.div_euclid(DAY) + 4).rem_euclid(7));
+                    }
+                }
+            }
+        }
+        match e.panel {
+            Panel::Color => {
+                self.grid.color_preview =
+                    crate::editor::color::hex(&e.color).map(|c| (c, e.across));
+                self.grid.clear_render_data();
+            }
+            Panel::CopyWeek => self.refresh_copy(),
+            Panel::Repeat => self.refresh_repeat(),
+            _ => {}
+        }
+    }
+    fn reject(&mut self, error: &str) -> Task<Message> {
+        self.error = Some(error.into());
+        Task::none()
+    }
+    pub fn save_editor(&mut self) -> Task<Message> {
+        let Some(e) = self.editor.as_ref() else {
+            return Task::none();
+        };
+        let description = e.description.text();
+        let color = crate::editor::color::hex(&e.color);
+        if matches!(e.panel, Panel::Color | Panel::Activity) && color.is_none() {
+            return self.reject("Enter a 3- or 6-digit hex color.");
+        }
+        if let Some(draft) = &e.transfer {
+            if self.grid.ghosts.is_empty() {
+                return Task::none();
+            }
+            return self.apply(Message::Drop(DropPlan::Transfer(
+                draft.mode,
+                self.grid.ghosts.clone(),
+            )));
+        }
+        let mut next = self.session.data.clone();
+        let s = &mut next.schedule;
+        let old = self.grid.first_selected().cloned();
+        match e.panel {
+            Panel::Create | Panel::Details => {
+                let name = e.name.trim();
+                if name.is_empty() {
+                    self.error = Some("Enter a title.".into());
+                    return Task::none();
+                }
+                let creating = e.panel == Panel::Create;
+                use crate::editor::Selection;
+                let choice = match &e.choice {
+                    Selection::Saved(id) | Selection::Restore(id) => Some(id.as_str()),
+                    Selection::Create | Selection::Typing | Selection::NewActivity => None,
+                };
+                if name.encode_utf16().count() > 60 || description.encode_utf16().count() > 500 {
+                    self.error = Some(
+                        "Use up to 60 characters for the name and 500 for the description.".into(),
+                    );
+                    return Task::none();
+                }
+                let matching = if matches!(e.choice, Selection::NewActivity) {
+                    let activity = dawkly_core::workspace::Activity {
+                        id: id(),
+                        name: name.into(),
+                        color: old
+                            .as_ref()
+                            .map(|b| b.color.clone())
+                            .unwrap_or_else(|| COLORS[s.activities.len() % COLORS.len()].into()),
+                        profile: Default::default(),
+                    };
+                    if let Err(error) = s.save_activity(activity) {
+                        return self.reject(error);
+                    }
+                    Some(s.activities.len() - 1)
+                } else {
+                    choice.and_then(|key| s.activities.iter().position(|a| a.id == key))
+                };
+                let b = if let Some(index) = matching {
+                    let range = self.draft_range(e, Some(&s.activities[index]));
+                    let a = &mut s.activities[index];
+                    if !creating {
+                        a.profile.icon = e.icon.clone()
+                    }
+                    let mut b =
+                        old.unwrap_or_else(|| Block::for_activity(id(), a, range.0, range.1));
+                    b.change_activity(
+                        a,
+                        (e.written
+                            || matches!(e.choice, Selection::NewActivity)
+                                && !description.is_empty())
+                        .then_some(description),
+                    );
+                    if matches!(e.choice, Selection::Restore(_)) {
+                        a.profile.archived = None;
+                    }
+                    if e.remember && a.profile.removed_from_library != Some(true) {
+                        a.profile.description = b.profile.description.clone();
+                    }
+                    if creating && self.grid.slot.is_none() {
+                        a.profile.last_duration = Some((b.end - b.start) as u32);
+                    }
+                    if creating
+                        || self
+                            .grid
+                            .first_selected()
+                            .is_some_and(|selected| selected.activity_id != b.activity_id)
+                    {
+                        self.session.choice =
+                            Some(dawkly_core::activity::name_key(&s.activities[index].name));
+                        let selected = s.activities.remove(index);
+                        s.activities.insert(0, selected);
+                    }
+                    b
+                } else {
+                    let (start, end) = self.draft_range(e, None);
+                    let mut b = old.unwrap_or_else(|| {
+                        Block::titled(
+                            id(),
+                            name.into(),
+                            COLORS[s.activities.len() % COLORS.len()].into(),
+                            start,
+                            end,
+                        )
+                    });
+                    b.activity_id.clear();
+                    b.profile.title = Some(name.into());
+                    b.profile.icon = e.icon.clone();
+                    if e.written {
+                        b.set_description(description);
+                    }
+                    b
+                };
+                self.select_after_save = vec![b.id.clone()];
+                s.put(b);
+            }
+            Panel::MenuDescription => {
+                if description.encode_utf16().count() > 500 {
+                    return self.reject("Use up to 500 characters for the description.");
+                }
+                if let Some(mut b) = old {
+                    if !e.written
+                        || b.profile.description.as_deref().unwrap_or_default() == description
+                    {
+                        self.cancel();
+                        return Task::none();
+                    }
+                    b.set_description(description);
+                    s.put(b);
+                }
+            }
+            Panel::Note => {
+                if let Some(mut b) = old {
+                    let note = e.note.text().trim().to_owned();
+                    b.profile.note = (!note.is_empty()).then_some(note);
+                    s.put(b);
+                }
+            }
+            Panel::Time => {
+                if let Some(b) = old {
+                    let Some((a, z)) = e.interval() else {
+                        self.error = Some("Enter two different times.".into());
+                        return Task::none();
+                    };
+                    s.resize(
+                        b,
+                        a,
+                        z,
+                        if e.remember {
+                            DurationScope::Default
+                        } else {
+                            DurationScope::Block
+                        },
+                    );
+                }
+            }
+            Panel::Alerts | Panel::Color => {
+                if let Some(b) = old {
+                    let change = if e.panel == Panel::Alerts {
+                        BlockChange::Alerts(e.alerts.clone())
+                    } else {
+                        BlockChange::Color(color.unwrap())
+                    };
+                    s.change_block(&b, change, e.across.then_some(self.grid.week), e.remember);
+                }
+            }
+            Panel::Activity => {
+                let Some(mut a) = e.activity.clone() else {
+                    return Task::none();
+                };
+                a.name = e.name.clone();
+                a.color = color.unwrap();
+                a.profile.icon = e.icon.clone();
+                a.profile.description = (!description.is_empty()).then(|| description.clone());
+                if description.encode_utf16().count() > 500 {
+                    return self.reject("Use up to 500 characters.");
+                }
+                if a.profile.alerts.is_some() || e.alerts != Default::default() {
+                    a.profile.alerts = Some(e.alerts.clone());
+                }
+                a.profile.default_duration = if e.duration.is_empty() {
+                    None
+                } else {
+                    let Ok(d) = e.duration.parse() else {
+                        return self.reject("Enter a duration in minutes.");
+                    };
+                    Some(d)
+                };
+                if let Err(msg) = s.save_activity(a) {
+                    return self.reject(msg);
+                }
+            }
+            Panel::Repeat => {
+                let Some(plan) = self.repeat_plan(e) else {
+                    return self.reject("No future occurrences.");
+                };
+                s.save_repeat(plan, id);
+            }
+            Panel::Import => {
+                let Some(plan) = &self.import else {
+                    return Task::none();
+                };
+                next.schedule = plan.schedule.clone();
+            }
+            Panel::Export => {
+                let (Some(a), Some(b)) = (planning::day(&e.start), planning::day(&e.end)) else {
+                    return self.reject("Use YYYY-MM-DD dates.");
+                };
+                if a > b {
+                    return self.reject("End date must follow the start date.");
+                }
+                return self.pick_file(crate::files::FileAction::Export(a, b, e.remember));
+            }
+            Panel::Settings => {
+                let Some(t) =
+                    dawkly_core::calendar::clock_minutes(&e.planning_time).filter(|&t| t < DAY)
+                else {
+                    return self.reject("Enter a valid time.");
+                };
+                return self.apply(Message::Preference(Preference::Set(
+                    "planningTime",
+                    crate::timetable::clock(t).into(),
+                )));
+            }
+            Panel::Reset => return self.apply(Message::Preference(Preference::Reset)),
+            Panel::CopyWeek => s.blocks.extend(self.grid.ghosts.clone()),
+            Panel::Restore => {
+                let Some((_, archive)) = self.archive.take() else {
+                    return Task::none();
+                };
+                let store = self.session.store.clone();
+                self.session.pending = true;
+                return Task::perform(
+                    tokio::task::spawn_blocking(move || {
+                        archive
+                            .restore(&mut store.lock().unwrap())
+                            .map(|r| Arc::new(r.workspace))
+                            .map_err(|e| e.to_string())
+                    }),
+                    |res| {
+                        Message::Saved(Change::Restore, res.unwrap_or_else(|e| Err(e.to_string())))
+                    },
+                );
+            }
+            _ => return Task::none(),
+        }
+        self.session.commit(
+            next,
+            if e.panel == Panel::Activity {
+                Change::Library
+            } else {
+                Change::Edit
+            },
+        )
+    }
+    pub fn apply(&mut self, msg: Message) -> Task<Message> {
+        let mut next = self.session.data.clone();
+        let s = &mut next.schedule;
+        let first = self.grid.first_selected().cloned();
+        let mut change = Change::Edit;
+        match msg {
+            Message::QuickCopy => {
+                let blocks = self.previous_week_blocks();
+                if blocks.is_empty() {
+                    self.grid.preview(vec![], false);
+                    return Task::none();
+                }
+                s.blocks.extend(blocks);
+            }
+            Message::Delete => {
+                for &i in &self.grid.selected {
+                    s.remove_block(&self.grid.blocks[i]);
+                }
+            }
+            Message::Paste => {
+                let (Some(block), Some(slot)) = (&self.clipboard, self.grid.slot) else {
+                    return Task::none();
+                };
+                if !block.standalone() && !s.activities.iter().any(|a| a.id == block.activity_id) {
+                    self.clipboard = None;
+                    return self.reject("The copied activity is no longer available.");
+                }
+                let copy = block.independent_copy(id()).shifted(slot - block.start);
+                self.select_after_save = vec![copy.id.clone()];
+                s.blocks.push(copy);
+            }
+            Message::Duplicate => {
+                for &i in &self.grid.selected {
+                    let b = &self.grid.blocks[i];
+                    let copy = b.independent_copy(id());
+                    self.select_after_save.push(copy.id.clone());
+                    s.blocks.push(copy);
+                }
+            }
+            Message::Library(key, remove) => {
+                change = Change::Library;
+                if remove {
+                    s.remove_saved_activity(&key);
+                } else if let Some(a) = s.activities.iter_mut().find(|a| a.id == key) {
+                    a.profile.archived = if a.profile.archived == Some(true) {
+                        None
+                    } else {
+                        Some(true)
+                    };
+                }
+            }
+            Message::React(value) => {
+                use unicode_segmentation::UnicodeSegmentation;
+                let value = value.trim();
+                if value.graphemes(true).count() != 1 {
+                    return self.reject("Choose one emoji.");
+                }
+                if let Some(b) = first {
+                    if let Err(error) = s.react(b, value, Local::now().timestamp_millis()) {
+                        return self.reject(error);
+                    }
+                }
+            }
+            Message::BreakRepeat(series) => s.break_repeat(&series, now()),
+            Message::Drop(DropPlan::Transfer(op, blocks)) => {
+                let n = crate::timetable::transfer_selection(op, blocks.len());
+                for (index, mut b) in blocks.into_iter().enumerate() {
+                    if op == dawkly_core::calendar::Transfer::Copy {
+                        b.id = id();
+                    }
+                    if index < n {
+                        self.select_after_save.push(b.id.clone())
+                    }
+                    s.put(b);
+                }
+            }
+            Message::Drop(DropPlan::Resize(i, start, end)) => {
+                self.select_after_save = vec![self.grid.blocks[i].id.clone()];
+                s.resize(self.grid.blocks[i].clone(), start, end, DurationScope::Last);
+            }
+            Message::Preference(value) => {
+                value.apply(&mut next.preferences);
+                if next.preferences == self.session.data.preferences {
+                    if self
+                        .editor
+                        .as_ref()
+                        .is_some_and(|e| e.panel == Panel::Reset)
+                    {
+                        self.grid.viewport = Default::default();
+                        return self.open_editor(Panel::Settings, None);
+                    }
+                    self.error = None;
+                    return Task::none();
+                }
+                change = Change::Preferences;
+            }
+            _ => return Task::none(),
+        }
+        self.session.commit(next, change)
+    }
+}
