@@ -1,0 +1,2315 @@
+{
+  "examples": [
+    {
+      "seed": 0,
+      "schedule": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      },
+      "block": {
+        "id": "b",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29945340,
+        "end": 29945400,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "note": "📖",
+        "reaction": "👍"
+      },
+      "settings": {
+        "unit": "days",
+        "interval": 2,
+        "weekdays": [
+          2
+        ],
+        "minute": 1410,
+        "duration": 60,
+        "untilDay": 20797
+      },
+      "now": 29943900,
+      "analyzed": false,
+      "starts": [
+        29946210,
+        29949090
+      ],
+      "result": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29946210,
+            "end": 29946270,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-1",
+            "originalDay": 20795,
+            "originalStart": 29946210,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ],
+        "series": [
+          {
+            "id": "id-1",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "days",
+                "interval": 2,
+                "weekdays": [],
+                "minute": 1410,
+                "duration": 60,
+                "untilDay": 20797,
+                "anchorDay": 20795,
+                "fromDay": 20795
+              }
+            ],
+            "deletedDays": []
+          }
+        ]
+      }
+    },
+    {
+      "seed": 1,
+      "schedule": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      },
+      "block": {
+        "id": "b",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29945340,
+        "end": 29945400,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "note": "📖",
+        "reaction": "👍"
+      },
+      "settings": {
+        "unit": "days",
+        "interval": 1,
+        "weekdays": [
+          2
+        ],
+        "minute": 600,
+        "duration": 60
+      },
+      "now": 29948220,
+      "analyzed": false,
+      "starts": [
+        29948280,
+        29949720,
+        29951160
+      ],
+      "result": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ],
+        "series": [
+          {
+            "id": "id-2",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "days",
+                "interval": 1,
+                "weekdays": [],
+                "minute": 600,
+                "duration": 60,
+                "anchorDay": 20795,
+                "fromDay": 20797
+              }
+            ],
+            "deletedDays": []
+          }
+        ]
+      }
+    },
+    {
+      "seed": 2,
+      "schedule": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      },
+      "block": {
+        "id": "b",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29945340,
+        "end": 29945400,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "note": "📖",
+        "reaction": "👍"
+      },
+      "settings": {
+        "unit": "weeks",
+        "interval": 1,
+        "weekdays": [
+          2
+        ],
+        "minute": 480,
+        "duration": 60
+      },
+      "now": 29945280,
+      "analyzed": false,
+      "starts": [
+        29955360,
+        29965440,
+        29975520
+      ],
+      "result": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ],
+        "series": [
+          {
+            "id": "id-3",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 480,
+                "duration": 60,
+                "anchorDay": 20795,
+                "fromDay": 20796
+              }
+            ],
+            "deletedDays": []
+          }
+        ]
+      }
+    },
+    {
+      "seed": 3,
+      "schedule": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      },
+      "block": {
+        "id": "b",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29945340,
+        "end": 29945400,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "note": "📖",
+        "reaction": "👍"
+      },
+      "settings": {
+        "unit": "weeks",
+        "interval": 1,
+        "weekdays": [
+          3
+        ],
+        "minute": 540,
+        "duration": 60
+      },
+      "now": 29943900,
+      "analyzed": false,
+      "starts": [
+        29946780,
+        29956860,
+        29966940
+      ],
+      "result": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ],
+        "series": [
+          {
+            "id": "id-4",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  3
+                ],
+                "minute": 540,
+                "duration": 60,
+                "anchorDay": 20795,
+                "fromDay": 20795
+              }
+            ],
+            "deletedDays": []
+          }
+        ]
+      }
+    },
+    {
+      "seed": 4,
+      "schedule": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      },
+      "block": {
+        "id": "b",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29945340,
+        "end": 29945400,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "note": "📖",
+        "reaction": "👍"
+      },
+      "settings": {
+        "unit": "weeks",
+        "interval": 0,
+        "weekdays": [
+          2
+        ],
+        "minute": 540,
+        "duration": 60
+      },
+      "now": 29943900,
+      "analyzed": false,
+      "starts": [],
+      "result": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      }
+    },
+    {
+      "seed": 4,
+      "schedule": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      },
+      "block": {
+        "id": "b",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29945340,
+        "end": 29945400,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "note": "📖",
+        "reaction": "👍"
+      },
+      "settings": {
+        "unit": "weeks",
+        "interval": 1,
+        "weekdays": [
+          2
+        ],
+        "minute": 540,
+        "duration": 60
+      },
+      "now": 29943900,
+      "analyzed": true,
+      "starts": [
+        29955420,
+        29965500,
+        29975580
+      ],
+      "result": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ],
+        "series": [
+          {
+            "id": "id-5",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 540,
+                "duration": 60,
+                "anchorDay": 20795,
+                "fromDay": 20796
+              }
+            ],
+            "deletedDays": []
+          }
+        ]
+      }
+    },
+    {
+      "seed": 5,
+      "schedule": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      },
+      "block": {
+        "id": "b",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29945340,
+        "end": 29945400,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "note": "📖",
+        "reaction": "👍"
+      },
+      "settings": {
+        "unit": "weeks",
+        "interval": 1,
+        "weekdays": [
+          2
+        ],
+        "minute": 540,
+        "duration": 60
+      },
+      "now": 29943900,
+      "analyzed": false,
+      "starts": [
+        29945340,
+        29955420,
+        29965500
+      ],
+      "result": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20795,
+            "originalStart": 29945340,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ],
+        "series": [
+          {
+            "id": "id-6",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 540,
+                "duration": 60,
+                "anchorDay": 20795,
+                "fromDay": 20795
+              }
+            ],
+            "deletedDays": []
+          }
+        ]
+      }
+    },
+    {
+      "seed": 6,
+      "schedule": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20795,
+            "originalStart": 29945340,
+            "note": "📖",
+            "reaction": "👍"
+          },
+          {
+            "id": "repeat:id-6:20802",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29956860,
+            "end": 29956920,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20802,
+            "originalStart": 29955420
+          },
+          {
+            "id": "repeat:id-6:20809",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29965500,
+            "end": 29965560,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20809,
+            "originalStart": 29965500,
+            "note": "keep"
+          },
+          {
+            "id": "repeat:id-6:20816",
+            "activityId": "a",
+            "color": "#334455",
+            "start": 29975580,
+            "end": 29975640,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20816,
+            "originalStart": 29975580
+          }
+        ],
+        "series": [
+          {
+            "id": "id-6",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 540,
+                "duration": 60,
+                "anchorDay": 20795,
+                "fromDay": 20795
+              }
+            ],
+            "deletedDays": [
+              20823
+            ]
+          }
+        ]
+      },
+      "block": {
+        "id": "repeat:id-6:20802",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29956860,
+        "end": 29956920,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "seriesId": "id-6",
+        "originalDay": 20802,
+        "originalStart": 29955420
+      },
+      "settings": {
+        "unit": "weeks",
+        "interval": 2,
+        "weekdays": [
+          2
+        ],
+        "minute": 600,
+        "duration": 60
+      },
+      "now": 29948220,
+      "analyzed": false,
+      "starts": [
+        29956860,
+        29975640,
+        29995800
+      ],
+      "result": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20795,
+            "originalStart": 29945340,
+            "note": "📖",
+            "reaction": "👍"
+          },
+          {
+            "id": "repeat:id-6:20802",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29956860,
+            "end": 29956920,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20802,
+            "originalStart": 29955480
+          },
+          {
+            "id": "id-7",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29965500,
+            "end": 29965560,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "keep"
+          },
+          {
+            "id": "repeat:id-6:20816",
+            "activityId": "a",
+            "color": "#334455",
+            "start": 29975640,
+            "end": 29975700,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20816,
+            "originalStart": 29975640
+          }
+        ],
+        "series": [
+          {
+            "id": "id-6",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 540,
+                "duration": 60,
+                "untilDay": 20801,
+                "anchorDay": 20795,
+                "fromDay": 20795
+              },
+              {
+                "unit": "weeks",
+                "interval": 2,
+                "weekdays": [
+                  2
+                ],
+                "minute": 600,
+                "duration": 60,
+                "anchorDay": 20802,
+                "fromDay": 20802
+              }
+            ],
+            "deletedDays": []
+          }
+        ]
+      }
+    },
+    {
+      "seed": 7,
+      "schedule": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20795,
+            "originalStart": 29945340,
+            "note": "📖",
+            "reaction": "👍"
+          },
+          {
+            "id": "repeat:id-6:20802",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29956860,
+            "end": 29956920,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20802,
+            "originalStart": 29955480
+          },
+          {
+            "id": "id-7",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29965500,
+            "end": 29965560,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "keep"
+          },
+          {
+            "id": "repeat:id-6:20816",
+            "activityId": "a",
+            "color": "#334455",
+            "start": 29975640,
+            "end": 29975700,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20816,
+            "originalStart": 29975640
+          }
+        ],
+        "series": [
+          {
+            "id": "id-6",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 540,
+                "duration": 60,
+                "untilDay": 20801,
+                "anchorDay": 20795,
+                "fromDay": 20795
+              },
+              {
+                "unit": "weeks",
+                "interval": 2,
+                "weekdays": [
+                  2
+                ],
+                "minute": 600,
+                "duration": 60,
+                "anchorDay": 20802,
+                "fromDay": 20802
+              }
+            ],
+            "deletedDays": []
+          }
+        ]
+      },
+      "block": {
+        "id": "repeat:id-6:20802",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29956860,
+        "end": 29956920,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "seriesId": "id-6",
+        "originalDay": 20802,
+        "originalStart": 29955480
+      },
+      "settings": {
+        "unit": "weeks",
+        "interval": 1,
+        "weekdays": [
+          2
+        ],
+        "minute": 600,
+        "duration": 60
+      },
+      "now": 29948220,
+      "analyzed": false,
+      "starts": [
+        29956860,
+        29965560,
+        29975640
+      ],
+      "result": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20795,
+            "originalStart": 29945340,
+            "note": "📖",
+            "reaction": "👍"
+          },
+          {
+            "id": "repeat:id-6:20802",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29956860,
+            "end": 29956920,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20802,
+            "originalStart": 29955480
+          },
+          {
+            "id": "id-7",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29965500,
+            "end": 29965560,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "keep"
+          },
+          {
+            "id": "repeat:id-6:20816",
+            "activityId": "a",
+            "color": "#334455",
+            "start": 29975640,
+            "end": 29975700,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20816,
+            "originalStart": 29975640
+          }
+        ],
+        "series": [
+          {
+            "id": "id-6",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 540,
+                "duration": 60,
+                "untilDay": 20801,
+                "anchorDay": 20795,
+                "fromDay": 20795
+              },
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 600,
+                "duration": 60,
+                "anchorDay": 20802,
+                "fromDay": 20802
+              }
+            ],
+            "deletedDays": []
+          }
+        ]
+      }
+    },
+    {
+      "seed": 7,
+      "schedule": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20795,
+            "originalStart": 29945340,
+            "note": "📖",
+            "reaction": "👍"
+          },
+          {
+            "id": "repeat:id-6:20802",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29956860,
+            "end": 29956920,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20802,
+            "originalStart": 29955420
+          },
+          {
+            "id": "repeat:id-6:20809",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29965500,
+            "end": 29965560,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20809,
+            "originalStart": 29965500,
+            "note": "keep"
+          },
+          {
+            "id": "repeat:id-6:20816",
+            "activityId": "a",
+            "color": "#334455",
+            "start": 29975580,
+            "end": 29975640,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20816,
+            "originalStart": 29975580
+          }
+        ],
+        "series": [
+          {
+            "id": "id-6",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 540,
+                "duration": 60,
+                "anchorDay": 20795,
+                "fromDay": 20795
+              }
+            ],
+            "deletedDays": [
+              20823
+            ]
+          }
+        ]
+      },
+      "block": {
+        "id": "repeat:id-6:20802",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29956860,
+        "end": 29956920,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "seriesId": "id-6",
+        "originalDay": 20802,
+        "originalStart": 29955420
+      },
+      "settings": {
+        "unit": "weeks",
+        "interval": 1,
+        "weekdays": [
+          2
+        ],
+        "minute": 600,
+        "duration": 40
+      },
+      "now": 29955432,
+      "analyzed": false,
+      "starts": [
+        29965560,
+        29975640,
+        29995800
+      ],
+      "result": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20795,
+            "originalStart": 29945340,
+            "note": "📖",
+            "reaction": "👍"
+          },
+          {
+            "id": "repeat:id-6:20802",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29956860,
+            "end": 29956920,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20802,
+            "originalStart": 29955420
+          },
+          {
+            "id": "repeat:id-6:20809",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29965560,
+            "end": 29965600,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20809,
+            "originalStart": 29965560,
+            "note": "keep"
+          },
+          {
+            "id": "repeat:id-6:20816",
+            "activityId": "a",
+            "color": "#334455",
+            "start": 29975640,
+            "end": 29975680,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "seriesId": "id-6",
+            "originalDay": 20816,
+            "originalStart": 29975640
+          }
+        ],
+        "series": [
+          {
+            "id": "id-6",
+            "firstDay": 1,
+            "template": {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true
+            },
+            "periods": [
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 540,
+                "duration": 60,
+                "untilDay": 20802,
+                "anchorDay": 20795,
+                "fromDay": 20795
+              },
+              {
+                "unit": "weeks",
+                "interval": 1,
+                "weekdays": [
+                  2
+                ],
+                "minute": 600,
+                "duration": 40,
+                "anchorDay": 20795,
+                "fromDay": 20803
+              }
+            ],
+            "deletedDays": [
+              20823
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "observed": [
+    {
+      "data": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          },
+          {
+            "id": "next",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29946780,
+            "end": 29946840,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      },
+      "now": 29946860,
+      "suggestions": [
+        {
+          "kind": "repeat",
+          "activityId": "a",
+          "evidence": [
+            {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true,
+              "note": "📖",
+              "reaction": "👍"
+            },
+            {
+              "id": "next",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29946780,
+              "end": 29946840,
+              "description": "Novel",
+              "descriptionOverride": true,
+              "note": "📖",
+              "reaction": "👍"
+            }
+          ],
+          "days": 1
+        }
+      ]
+    },
+    {
+      "data": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          },
+          {
+            "id": "next",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29948220,
+            "end": 29948280,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      },
+      "now": 29948300,
+      "suggestions": [
+        {
+          "kind": "repeat",
+          "activityId": "a",
+          "evidence": [
+            {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true,
+              "note": "📖",
+              "reaction": "👍"
+            },
+            {
+              "id": "next",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29948220,
+              "end": 29948280,
+              "description": "Novel",
+              "descriptionOverride": true,
+              "note": "📖",
+              "reaction": "👍"
+            }
+          ],
+          "days": 2
+        }
+      ]
+    },
+    {
+      "data": {
+        "activities": [
+          {
+            "id": "a",
+            "name": "Reading",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        ],
+        "blocks": [
+          {
+            "id": "b",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29945340,
+            "end": 29945400,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          },
+          {
+            "id": "next",
+            "activityId": "a",
+            "color": "#645a91",
+            "start": 29955420,
+            "end": 29955480,
+            "description": "Novel",
+            "descriptionOverride": true,
+            "note": "📖",
+            "reaction": "👍"
+          }
+        ]
+      },
+      "now": 29955500,
+      "suggestions": [
+        {
+          "kind": "repeat",
+          "activityId": "a",
+          "evidence": [
+            {
+              "id": "b",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29945340,
+              "end": 29945400,
+              "description": "Novel",
+              "descriptionOverride": true,
+              "note": "📖",
+              "reaction": "👍"
+            },
+            {
+              "id": "next",
+              "activityId": "a",
+              "color": "#645a91",
+              "start": 29955420,
+              "end": 29955480,
+              "description": "Novel",
+              "descriptionOverride": true,
+              "note": "📖",
+              "reaction": "👍"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "library": [
+    {
+      "id": "0",
+      "name": "Study group",
+      "color": "#645a91",
+      "description": "Default"
+    },
+    {
+      "id": "1",
+      "name": "Weekly study",
+      "color": "#645a91",
+      "description": "Default"
+    },
+    {
+      "id": "2",
+      "name": "Studies",
+      "color": "#645a91",
+      "description": "Default"
+    },
+    {
+      "id": "3",
+      "name": "Sturdy",
+      "color": "#645a91",
+      "description": "Default"
+    },
+    {
+      "id": "4",
+      "name": "Study",
+      "color": "#645a91",
+      "description": "Default",
+      "archived": true
+    },
+    {
+      "id": "5",
+      "name": "Deep study session",
+      "color": "#645a91",
+      "description": "Default"
+    },
+    {
+      "id": "6",
+      "name": "Read",
+      "color": "#645a91",
+      "description": "Default"
+    },
+    {
+      "id": "7",
+      "name": "Lunch",
+      "color": "#645a91",
+      "description": "Default"
+    },
+    {
+      "id": "8",
+      "name": "Ｌａｂ",
+      "color": "#645a91",
+      "description": "Default"
+    }
+  ],
+  "searches": [
+    {
+      "query": "",
+      "options": [
+        {
+          "kind": "select",
+          "name": "Study group",
+          "activity": {
+            "id": "0",
+            "name": "Study group",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Weekly study",
+          "activity": {
+            "id": "1",
+            "name": "Weekly study",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Studies",
+          "activity": {
+            "id": "2",
+            "name": "Studies",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Sturdy",
+          "activity": {
+            "id": "3",
+            "name": "Sturdy",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Deep study session",
+          "activity": {
+            "id": "5",
+            "name": "Deep study session",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Read",
+          "activity": {
+            "id": "6",
+            "name": "Read",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Lunch",
+          "activity": {
+            "id": "7",
+            "name": "Lunch",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Ｌａｂ",
+          "activity": {
+            "id": "8",
+            "name": "Ｌａｂ",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        }
+      ],
+      "defaultIndex": -1
+    },
+    {
+      "query": "stud",
+      "options": [
+        {
+          "kind": "select",
+          "name": "Study group",
+          "activity": {
+            "id": "0",
+            "name": "Study group",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Studies",
+          "activity": {
+            "id": "2",
+            "name": "Studies",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Weekly study",
+          "activity": {
+            "id": "1",
+            "name": "Weekly study",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Deep study session",
+          "activity": {
+            "id": "5",
+            "name": "Deep study session",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "create",
+          "name": "stud"
+        }
+      ],
+      "defaultIndex": -1
+    },
+    {
+      "query": "study",
+      "options": [
+        {
+          "kind": "restore",
+          "name": "Study",
+          "activity": {
+            "id": "4",
+            "name": "Study",
+            "color": "#645a91",
+            "description": "Default",
+            "archived": true
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Study group",
+          "activity": {
+            "id": "0",
+            "name": "Study group",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Weekly study",
+          "activity": {
+            "id": "1",
+            "name": "Weekly study",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Deep study session",
+          "activity": {
+            "id": "5",
+            "name": "Deep study session",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Sturdy",
+          "activity": {
+            "id": "3",
+            "name": "Sturdy",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        }
+      ],
+      "defaultIndex": -1
+    },
+    {
+      "query": "stduy",
+      "options": [
+        {
+          "kind": "select",
+          "name": "Study group",
+          "activity": {
+            "id": "0",
+            "name": "Study group",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Weekly study",
+          "activity": {
+            "id": "1",
+            "name": "Weekly study",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Deep study session",
+          "activity": {
+            "id": "5",
+            "name": "Deep study session",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "create",
+          "name": "stduy"
+        }
+      ],
+      "defaultIndex": -1
+    },
+    {
+      "query": "ＬＡＢ",
+      "options": [
+        {
+          "kind": "select",
+          "name": "Ｌａｂ",
+          "activity": {
+            "id": "8",
+            "name": "Ｌａｂ",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        }
+      ],
+      "defaultIndex": 0
+    },
+    {
+      "query": "ead",
+      "options": [
+        {
+          "kind": "select",
+          "name": "Read",
+          "activity": {
+            "id": "6",
+            "name": "Read",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "create",
+          "name": "ead"
+        }
+      ],
+      "defaultIndex": -1
+    },
+    {
+      "query": "Stu",
+      "options": [
+        {
+          "kind": "select",
+          "name": "Study group",
+          "activity": {
+            "id": "0",
+            "name": "Study group",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Studies",
+          "activity": {
+            "id": "2",
+            "name": "Studies",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Sturdy",
+          "activity": {
+            "id": "3",
+            "name": "Sturdy",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Weekly study",
+          "activity": {
+            "id": "1",
+            "name": "Weekly study",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "select",
+          "name": "Deep study session",
+          "activity": {
+            "id": "5",
+            "name": "Deep study session",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "create",
+          "name": "Stu"
+        }
+      ],
+      "defaultIndex": -1
+    },
+    {
+      "query": "read",
+      "options": [
+        {
+          "kind": "select",
+          "name": "Read",
+          "activity": {
+            "id": "6",
+            "name": "Read",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        }
+      ],
+      "defaultIndex": 0
+    },
+    {
+      "query": "Grou",
+      "options": [
+        {
+          "kind": "select",
+          "name": "Study group",
+          "activity": {
+            "id": "0",
+            "name": "Study group",
+            "color": "#645a91",
+            "description": "Default"
+          }
+        },
+        {
+          "kind": "create",
+          "name": "Grou"
+        }
+      ],
+      "defaultIndex": 0
+    },
+    {
+      "query": "xxx",
+      "options": [
+        {
+          "kind": "create",
+          "name": "xxx"
+        }
+      ],
+      "defaultIndex": 0
+    }
+  ],
+  "range": {
+    "format": "Dawkly range",
+    "version": 1,
+    "from": "2026-12-08",
+    "through": "2027-01-07",
+    "blocks": [
+      {
+        "activity": "Reading",
+        "color": "#645a91",
+        "description": "Novel",
+        "start": "2026-12-08T09:00",
+        "end": "2026-12-08T10:00",
+        "note": "📖"
+      },
+      {
+        "activity": "Reading",
+        "color": "#645a91",
+        "description": "Novel",
+        "start": "2026-12-16T09:00",
+        "end": "2026-12-16T10:00"
+      },
+      {
+        "activity": "Reading",
+        "color": "#645a91",
+        "description": "Novel",
+        "start": "2026-12-22T09:00",
+        "end": "2026-12-22T10:00",
+        "note": "keep"
+      },
+      {
+        "activity": "Reading",
+        "color": "#334455",
+        "description": "Novel",
+        "start": "2026-12-29T09:00",
+        "end": "2026-12-29T10:00"
+      }
+    ]
+  },
+  "imported": {
+    "schedule": {
+      "activities": [
+        {
+          "id": "a",
+          "name": "Reading",
+          "color": "#645a91",
+          "description": "Default"
+        }
+      ],
+      "blocks": [
+        {
+          "id": "b",
+          "activityId": "a",
+          "color": "#645a91",
+          "start": 29945340,
+          "end": 29945400,
+          "description": "Novel",
+          "descriptionOverride": true,
+          "note": "📖",
+          "reaction": "👍"
+        },
+        {
+          "id": "1",
+          "activityId": "a",
+          "start": 29956860,
+          "end": 29956920,
+          "color": "#645a91",
+          "description": "Novel",
+          "descriptionOverride": true
+        },
+        {
+          "id": "2",
+          "activityId": "a",
+          "start": 29965500,
+          "end": 29965560,
+          "color": "#645a91",
+          "description": "Novel",
+          "descriptionOverride": true,
+          "note": "keep"
+        },
+        {
+          "id": "3",
+          "activityId": "a",
+          "start": 29975580,
+          "end": 29975640,
+          "color": "#334455",
+          "description": "Novel",
+          "descriptionOverride": true
+        }
+      ]
+    },
+    "added": 3,
+    "skipped": 1
+  },
+  "copied": {
+    "additions": [
+      {
+        "activityId": "a",
+        "color": "#645a91",
+        "description": "Novel",
+        "descriptionOverride": true,
+        "start": 29966940,
+        "end": 29967000
+      }
+    ],
+    "skipped": 0
+  },
+  "original": {
+    "activities": [
+      {
+        "id": "a",
+        "name": "Reading",
+        "color": "#645a91",
+        "description": "Default"
+      }
+    ],
+    "blocks": [
+      {
+        "id": "b",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29945340,
+        "end": 29945400,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "note": "📖",
+        "reaction": "👍"
+      }
+    ]
+  },
+  "overrides": {
+    "activities": [
+      {
+        "id": "a",
+        "name": "Reading",
+        "color": "#645a91",
+        "description": "Default"
+      }
+    ],
+    "blocks": [
+      {
+        "id": "b",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29945340,
+        "end": 29945400,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "seriesId": "id-6",
+        "originalDay": 20795,
+        "originalStart": 29945340,
+        "note": "📖",
+        "reaction": "👍"
+      },
+      {
+        "id": "repeat:id-6:20802",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29956860,
+        "end": 29956920,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "seriesId": "id-6",
+        "originalDay": 20802,
+        "originalStart": 29955420
+      },
+      {
+        "id": "repeat:id-6:20809",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29965500,
+        "end": 29965560,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "seriesId": "id-6",
+        "originalDay": 20809,
+        "originalStart": 29965500,
+        "note": "keep"
+      },
+      {
+        "id": "repeat:id-6:20816",
+        "activityId": "a",
+        "color": "#334455",
+        "start": 29975580,
+        "end": 29975640,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "seriesId": "id-6",
+        "originalDay": 20816,
+        "originalStart": 29975580
+      }
+    ],
+    "series": [
+      {
+        "id": "id-6",
+        "firstDay": 1,
+        "template": {
+          "id": "b",
+          "activityId": "a",
+          "color": "#645a91",
+          "start": 29945340,
+          "end": 29945400,
+          "description": "Novel",
+          "descriptionOverride": true
+        },
+        "periods": [
+          {
+            "unit": "weeks",
+            "interval": 1,
+            "weekdays": [
+              2
+            ],
+            "minute": 540,
+            "duration": 60,
+            "anchorDay": 20795,
+            "fromDay": 20795
+          }
+        ],
+        "deletedDays": [
+          20823
+        ]
+      }
+    ]
+  },
+  "day": 20795,
+  "broken": {
+    "activities": [
+      {
+        "id": "a",
+        "name": "Reading",
+        "color": "#645a91",
+        "description": "Default"
+      }
+    ],
+    "blocks": [
+      {
+        "id": "b",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29945340,
+        "end": 29945400,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "note": "📖",
+        "reaction": "👍"
+      },
+      {
+        "id": "repeat:id-6:20802",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29956860,
+        "end": 29956920,
+        "description": "Novel",
+        "descriptionOverride": true
+      },
+      {
+        "id": "repeat:id-6:20809",
+        "activityId": "a",
+        "color": "#645a91",
+        "start": 29965500,
+        "end": 29965560,
+        "description": "Novel",
+        "descriptionOverride": true,
+        "note": "keep"
+      },
+      {
+        "id": "repeat:id-6:20816",
+        "activityId": "a",
+        "color": "#334455",
+        "start": 29975580,
+        "end": 29975640,
+        "description": "Novel",
+        "descriptionOverride": true
+      }
+    ],
+    "series": []
+  },
+  "breakAt": 29955420
+}

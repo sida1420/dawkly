@@ -1,0 +1,12 @@
+Twemoji Country Flags
+
+The country flag artwork comes from Twemoji by Twitter and other contributors.
+https://github.com/twitter/twemoji
+
+Licensed under Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+
+Dawkly uses the Twemoji Mozilla country flag subset distributed by TalkJS in
+country-flag-emoji-polyfill. The WOFF2 container was unpacked with DirectWrite
+for native text rendering. The artwork is unchanged.
+https://github.com/talkjs/country-flag-emoji-polyfill
