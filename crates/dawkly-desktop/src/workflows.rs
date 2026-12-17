@@ -1513,3 +1513,33 @@ fn more_actions_hover_cancels_stale_transitions_and_preserves_parent() {
         assert!(a.editor.is_none());
     });
 }
+
+#[test]
+fn menu_keyboard_reaches_bare_links_after_the_preview_cutoff() {
+    with_app(|a| {
+        a.session.data.preferences["descriptionDisplay"] = serde_json::json!("menu");
+        a.grid.blocks[0].profile.description =
+            Some("one.com\n2\n3\n4\n5\nwww.example.org/x".into());
+        send(a, Message::Context(0));
+        for expected in ["https://one.com/", "https://www.example.org/x"] {
+            send(a, key(Named::Tab));
+            let i = a.editor.as_ref().unwrap().menu_focus.unwrap();
+            assert!(
+                matches!(&a.menu_targets(Panel::Menu)[i].2, Message::Link(url) if url.as_str()==expected)
+            );
+        }
+        send(a, key(Named::ArrowDown));
+        assert!(matches!(
+            a.menu_targets(Panel::Menu)[2].2,
+            Message::Panel(Panel::Details)
+        ));
+        a.session.data.preferences["descriptionDisplay"] = serde_json::json!("none");
+        assert!(matches!(
+            a.menu_targets(Panel::Menu)[0].2,
+            Message::Panel(Panel::Details)
+        ));
+        assert!(
+            matches!(a.block_shortcut("l"),Some(Message::Link(url)) if url.as_str()=="https://one.com/")
+        );
+    });
+}

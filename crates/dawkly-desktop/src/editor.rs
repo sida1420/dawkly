@@ -293,39 +293,55 @@ const MENU_HEIGHT: f32 = 5. * MENU_LINE_HEIGHT;
 const MENU_LINE: iced::widget::text::LineHeight =
     iced::widget::text::LineHeight::Absolute(iced::Pixels(MENU_LINE_HEIGHT));
 const MENU_PAD: [u16; 2] = [6, 8];
-fn menu_links<'a>(desc: &str, preview: &'a str) -> Element<'a, Message> {
+pub(crate) fn plain_text<'a>(
+    value: impl iced::widget::text::IntoFragment<'a>,
+    size: u32,
+    line: iced::widget::text::LineHeight,
+) -> iced::widget::Text<'a> {
+    text(value)
+        .size(size)
+        .line_height(line)
+        .shaping(iced::widget::text::Shaping::Advanced)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+}
+
+pub(crate) fn linked_text<'a>(
+    desc: &'a str,
+    focus: Option<usize>,
+    accent: Color,
+    size: u32,
+    line: iced::widget::text::LineHeight,
+) -> Option<Element<'a, Message>> {
     use iced::widget::{rich_text, span};
-    // Parse the original text. The ellipsis must never become part of a URL.
-    let limit = if preview == desc {
-        preview.len()
-    } else {
-        preview.trim_end_matches('…').len()
-    };
     let mut spans = Vec::new();
     let mut cursor = 0;
-    for (range, url) in crate::platform::links::ranges(desc) {
-        if range.start >= limit {
-            break;
-        }
+    for (i, (range, url)) in crate::platform::links::ranges(desc).enumerate() {
         if range.start > cursor {
-            spans.push(span(&preview[cursor..range.start]));
+            spans.push(span(&desc[cursor..range.start]));
         }
-        cursor = range.end.min(limit);
+        cursor = range.end;
         spans.push(
-            span(&preview[range.start..cursor])
+            span(&desc[range])
                 .link(url)
-                .underline(true),
+                .underline(true)
+                .color(accent)
+                .background_maybe((focus == Some(i)).then_some(accent.scale_alpha(0.22))),
         );
     }
-    if cursor < preview.len() {
-        spans.push(span(&preview[cursor..]));
+    if spans.is_empty() {
+        return None;
     }
-    rich_text(spans)
-        .size(13)
-        .line_height(MENU_LINE)
-        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-        .on_link_click(Message::Link)
-        .into()
+    if cursor < desc.len() {
+        spans.push(span(&desc[cursor..]));
+    }
+    Some(
+        rich_text(spans)
+            .size(size)
+            .line_height(line)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+            .on_link_click(Message::Link)
+            .into(),
+    )
 }
 fn menu_preview(desc: &str) -> String {
     use iced_core::text::{Paragraph as _, Shaping, Text, Wrapping};
@@ -367,7 +383,7 @@ fn menu_preview_wraps_and_truncates_long_links() {
 impl App {
     pub fn first_link(&self) -> Option<url::Url> {
         let b = self.grid.first_selected()?;
-        crate::platform::links::links(b.profile.description.as_deref()?).next()
+        crate::platform::links::first(b)
     }
     fn block_command(&self, key: &str) -> Option<Message> {
         let single = self.grid.selected.len() == 1;
@@ -394,13 +410,41 @@ impl App {
             .find(|(_, _, hint)| hint.eq_ignore_ascii_case(shortcut))?;
         self.block_command(key)
     }
+    fn menu_description(&self, panel: Panel) -> Option<&str> {
+        if panel != Panel::Menu
+            || self.grid.selected.len() != 1
+            || self.session.data.preferences["descriptionDisplay"] != "menu"
+        {
+            return None;
+        }
+        self.grid
+            .first_selected()?
+            .profile
+            .description
+            .as_deref()
+            .filter(|s| !s.is_empty())
+    }
+    fn menu_urls(&self, panel: Panel) -> impl Iterator<Item = url::Url> + '_ {
+        self.menu_description(panel)
+            .into_iter()
+            .flat_map(crate::platform::links::links)
+    }
+    pub fn menu_targets(&self, panel: Panel) -> Vec<(&'static str, &'static str, Message)> {
+        self.menu_urls(panel)
+            .map(|url| ("Description link", "", Message::Link(url)))
+            .chain(self.commands(panel))
+            .collect()
+    }
     fn menu_buttons<'a>(
         &'a self,
         e: &Editor,
         panel: Panel,
     ) -> impl Iterator<Item = Element<'a, Message>> {
         let expanded = e.panel == Panel::More;
-        let focus = e.menu_focus.filter(|_| e.panel == panel);
+        let focus = e
+            .menu_focus
+            .filter(|_| e.panel == panel)
+            .and_then(|i| i.checked_sub(self.menu_urls(panel).count()));
         self.commands(panel)
             .into_iter()
             .enumerate()
@@ -555,7 +599,7 @@ impl App {
                     ("Tray Enter / Space", "Activate highlighted action"),
                     ("E / T / C / N", "Block, time, color, alerts"),
                     ("R / M / D", "Repeat, move, duplicate"),
-                    ("L", "Open first link"),
+                    ("L / Ctrl+click", "Open first link"),
                     ("G / ← / →", "Choose reaction"),
                     ("Space / Enter", "Apply or remove reaction"),
                 ];
@@ -647,17 +691,27 @@ impl App {
                 if single && data.preferences["descriptionDisplay"] == "menu" {
                     if e.panel == Panel::MenuDescription {
                         body = body.push(e.description_input("Description"));
-                    } else if let Some(desc) = first
-                        .and_then(|b| b.profile.description.as_deref())
-                        .filter(|s| !s.is_empty())
-                    {
-                        let display = container(menu_links(
+                    } else if let Some(desc) = self.menu_description(Panel::Menu) {
+                        // The outer menu scrolls. Never cut off a URL or hide later links.
+                        let content = linked_text(
                             desc,
-                            e.preview.get_or_init(|| menu_preview(desc)),
-                        ))
-                        .padding(MENU_PAD)
-                        .width(Length::Fill)
-                        .clip(true);
+                            e.menu_focus.filter(|_| e.panel == Panel::Menu),
+                            crate::style::colors(self.dark()).accent,
+                            13,
+                            MENU_LINE,
+                        )
+                        .unwrap_or_else(|| {
+                            plain_text(
+                                e.preview.get_or_init(|| menu_preview(desc)).as_str(),
+                                13,
+                                MENU_LINE,
+                            )
+                            .into()
+                        });
+                        let display = container(content)
+                            .padding(MENU_PAD)
+                            .width(Length::Fill)
+                            .clip(true);
                         body = body.push(
                             iced::widget::mouse_area(display)
                                 .on_double_click(Message::Panel(Panel::MenuDescription)),

@@ -1,0 +1,8 @@
+[package]
+name = "dawkly-startup"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+windows-registry = "=0.6.1"

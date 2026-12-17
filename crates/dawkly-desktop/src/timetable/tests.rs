@@ -677,6 +677,60 @@ fn drag_guide_and_clock_repaint_cleanly() {
 }
 
 #[test]
+fn clock_paints_over_activity_icon() {
+    use iced::{Color, Font, Pixels};
+    use iced_core::renderer::Headless;
+    let mut data = Schedule::default();
+    let mut block = Block::titled("id".into(), "Lab".into(), "#555555".into(), 0, 405);
+    block.profile.icon = Some("🧨".into());
+    data.put(block);
+    let mut grid = Grid::new(&data, 0, 24, 15);
+    let size = Size::new(1120., 720.);
+    let theme = crate::style::theme(true);
+    for scale in [1., 1.25, 1.5, 2.] {
+        grid.display_scale = scale;
+        let mut renderer = Renderer::new(Font::default(), Pixels(14.));
+        let mut ui = iced_runtime::UserInterface::build(
+            grid.clipped_canvas(),
+            size,
+            Default::default(),
+            &mut renderer,
+        );
+        ui.draw(
+            &mut renderer,
+            &theme,
+            &iced_core::renderer::Style {
+                text_color: theme.palette().text,
+            },
+            mouse::Cursor::Unavailable,
+        );
+        let width = (size.width * scale) as u32;
+        let pixels = renderer.screenshot(
+            Size::new(width, (size.height * scale) as u32),
+            scale,
+            Color::BLACK,
+        );
+        let at = |x: f32, y: usize| {
+            let offset = (y * width as usize + ((grid.gutter() + x) * scale) as usize) * 4;
+            &pixels[offset..offset + 3]
+        };
+        let y = (12. * scale).round() as usize;
+        let line = at(80., y);
+        assert!(line[2] > line[0] + 30, "missing clock at {scale}x");
+        for x in 9..23 {
+            assert_eq!(at(x as f32, y), line, "clock obscured at x={x}, {scale}x");
+        }
+        assert!(
+            (5..21).any(|row| (9..23).any(|x| {
+                let rgb = at(x as f32, (row as f32 * scale) as usize);
+                rgb[0] > 180 && rgb[1] < 110
+            })),
+            "missing icon at {scale}x"
+        );
+    }
+}
+
+#[test]
 fn activity_emoji_stays_inside_scrolled_timetable() {
     use iced::{Color, Font, Pixels, Vector};
     use iced_core::renderer::{Headless, Renderer as _};
@@ -962,7 +1016,7 @@ fn wrapped_description_click_dispatches_only_the_url_under_the_pointer() {
     use iced::widget::canvas::Program;
     let mut data = Schedule::default();
     let mut b = Block::titled("x".into(), "Lab".into(), "#347660".into(), 0, 600);
-    b.profile.description = Some("https://one.example\nhttps://two.example/path0123456789".into());
+    b.profile.description = Some("https://one.example\ntwo.com/path0123456789".into());
     data.put(b);
     let mut grid = Grid::new(&data, 0, -1, 15);
     grid.descriptions = true;
@@ -994,7 +1048,7 @@ fn wrapped_description_click_dispatches_only_the_url_under_the_pointer() {
     urls.dedup();
     assert_eq!(
         urls,
-        ["https://one.example/", "https://two.example/path0123456789"]
+        ["https://one.example/", "https://two.com/path0123456789"]
     );
 }
 
@@ -2404,9 +2458,13 @@ fn compact_note_text_does_not_bleed_through_higher_or_dragged_card() {
                     .find(|(i, _, _)| app.grid.display_block(*i).id == "front")
                     .unwrap()
                     .1;
-                let overlap = note.compact.intersection(&front_rect).expect("note covered by front");
+                let overlap = note
+                    .compact
+                    .intersection(&front_rect)
+                    .expect("note covered by front");
                 let mut stray = 0;
-                for y in (overlap.y.ceil() as usize)..((overlap.y + overlap.height).floor() as usize)
+                for y in
+                    (overlap.y.ceil() as usize)..((overlap.y + overlap.height).floor() as usize)
                 {
                     for x in
                         (overlap.x.ceil() as usize)..((overlap.x + overlap.width).floor() as usize)
@@ -2456,12 +2514,18 @@ fn scrolled_card_icon_is_suppressed_behind_higher_card() {
     ));
     let mut grid = Grid::new(&schedule, 0, -1, 15);
     let bounds = Rectangle::with_size(Size::new(900., 640.));
-    grid.viewport = grid
-        .viewport
-        .wheel(mouse::ScrollDelta::Lines { x: 0., y: 20. }, 0.5, bounds.height, true);
-    grid.viewport = grid
-        .viewport
-        .wheel(mouse::ScrollDelta::Lines { x: 0., y: -15. }, 0.5, bounds.height, false);
+    grid.viewport = grid.viewport.wheel(
+        mouse::ScrollDelta::Lines { x: 0., y: 20. },
+        0.5,
+        bounds.height,
+        true,
+    );
+    grid.viewport = grid.viewport.wheel(
+        mouse::ScrollDelta::Lines { x: 0., y: -15. },
+        0.5,
+        bounds.height,
+        false,
+    );
     assert!(grid.viewport.offset(bounds.height) > 100.);
 
     let mut renderer = Renderer::new(Font::with_name("Segoe UI"), Pixels(14.));
@@ -2511,7 +2575,10 @@ fn marquee_guide_and_handles_leave_no_trails_at_fractional_dpi() {
         let boxes = grid.layout.get(&grid, bounds.size());
         let card = boxes[0].1;
         drop(boxes);
-        let on_card = Some(Point::new(card.x + card.width * 0.5, card.y + card.height * 0.5));
+        let on_card = Some(Point::new(
+            card.x + card.width * 0.5,
+            card.y + card.height * 0.5,
+        ));
 
         let mut settled = Vec::new();
         for step in 0..=14 {
@@ -2521,7 +2588,9 @@ fn marquee_guide_and_handles_leave_no_trails_at_fractional_dpi() {
                     if step == 1 {
                         let _ = grid.update(
                             &mut pointer,
-                            &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+                            &canvas::Event::Mouse(mouse::Event::ButtonPressed(
+                                mouse::Button::Right,
+                            )),
                             bounds,
                             mouse::Cursor::Available(Point::new(150., 80.)),
                         );
@@ -2584,13 +2653,22 @@ fn marquee_guide_and_handles_leave_no_trails_at_fractional_dpi() {
             } else if step == 13 {
                 settled = pixels.data().to_vec();
             } else if matches!(step, 6 | 14) {
-                if !pixels.data().iter().zip(&original).all(|(a, b)| a.abs_diff(*b) <= 1) {
+                if !pixels
+                    .data()
+                    .iter()
+                    .zip(&original)
+                    .all(|(a, b)| a.abs_diff(*b) <= 1)
+                {
                     let diffs: Vec<_> = pixels
                         .data()
-                        .chunks_exact(4)
-                        .zip(original.chunks_exact(4))
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(original.as_chunks::<4>().0)
                         .enumerate()
-                        .filter(|(_, (a, b))| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 1))
+                        .filter(|(_, (a, b))| {
+                            a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 1)
+                        })
                         .take(8)
                         .map(|(i, (a, b))| (i % size.width as usize, i / size.width as usize, a, b))
                         .collect();
@@ -2599,7 +2677,10 @@ fn marquee_guide_and_handles_leave_no_trails_at_fractional_dpi() {
                     );
                 }
                 if step == 14 {
-                    assert!(pixels.data() == settled, "partial repaint accumulated at {scale}x");
+                    assert!(
+                        pixels.data() == settled,
+                        "partial repaint accumulated at {scale}x"
+                    );
                 }
             }
         }

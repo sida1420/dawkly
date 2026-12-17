@@ -32,26 +32,15 @@ const NOTE_INSET: f32 = 7.;
 fn note_bounds(content: &str, width: f32) -> Size {
     text_bounds(content, width, NOTE_SIZE, false)
 }
-fn text_bounds(content: &str, width: f32, size: u32, bold: bool) -> Size {
-    use iced_core::text::{Paragraph as _, Shaping, Text, Wrapping};
-    iced_graphics::text::Paragraph::with_text(Text {
+pub(super) fn text_bounds(content: &str, width: f32, size: u32, bold: bool) -> Size {
+    use iced_core::text::Paragraph as _;
+    super::paint::paragraph(
         content,
-        bounds: Size::new(width, f32::INFINITY),
-        size: iced::Pixels(size as f32),
-        font: iced::Font {
-            weight: if bold {
-                iced::font::Weight::Bold
-            } else {
-                iced::font::Weight::Normal
-            },
-            ..iced::Font::with_name("Segoe UI")
-        },
-        line_height: LINE,
-        align_x: Default::default(),
-        align_y: iced::alignment::Vertical::Top,
-        shaping: Shaping::Advanced,
-        wrapping: Wrapping::WordOrGlyph,
-    })
+        Size::new(width, f32::INFINITY),
+        size as f32,
+        LINE,
+        bold,
+    )
     .min_bounds()
 }
 fn note_width(content: &str) -> f32 {
@@ -219,19 +208,32 @@ pub(super) fn has_color_glyph(text: &str) -> bool {
 }
 
 pub(super) fn note_covers_icon(grid: &super::Grid, note: &CompactNote) -> bool {
-    if !note.has_icon || note.r.height < 12. {
+    if !note.has_icon {
         return false;
     }
-    let y = 6. + super::layout::offsets(note.r.height as f64, grid.times).0 as f32;
-    let icon = Rectangle::new(
-        iced::Point::new(note.r.x + 7., note.r.y + y),
-        Size::new(15., 14.),
-    );
+    let Some(icon) = grid.icon_rect(note.r) else {
+        return false;
+    };
     let bubble = Rectangle {
         height: note.compact.height + TAIL,
         ..note.compact
     };
     icon.intersects(&bubble)
+}
+
+fn visible_above<'a>(
+    grid: &'a super::Grid,
+    boxes: &'a [(usize, Rectangle, i64)],
+    n: usize,
+    area: Rectangle,
+    height: f32,
+) -> impl Iterator<Item = Rectangle> + 'a {
+    boxes[n + 1..]
+        .iter()
+        .filter(move |&&(_, other, _)| {
+            other.x < area.x + area.width && other.x + other.width > area.x
+        })
+        .filter_map(move |(_, other, _)| grid.viewport.visible(*other, height))
 }
 
 pub(super) fn note_needs_overlay(
@@ -255,13 +257,7 @@ pub(super) fn note_needs_overlay(
         height: note.compact.height + TAIL,
         ..note.compact
     };
-    boxes[n + 1..]
-        .iter()
-        .filter(|&&(_, other, _)| {
-            other.x < bubble.x + bubble.width && other.x + other.width > bubble.x
-        })
-        .filter_map(|(_, other, _)| grid.viewport.visible(*other, size.height))
-        .any(|other| bubble.intersects(&other))
+    visible_above(grid, boxes, n, bubble, size.height).any(|other| bubble.intersects(&other))
 }
 
 fn note_tint(grid: &super::Grid, block: &dawkly_core::workspace::Block) -> Color {
@@ -277,18 +273,13 @@ fn note_tint(grid: &super::Grid, block: &dawkly_core::workspace::Block) -> Color
 }
 
 fn wrapped_note_lines(content: &str, width: f32, height: f32) -> String {
-    use iced_core::text::{Paragraph as _, Wrapping};
-    let paragraph = iced_graphics::text::Paragraph::with_text(iced_core::text::Text {
+    let paragraph = super::paint::paragraph(
         content,
-        bounds: Size::new(width, height),
-        size: iced::Pixels(NOTE_SIZE as f32),
-        line_height: LINE,
-        font: iced::Font::with_name("Segoe UI"),
-        align_x: Default::default(),
-        align_y: iced::alignment::Vertical::Top,
-        shaping: iced_core::text::Shaping::Advanced,
-        wrapping: Wrapping::WordOrGlyph,
-    });
+        Size::new(width, height),
+        NOTE_SIZE as f32,
+        LINE,
+        false,
+    );
     let mut result = String::new();
     for (index, run) in paragraph.buffer().layout_runs().enumerate() {
         if run.line_top + 14. > height + 0.5 {
@@ -357,14 +348,9 @@ pub(super) fn compact_note(
     // Decide once against the original preview. A pushed note cannot
     // change its own threshold as the pointer crosses a card edge.
     let original = place(r, free, small.width, small.height, size);
-    for &(_, other, _) in &boxes[n + 1..] {
-        if other.x >= original.x + original.width || other.x + other.width <= original.x {
-            continue;
-        }
-        if let Some(vis) = grid.viewport.visible(other, size.height) {
-            if clip::pushes(original, vis) {
-                r.width = r.width.min(vis.x - r.x);
-            }
+    for vis in visible_above(grid, boxes, n, original, size.height) {
+        if clip::pushes(original, vis) {
+            r.width = r.width.min(vis.x - r.x);
         }
     }
     let free = (free - (rect.width - r.width)).max(18.);
@@ -385,10 +371,33 @@ pub(super) fn compact_note(
     })
 }
 
+pub(super) fn canvas_note(
+    grid: &super::Grid,
+    boxes: &[(usize, Rectangle, i64)],
+    idx: usize,
+    size: Size,
+    live: bool,
+) -> Option<CompactNote> {
+    let (index, _, base) = boxes[idx];
+    let block = grid.display_block(index);
+    let ghost = index >= grid.blocks.len();
+    let unassigned = ghost && block.id.is_empty() && block.standalone();
+    if unassigned
+        || (!live && ghost)
+        || (!live && grid.corner == Some(Corner(index, base)))
+        || grid.note(block).is_empty()
+    {
+        return None;
+    }
+    compact_note(grid, boxes, idx, size, false)
+        .filter(|n| !note_needs_overlay(grid, boxes, idx, size, n, live))
+}
+
 pub(super) fn paint_compact_note(
     f: &mut canvas::Frame,
     note: &CompactNote,
     vector_text: bool,
+    labels: &super::paint::Labels,
 ) -> Option<canvas::Text> {
     let r = note.compact;
     let radius = 12_f32.min(r.height * 0.5).min(r.width * 0.5);
@@ -416,16 +425,7 @@ pub(super) fn paint_compact_note(
         ..canvas::Text::default()
     };
     if vector_text {
-        let right = r.x + r.width - 1.;
-        let bottom = r.y + r.height - 1.;
-        text.draw_with(|path, color| {
-            if path.raw().iter().all(|event| {
-                let p = event.to();
-                p.x <= right && p.y <= bottom
-            }) {
-                f.fill(&path, color);
-            }
-        });
+        labels.draw(f, text, r.x + r.width - 1., Some(r.y + r.height - 1.));
         None
     } else {
         Some(text)
@@ -438,7 +438,10 @@ impl super::Grid {
         // parent layer. Stack overlays get a real renderer layer with this clip.
         stack![
             space().width(Length::Fill).height(Length::Fill),
-            canvas(self).width(Length::Fill).height(Length::Fill)
+            canvas(self).width(Length::Fill).height(Length::Fill),
+            canvas(&self.paint_cache.clock_overlay)
+                .width(Length::Fill)
+                .height(Length::Fill)
         ]
         .clip(true)
         .into()
@@ -514,16 +517,23 @@ impl App {
             if !active && !hot && note.is_empty() && reaction.is_none() {
                 continue;
             }
+            if dragging
+                && reaction.is_none()
+                && (note.is_empty() || (grid.icon(block).is_none() && !has_color_glyph(note)))
+            {
+                continue;
+            }
             let Some(cn) = compact_note(grid, &boxes, n, size, is_edit) else {
                 continue;
             };
-            let needs_overlay = note_needs_overlay(grid, &boxes, n, size, &cn, dragging);
             let r = cn.r;
             let compact = cn.compact;
             let free = cn.free;
             let shared = cn.shared;
             let repeat = cn.repeat;
             let has_icon = cn.has_icon;
+            let tint = cn.tint;
+            let note_label = cn.label.clone();
             let show_note =
                 is_edit || (grid.notes && (hot || active || !note.is_empty()) && r.width >= 19.);
             let expanded = is_edit || (active && !note.is_empty());
@@ -536,17 +546,9 @@ impl App {
                 let size = expanded_size(&draft, is_edit);
                 (draft, size)
             } else {
-                (cn.label, compact.size())
+                (note_label, compact.size())
             };
             let anchor = place(r, free, width, height, size);
-            let above = || {
-                boxes[n + 1..]
-                    .iter()
-                    .filter(|&&(_, other, _)| {
-                        other.x < rect.x + rect.width && other.x + other.width > rect.x
-                    })
-                    .filter_map(|(_, other, _)| grid.viewport.visible(*other, size.height))
-            };
             if let Some(emoji) = reaction {
                 let x = if shared && show_note {
                     anchor.x - 20.
@@ -601,7 +603,7 @@ impl App {
                         )
                     };
                     // Keep the glyph anchored. Only the exposed pixels can receive clicks.
-                    match clip::exposed(area, above()) {
+                    match clip::exposed(area, visible_above(grid, &boxes, n, area, size.height)) {
                         Some(pieces) if pieces.is_empty() => {}
                         Some(pieces) => {
                             if !dragging {
@@ -636,12 +638,11 @@ impl App {
             if !show_note {
                 continue;
             }
-            let tint = cn.tint;
             let full = Rectangle {
                 height: compact.height + TAIL,
                 ..compact
             };
-            let pieces = clip::exposed(full, above());
+            let pieces = clip::exposed(full, visible_above(grid, &boxes, n, full, size.height));
             if let Some(parts) = &pieces {
                 if parts.is_empty() && !expanded {
                     continue;
@@ -663,7 +664,10 @@ impl App {
             // Stationary compact notes paint on the cached day canvas unless they
             // overlap their own card's emoji or contain an occluded color glyph
             // (Iced composites canvas color glyphs above canvas paths).
-            if !expanded && !note.is_empty() && !needs_overlay {
+            if !expanded
+                && !note.is_empty()
+                && !note_needs_overlay(grid, &boxes, n, size, &cn, dragging)
+            {
                 continue;
             }
             let item: Element<Message> = if let Some(e) = editing.filter(|_| active) {
@@ -700,17 +704,21 @@ impl App {
                         .style(move |_| bubble(tint)),
                 )
             } else {
-                let mut card = container(
-                    text(label)
-                        .size(NOTE_SIZE)
-                        .line_height(LINE)
-                        .shaping(iced::widget::text::Shaping::Advanced)
-                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                        .color(Color::from_rgb8(21, 38, 55)),
-                )
-                .padding(if expanded { [6., 9.] } else { [2., NOTE_INSET] })
-                .width(width)
-                .style(move |_| bubble(tint));
+                let ink = Color::from_rgb8(21, 38, 55);
+                let linked = if expanded {
+                    crate::editor::linked_text(note, None, ink, NOTE_SIZE, LINE)
+                } else {
+                    None
+                };
+                let content = linked.unwrap_or_else(|| {
+                    crate::editor::plain_text(label, NOTE_SIZE, LINE)
+                        .color(ink)
+                        .into()
+                });
+                let mut card = container(content)
+                    .padding(if expanded { [6., 9.] } else { [2., NOTE_INSET] })
+                    .width(width)
+                    .style(move |_| bubble(tint));
                 if !expanded {
                     card = card.height(height);
                 }

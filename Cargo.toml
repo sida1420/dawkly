@@ -1,4 +1,4 @@
 [workspace]
-members = ["crates/dawkly-desktop", "crates/dawkly-core", "crates/dawkly-audio", "crates/dawkly-frame"]
+members = ["crates/dawkly-desktop", "crates/dawkly-core", "crates/dawkly-audio", "crates/dawkly-frame", "crates/dawkly-startup"]
 exclude = ["src-tauri"]
 resolver = "2"

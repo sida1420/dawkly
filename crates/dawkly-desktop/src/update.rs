@@ -8,6 +8,16 @@ use dawkly_core::calendar::{DAY, WEEK};
 use iced::{keyboard, window, Size, Subscription, Task};
 use std::{sync::Arc, time::Instant};
 impl App {
+    fn open_link(&self, url: url::Url) -> Task<Message> {
+        let handle = self.handle;
+        Task::perform(
+            tokio::task::spawn_blocking(move || platform::links::open(handle, &url)),
+            |result| match result.unwrap_or_else(|err| Err(err.to_string())) {
+                Ok(()) => Message::Ignore,
+                Err(e) => Message::Runtime(runtime::Event::Error(e)),
+            },
+        )
+    }
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             Subscription::run(tray::events),
@@ -96,11 +106,14 @@ impl App {
         );
         self.session.save_view(self.grid.saved_view());
         self.cancel();
+        if let CloseIntent::Tray(id) = intent {
+            if self.tray.as_ref().and_then(|t| t.rect()).is_none() {
+                return window::minimize(id, true);
+            }
+        }
+        platform::host::hide_before_destroy(self.handle);
         match intent {
             CloseIntent::Quit => iced::exit(),
-            CloseIntent::Tray(id) if self.tray.as_ref().and_then(|t| t.rect()).is_none() => {
-                window::minimize(id, true)
-            }
             CloseIntent::Tray(id) => {
                 self.grid.clear_render_data();
                 self.main = None;
@@ -650,10 +663,14 @@ impl App {
                     Err(error) => self.error = Some(error),
                 }
             }
-            Message::Link(url) => match platform::links::open(self.handle, &url) {
-                Ok(()) => self.cancel(),
-                Err(error) => self.error = Some(error),
-            },
+            Message::Link(url) => {
+                self.cancel();
+                return self.open_link(url);
+            }
+            Message::TrayLink(url) => {
+                return self.dismiss().chain(self.open_link(url));
+            }
+
             Message::Folder => {
                 if let Err(e) = std::process::Command::new("explorer.exe")
                     .arg(&self.session.folder)

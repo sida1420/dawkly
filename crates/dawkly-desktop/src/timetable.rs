@@ -516,6 +516,16 @@ impl Grid {
     fn time_row(&self, height: f32) -> Option<f32> {
         (self.times && height >= 26.).then(|| 18. + layout::offsets(height as f64, true).1 as f32)
     }
+    pub(super) fn icon_rect(&self, r: Rectangle) -> Option<Rectangle> {
+        if r.height < 12. {
+            return None;
+        }
+        let y = 6. + layout::offsets(r.height as f64, self.times).0 as f32;
+        Some(Rectangle::new(
+            Point::new(r.x + 7., r.y + y),
+            Size::new(15., 14.),
+        ))
+    }
     fn description_end(&self, b: &Block, height: f32) -> f32 {
         height - if self.reaction(b).is_some() { 18. } else { 2. }
     }
@@ -963,12 +973,7 @@ impl canvas::Program<Message> for Grid {
                                 if self.hit(b, d.current).is_none_or(|(j, _, _)| j != i) {
                                     return publish(Message::AbortGesture);
                                 }
-                                if let Some(url) = self.blocks[i]
-                                    .profile
-                                    .description
-                                    .as_deref()
-                                    .and_then(|s| crate::platform::links::links(s).next())
-                                {
+                                if let Some(url) = crate::platform::links::first(&self.blocks[i]) {
                                     return publish(Message::Link(url));
                                 }
                             }
@@ -1060,6 +1065,6 @@ impl canvas::Program<Message> for Grid {
             theme.extended_palette().is_dark,
             cursor.position_in(b),
         )
-        .split(&self.paint_cache.gesture)
+        .split(&self.paint_cache)
     }
 }

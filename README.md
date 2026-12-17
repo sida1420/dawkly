@@ -42,6 +42,8 @@ cargo run --locked --release -p dawkly-desktop -- --demo
 
 Use `--dense` for a busier sample week. Both sample modes create temporary workspaces and disable scheduled reminders. Omit the flag to keep a separate timetable in `%LOCALAPPDATA%\Dawkly-Iced`. Close the window to use the tray. Shift-click Close or choose **Quit** to exit.
 
+In a block description or note, paste a website or an absolute Windows file or folder path such as `C:\Work\brief.pdf`. Put paths with spaces on their own line or in double quotes. Dawkly also recognizes `file:///` URLs and UNC paths. An underlined block name marks a description link. Ctrl+click the block or click its current or next name in the tray to open the first description link. To open a note link, hover over the bubble and click the underlined text directly. Relative paths stay plain text. Folders open in File Explorer. Network locations and unfamiliar file types ask for confirmation before opening.
+
 The preview has its own Windows identity, tray process, startup setting and workspace. To try your timetable, export a backup from the release app and restore that copy in the preview. The two copies do not sync. Undo history lasts for the current session.
 
 To build an independent per-user preview installer with NSIS 3 on your PATH, run these commands from the repository root.
@@ -70,6 +72,7 @@ node --experimental-strip-types tests/fixtures/migration/timetable.mjs
 | `src-tauri/` | Windows integration, Tauri commands, and release packaging |
 | `crates/dawkly-core/` | Timetable rules, SQLite, backups, and reminder scheduling |
 | `crates/dawkly-audio/` | Shared reminder sound playback |
+| `crates/dawkly-startup/` | Windows login registration shared by both desktop apps |
 | `crates/dawkly-frame/` | Shared Windows caption, window placement and accessibility controls |
 | `packaging/windows/` | Standalone Iced preview installer |
 | `crates/dawkly-desktop/` | Native Iced preview, timetable rendering, and Windows host |

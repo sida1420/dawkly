@@ -9,6 +9,7 @@ name = "dawkly-preview"
 path = "src/main.rs"
 
 [dependencies]
+dawkly-startup = { path = "../dawkly-startup" }
 dawkly-frame = { path = "../dawkly-frame" }
 dawkly-core = { path = "../dawkly-core" }
 iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "canvas", "tokio", "advanced-shaping", "crisp", "image-without-codecs"] }

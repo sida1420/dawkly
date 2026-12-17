@@ -83,7 +83,7 @@ impl App {
                         label.push_str(" · ");
                         label.push_str(name);
                     }
-                } else if let Some((name, _, msg)) = self.commands(e.panel).get(i) {
+                } else if let Some((name, _, msg)) = self.menu_targets(e.panel).get(i) {
                     label.push_str(" · ");
                     label.push_str(name);
                     if matches!(msg,Message::History(redo) if !self.session.available(*redo,false))

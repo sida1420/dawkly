@@ -104,9 +104,7 @@ fn boxes(grid: &Grid, size: Size, groups: &mut Groups) -> Boxes {
                 let cards: Vec<_> = group
                     .iter()
                     .map(|&(i, top, bottom)| {
-                        let b = blocks
-                            .get(i)
-                            .unwrap_or_else(|| &grid.ghosts[i - blocks.len()]);
+                        let b = grid.display_block(i);
                         let name = grid.name(b);
                         let time = if grid.times && bottom - top >= 26. {
                             grid.interval(b, start)

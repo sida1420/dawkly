@@ -139,14 +139,29 @@ pub fn show(id: iced::window::Id, passive: bool) -> iced::Task<Message> {
                 SetWindowLongW(
                     hwnd,
                     GWL_STYLE,
-                    ((style & !(WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CAPTION | WS_THICKFRAME))
+                    ((style
+                        & !(WS_MINIMIZEBOX
+                            | WS_MAXIMIZEBOX
+                            | WS_CAPTION
+                            | WS_THICKFRAME
+                            | WS_SYSMENU))
                         | WS_POPUP) as i32,
                 );
                 let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
                 SetWindowLongW(
                     hwnd,
                     GWL_EXSTYLE,
-                    ((ex & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW) as i32,
+                    ((ex & !(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE)) | WS_EX_TOOLWINDOW) as i32,
+                );
+                // Flush the cached non-client frame before showing so activation cannot paint a classic caption bar.
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 );
                 ShowWindow(hwnd, if passive { SW_SHOWNOACTIVATE } else { SW_SHOW });
             }

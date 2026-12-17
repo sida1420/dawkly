@@ -192,6 +192,7 @@ enum Message {
     Remember(bool),
     Description(text_editor::Action),
     Link(url::Url),
+    TrayLink(url::Url),
     Start(String),
     End(String),
     BeginGesture,

@@ -182,19 +182,35 @@ impl App {
         let schedule = &self.session.data.schedule;
         let generated = schedule.tray_repeats(t);
         let s = status(schedule.blocks.iter().chain(&generated), t);
-        let name = |b: &Block| {
-            text(self.grid.name(b).to_owned())
-                .width(Length::Fill)
-                .wrapping(text::Wrapping::None)
+        let name = |b: &Block, current: bool| -> Element<'static, Message> {
+            let target = platform::links::first(b);
+            let label = iced::widget::rich_text::<(), _, _, _>([iced::widget::span(
+                self.grid.name(b).to_owned(),
+            )
+            .underline(target.is_some())])
+            .size(if current { 14 } else { 12 })
+            .width(Length::Fill)
+            .wrapping(text::Wrapping::None);
+            let label = if current {
+                label.font(iced::Font {
+                    weight: iced::font::Weight::Bold,
+                    ..iced::Font::with_name("Segoe UI")
+                })
+            } else {
+                label
+            };
+            if let Some(url) = target {
+                mouse_area(label)
+                    .interaction(iced::mouse::Interaction::Pointer)
+                    .on_press(Message::TrayLink(url))
+                    .into()
+            } else {
+                label.into()
+            }
         };
         if let Some(b) = s.current {
             let color = b.color.parse::<Color>().unwrap_or(Color::WHITE);
-            let mut line = row![name(b).size(14).font(iced::Font {
-                weight: iced::font::Weight::Bold,
-                ..iced::Font::with_name("Segoe UI")
-            })]
-            .spacing(5)
-            .align_y(Alignment::Center);
+            let mut line = row![name(b, true)].spacing(5).align_y(Alignment::Center);
             if s.running > 1 {
                 line = line.push(
                     text(format!("+{} running", s.running - 1))
@@ -224,7 +240,7 @@ impl App {
             let mut line = row![
                 text("Next").size(12),
                 crate::editor::color::activity_swatch(color),
-                name(b).size(12)
+                name(b, false)
             ]
             .spacing(5)
             .align_y(Alignment::Center);

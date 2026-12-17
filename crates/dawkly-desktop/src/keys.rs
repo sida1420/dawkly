@@ -229,7 +229,7 @@ impl App {
                     key,
                     K(Named::ArrowDown | Named::ArrowUp | Named::Tab | Named::Home | Named::End)
                 ) {
-                    let n = self.commands(e.panel).len();
+                    let n = self.menu_targets(e.panel).len();
                     if n == 0 {
                         return Task::none();
                     }
@@ -246,7 +246,7 @@ impl App {
                     return Task::none();
                 }
                 if e.panel == Panel::More && matches!(key, K(Named::ArrowLeft | Named::Escape)) {
-                    let trigger = self.commands(Panel::Menu).len().checked_sub(1);
+                    let trigger = self.menu_targets(Panel::Menu).len().checked_sub(1);
                     let e = self.editor.as_mut().unwrap();
                     e.panel = Panel::Menu;
                     e.more_target = None;
@@ -259,7 +259,7 @@ impl App {
                     && key == K(Named::ArrowRight)
                     && e.menu_focus.is_some_and(|i| {
                         matches!(
-                            self.commands(Panel::Menu).get(i),
+                            self.menu_targets(Panel::Menu).get(i),
                             Some((_, _, Message::Panel(Panel::More)))
                         )
                     })
@@ -267,7 +267,7 @@ impl App {
                     return self.update(Message::Panel(Panel::More));
                 }
                 if let (Some(i), K(Named::Enter | Named::Space)) = (e.menu_focus, &key) {
-                    if let Some((_, _, msg)) = self.commands(e.panel).into_iter().nth(i) {
+                    if let Some((_, _, msg)) = self.menu_targets(e.panel).into_iter().nth(i) {
                         if matches!(msg,Message::History(redo) if !self.session.available(redo,false))
                         {
                             return Task::none();
@@ -381,6 +381,15 @@ impl App {
                 let day = self.grid.segment_start(i).div_euclid(DAY) * DAY;
                 self.grid.corner = Some(crate::timetable::Corner(i, day));
                 return self.open_editor(Panel::Note, None);
+            }
+            keyboard::Key::Character("l" | "L") if !ctrl && !shift => {
+                if let Some(url) = self
+                    .grid
+                    .current()
+                    .and_then(|i| crate::platform::links::first(&self.grid.blocks[i]))
+                {
+                    return self.update(Message::Link(url));
+                }
             }
             K(Named::Delete) => return self.apply(Message::Delete),
 

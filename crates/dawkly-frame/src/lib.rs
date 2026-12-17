@@ -260,7 +260,13 @@ unsafe extern "system" fn frame_proc(
         let mut result = 0;
         DwmDefWindowProc(root, msg, wparam, lparam, &mut result);
     }
-    let result = DefSubclassProc(root, msg, wparam, lparam);
+    // Suppress DefWindowProc's classic non-client caption repaint on activation changes.
+    let def_lparam = if msg == WM_NCACTIVATE && IsIconic(root) == 0 {
+        -1
+    } else {
+        lparam
+    };
+    let result = DefSubclassProc(root, msg, wparam, def_lparam);
     match msg {
         WM_SIZE | WM_SHOWWINDOW => layout(root, caption::Frame::borrow(frame)),
         WM_GETTITLEBARINFOEX => caption::Frame::borrow(frame).update_title_bar_info(root, lparam),
