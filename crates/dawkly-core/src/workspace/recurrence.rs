@@ -1,5 +1,5 @@
 //! Local-wall recurrence for native reminders, tray lookahead and history.
-//! Keep cadence, slot identity and bounds aligned with src/recurrence.ts.
+//! Preserve slot identity when changing cadence or bounds.
 use super::{Block, Result, Schedule};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

@@ -1,9 +1,9 @@
-//! Expected results come from the shipping TypeScript functions, with frozen IDs and dates.
+//! Regression fixtures use frozen IDs and dates.
 use dawkly_core::workspace::{Block, Schedule};
 use serde_json::{from_value, Value};
 fn reference() -> Value {
     serde_json::from_str(include_str!(
-        "../../../tests/fixtures/migration/reference.json"
+        "../../../tests/fixtures/schedule/reference.json"
     ))
     .unwrap()
 }

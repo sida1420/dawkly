@@ -9,12 +9,9 @@ pub const MIN_HEIGHT: i32 = 460;
 
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-    Graphics::{
-        Dwm::{
-            DwmDefWindowProc, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
-            DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
-        },
-        Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF},
+    Graphics::Dwm::{
+        DwmDefWindowProc, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_CAPTION_COLOR,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
     },
     UI::{
         Controls::MARGINS,
@@ -121,16 +118,15 @@ pub unsafe fn set_appearance(root: HWND, [r, g, b]: [u8; 3], dark: bool) {
     }
 }
 
-/// Use a child surface for WebView2 or a client toolbar for a directly painted window.
 /// The two insets delimit the draggable part of the toolbar in logical units.
 ///
 /// # Safety
-/// Both handles must belong to the current UI thread. Pass a null child for a directly painted surface.
-pub unsafe fn attach(root: HWND, container: HWND, insets: (i32, i32)) -> bool {
-    if root.is_null() || root == container || integrated(root) {
+/// The window must belong to the current UI thread.
+pub unsafe fn attach(root: HWND, insets: (i32, i32)) -> bool {
+    if root.is_null() || integrated(root) {
         return false;
     }
-    let Some(frame) = caption::Frame::create(root, container, insets) else {
+    let Some(frame) = caption::Frame::create(root, insets) else {
         return false;
     };
     if SetWindowSubclass(root, Some(frame_proc), FRAME_ID, frame) == 0 {
@@ -218,30 +214,28 @@ unsafe extern "system" fn frame_proc(
             if let Some(hit) = caption.hit_test(root, lparam) {
                 return hit as LRESULT;
             }
-            if caption.webview.is_null() {
-                use windows_sys::Win32::{
-                    Graphics::Gdi::ScreenToClient,
-                    UI::WindowsAndMessaging::{GetClientRect, HTCAPTION, HTCLIENT},
-                };
-                let mut p = POINT {
-                    x: lparam as i16 as i32,
-                    y: (lparam >> 16) as i16 as i32,
-                };
-                let mut rect = RECT::default();
-                if ScreenToClient(root, &mut p) != 0
-                    && GetClientRect(root, &mut rect) != 0
-                    && (0..rect.right).contains(&p.x)
-                    && (0..pixels(root, HEIGHT_DIP)).contains(&p.y)
+            use windows_sys::Win32::{
+                Graphics::Gdi::ScreenToClient,
+                UI::WindowsAndMessaging::{GetClientRect, HTCAPTION, HTCLIENT},
+            };
+            let mut p = POINT {
+                x: lparam as i16 as i32,
+                y: (lparam >> 16) as i16 as i32,
+            };
+            let mut rect = RECT::default();
+            if ScreenToClient(root, &mut p) != 0
+                && GetClientRect(root, &mut rect) != 0
+                && (0..rect.right).contains(&p.x)
+                && (0..pixels(root, HEIGHT_DIP)).contains(&p.y)
+            {
+                let (left, right) = caption.insets;
+                return if (pixels(root, left)..rect.right - pixels(root, right + WIDTH_DIP))
+                    .contains(&p.x)
                 {
-                    let (left, right) = caption.insets;
-                    return if (pixels(root, left)..rect.right - pixels(root, right + WIDTH_DIP))
-                        .contains(&p.x)
-                    {
-                        HTCAPTION as LRESULT
-                    } else {
-                        HTCLIENT as LRESULT
-                    };
-                }
+                    HTCAPTION as LRESULT
+                } else {
+                    HTCLIENT as LRESULT
+                };
             }
         }
         WM_NCDESTROY => {
@@ -283,40 +277,6 @@ unsafe fn layout(root: HWND, caption: &caption::Frame) {
         return;
     }
     caption.layout(root);
-    let container = caption.webview;
-    if container.is_null() {
-        return;
-    }
-    let mut child = RECT::default();
-    let mut panel = RECT::default();
-    if GetWindowRect(caption.panel, &mut panel) == 0 || GetWindowRect(container, &mut child) == 0 {
-        return;
-    }
-    let width = child.right - child.left;
-    let height = child.bottom - child.top;
-    if width <= 0 || height <= 0 {
-        return;
-    }
-    let left = panel.left - child.left;
-    let bottom = panel.bottom - child.top;
-    let top_resize = if IsZoomed(root) == 0 {
-        pixels(root, TOP_RESIZE)
-    } else {
-        0
-    };
-    let webview = CreateRectRgn(0, top_resize.min(height), width, height);
-    let caption = CreateRectRgn(left.clamp(0, width), 0, width, bottom.clamp(0, height));
-    let installed = !webview.is_null()
-        && !caption.is_null()
-        && CombineRgn(webview, webview, caption, RGN_DIFF) != 0
-        && SetWindowRgn(container, webview, 1) != 0;
-    // A successful SetWindowRgn transfers ownership of the region to Windows.
-    if !installed && !webview.is_null() {
-        DeleteObject(webview);
-    }
-    if !caption.is_null() {
-        DeleteObject(caption);
-    }
 }
 
 /// Announce keyboard focus changes to connected Windows accessibility clients.

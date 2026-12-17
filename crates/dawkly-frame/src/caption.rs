@@ -45,7 +45,6 @@ const RESTORE_ICON: u16 = 0xe923;
 const CLOSE_ICON: u16 = 0xe8bb;
 
 pub struct Frame {
-    pub webview: HWND,
     pub insets: (i32, i32),
     pub panel: HWND,
     controls: [HWND; 3],
@@ -57,7 +56,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub unsafe fn create(root: HWND, webview: HWND, insets: (i32, i32)) -> Option<usize> {
+    pub unsafe fn create(root: HWND, insets: (i32, i32)) -> Option<usize> {
         let panel = CreateWindowExW(
             0,
             w!("STATIC"),
@@ -106,7 +105,6 @@ impl Frame {
             controls[index] = button;
         }
         let data = Box::into_raw(Box::new(Self {
-            webview,
             insets,
             panel,
             controls,
