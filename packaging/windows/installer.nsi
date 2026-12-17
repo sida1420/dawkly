@@ -9,6 +9,12 @@ SetCompressor /SOLID lzma
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
 Name "${PRODUCT}"
+VIProductVersion "0.0.1.0"
+VIAddVersionKey "FileVersion" "0.0.1"
+VIAddVersionKey "ProductVersion" "0.0.1"
+VIAddVersionKey "ProductName" "Dawkly"
+VIAddVersionKey "FileDescription" "Dawkly Setup"
+VIAddVersionKey "LegalCopyright" ""
 Icon "..\..\assets\icon.ico"
 UninstallIcon "..\..\assets\icon.ico"
 OutFile "..\..\target\release\Dawkly-Setup.exe"
@@ -54,6 +60,7 @@ Section
   WriteRegStr HKCU "${REMOVEKEY}" "DisplayIcon" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "${REMOVEKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${REMOVEKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKCU "${REMOVEKEY}" "DisplayVersion" "0.0.1"
   WriteRegDWORD HKCU "${REMOVEKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${REMOVEKEY}" "NoRepair" 1
 SectionEnd
