@@ -8,7 +8,6 @@ Dawkly is a weekly planner for Windows. See all seven days at once, drag to bloc
 
 ## Why use Dawkly?
 
-- **Make the timetable yours.** Choose your first day of the week, time format, snapping interval and activity colors. Decide which actions appear on right-click and whether blocks show icons, notes or reactions.
 - **Spend less time rebuilding your week.** Copy selected days from last week, set up repeats, or move several blocks together when plans change.
 - **Keep reminders close.** Check what’s happening now and what’s next from the Windows tray, even with the timetable closed.
 - **Keep your data local.** Your schedule stays on your PC. Export a backup from Settings to take your activities, blocks, preferences and imported sounds with you.
