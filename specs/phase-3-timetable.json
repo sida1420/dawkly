@@ -247,9 +247,9 @@
         "dawkly::workflows::picker_clipboard_and_editors::editors_stats_shortcuts_compact_links_theme_and_captured_escape",
         "dawkly::editor::color::tests::colors_round_trip_and_reject_bad_input",
         "dawkly::editor::transfer::tests::group_preview_keeps_offsets_and_only_copies_detach",
-        "dawkly::editor::menu_preview_wraps_and_truncates_long_links",
-        "dawkly::editor::description_pixels_stay_inside_the_editor",
-        "dawkly::editor::menu_description_grows_with_the_draft_and_stops_at_five_lines",
+        "dawkly::editor::menu::menu_preview_wraps_and_truncates_long_links",
+        "dawkly::editor::forms::description_pixels_stay_inside_the_editor",
+        "dawkly::editor::forms::menu_description_grows_with_the_draft_and_stops_at_five_lines",
         "dawkly::timetable::tests::links::hidden_rows_do_not_steal_activity_clicks"
       ],
       "oracle_gaps": [
