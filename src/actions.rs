@@ -1,16 +1,24 @@
 use super::{
     now,
     session::{id, Change},
-    timetable::DropPlan,
-    App, Editor, Message, Panel, COLORS,
+    timetable::{DropPlan, Grid},
+    App, CloseIntent, Editor, Message, Panel, COLORS,
 };
-use crate::editor::{planning, Field};
+use crate::editor::{planning, Field, Selection};
 use crate::Preference;
 use chrono::Local;
 use dawkly_core::activity::{BlockChange, DurationScope};
-use dawkly_core::{calendar::DAY, workspace::Block};
+use dawkly_core::{
+    calendar::DAY,
+    workspace::{Block, Schedule},
+};
 use iced::Task;
 use std::sync::Arc;
+
+pub(crate) enum DeferredCommand {
+    Save(Task<Message>),
+    Proceed(Message),
+}
 
 impl App {
     pub fn planning_time(&self) -> String {
@@ -20,17 +28,105 @@ impl App {
         self.grid
             .time(dawkly_core::calendar::clock_minutes(time).unwrap_or(18 * 60))
     }
+
+    pub(crate) fn clear_copy_preview(&mut self) {
+        if self.copy_hover || self.copy_focus {
+            self.copy_focus = false;
+            self.copy_hover = false;
+            self.preview_previous();
+        }
+    }
+
+    pub(crate) fn reject(&mut self, error: &str) -> Task<Message> {
+        self.error = Some(error.into());
+        Task::none()
+    }
+
+    pub(crate) fn finish_reset(&mut self) -> Task<Message> {
+        self.grid.viewport = Default::default();
+        self.open_editor(Panel::Settings, None)
+    }
+
+    pub(crate) fn finish_deferred_close(&mut self) -> Option<Task<Message>> {
+        self.closing.take().map(|intent| self.request_close(intent))
+    }
+
+    pub(crate) fn abort_pending_close(&mut self, error: Option<String>) {
+        self.closing = None;
+        if let Some(e) = &mut self.editor {
+            e.after_description = None;
+            e.close_on_save = false;
+        }
+        if let Some(error) = error {
+            self.error = Some(error);
+        }
+    }
+
+    pub(crate) fn flush_inline_before_close(
+        &mut self,
+        intent: CloseIntent,
+    ) -> Result<Task<Message>, CloseIntent> {
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|e| matches!(e.panel, Panel::Note | Panel::MenuDescription))
+        {
+            let save = self.save_editor();
+            if self.session.pending {
+                self.closing = Some(intent);
+                return Ok(save);
+            }
+        }
+        Err(intent)
+    }
+
+    pub(crate) fn flush_description_before(&mut self, next: Message) -> DeferredCommand {
+        let Some(editor) = self
+            .editor
+            .as_mut()
+            .filter(|e| e.panel == Panel::MenuDescription)
+        else {
+            return DeferredCommand::Proceed(next);
+        };
+        if editor.written
+            && self.grid.first_selected().is_some_and(|b| {
+                b.profile.description.as_deref().unwrap_or_default() != editor.description.text()
+            })
+        {
+            editor.after_description = Some(next);
+            return DeferredCommand::Save(self.save_editor());
+        }
+        editor.panel = Panel::Menu;
+        DeferredCommand::Proceed(next)
+    }
+
+    pub(crate) fn close_settings(&mut self) -> Task<Message> {
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.planning_time != self.planning_time())
+        {
+            let save = self.save_editor();
+            if !self.session.pending && self.error.is_none() {
+                self.cancel();
+            } else if self.session.pending {
+                if let Some(e) = &mut self.editor {
+                    e.close_on_save = true;
+                }
+            }
+            return save;
+        }
+        self.close_panel();
+        Task::none()
+    }
+
     pub fn open_editor(&mut self, panel: Panel, range: Option<(i64, i64)>) -> Task<Message> {
         if self.grid.color_preview.take().is_some() {
             self.grid.clear_render_data()
         }
         self.error = None;
         self.grid.hot = None;
-        if self.copy_hover || self.copy_focus {
-            self.copy_focus = false;
-            self.copy_hover = false;
-            self.preview_previous();
-        }
+        self.clear_copy_preview();
         self.archive = None;
         let b = self.grid.first_selected();
         let mut e = Editor::new(
@@ -149,11 +245,13 @@ impl App {
             _ => Task::none(),
         }
     }
+
     pub fn close_panel(&mut self) {
         let parent = self.editor.as_mut().and_then(|e| e.analysis.take());
         self.cancel();
         self.editor = parent.map(|e| *e);
     }
+
     pub fn cancel(&mut self) {
         if let Some(week) = self.editor.as_ref().and_then(|e| e.original_week) {
             self.grid.week = week;
@@ -180,6 +278,7 @@ impl App {
         self.archive = None;
         self.last = None;
     }
+
     pub fn field(&mut self, f: Field) {
         let Some(e) = &mut self.editor else { return };
         match f {
@@ -281,10 +380,7 @@ impl App {
             _ => {}
         }
     }
-    fn reject(&mut self, error: &str) -> Task<Message> {
-        self.error = Some(error.into());
-        Task::none()
-    }
+
     pub fn save_editor(&mut self) -> Task<Message> {
         let Some(e) = self.editor.as_ref() else {
             return Task::none();
@@ -308,97 +404,22 @@ impl App {
         let old = self.grid.first_selected().cloned();
         match e.panel {
             Panel::Create | Panel::Details => {
-                let name = e.name.trim();
-                if name.is_empty() {
-                    self.error = Some("Enter a title.".into());
-                    return Task::none();
+                let range = match &e.choice {
+                    Selection::Saved(key) | Selection::Restore(key) => {
+                        let activity = s.activities.iter().find(|a| a.id == *key);
+                        self.draft_range(e, activity)
+                    }
+                    _ => self.draft_range(e, None),
+                };
+                match save_block_details(e, &self.grid, s, old, description, range) {
+                    Ok((choice, block_id)) => {
+                        if let Some(c) = choice {
+                            self.session.choice = Some(c);
+                        }
+                        self.select_after_save = vec![block_id];
+                    }
+                    Err(err) => return self.reject(err),
                 }
-                let creating = e.panel == Panel::Create;
-                use crate::editor::Selection;
-                let choice = match &e.choice {
-                    Selection::Saved(id) | Selection::Restore(id) => Some(id.as_str()),
-                    Selection::Create | Selection::Typing | Selection::NewActivity => None,
-                };
-                if name.encode_utf16().count() > 60 || description.encode_utf16().count() > 500 {
-                    self.error = Some(
-                        "Use up to 60 characters for the name and 500 for the description.".into(),
-                    );
-                    return Task::none();
-                }
-                let matching = if matches!(e.choice, Selection::NewActivity) {
-                    let activity = dawkly_core::workspace::Activity {
-                        id: id(),
-                        name: name.into(),
-                        color: old
-                            .as_ref()
-                            .map(|b| b.color.clone())
-                            .unwrap_or_else(|| COLORS[s.activities.len() % COLORS.len()].into()),
-                        profile: Default::default(),
-                    };
-                    if let Err(error) = s.save_activity(activity) {
-                        return self.reject(error);
-                    }
-                    Some(s.activities.len() - 1)
-                } else {
-                    choice.and_then(|key| s.activities.iter().position(|a| a.id == key))
-                };
-                let b = if let Some(index) = matching {
-                    let range = self.draft_range(e, Some(&s.activities[index]));
-                    let a = &mut s.activities[index];
-                    if !creating {
-                        a.profile.icon = e.icon.clone()
-                    }
-                    let mut b =
-                        old.unwrap_or_else(|| Block::for_activity(id(), a, range.0, range.1));
-                    b.change_activity(
-                        a,
-                        (e.written
-                            || matches!(e.choice, Selection::NewActivity)
-                                && !description.is_empty())
-                        .then_some(description),
-                    );
-                    if matches!(e.choice, Selection::Restore(_)) {
-                        a.profile.archived = None;
-                    }
-                    if e.remember && a.profile.removed_from_library != Some(true) {
-                        a.profile.description = b.profile.description.clone();
-                    }
-                    if creating && self.grid.slot.is_none() {
-                        a.profile.last_duration = Some((b.end - b.start) as u32);
-                    }
-                    if creating
-                        || self
-                            .grid
-                            .first_selected()
-                            .is_some_and(|selected| selected.activity_id != b.activity_id)
-                    {
-                        self.session.choice =
-                            Some(dawkly_core::activity::name_key(&s.activities[index].name));
-                        let selected = s.activities.remove(index);
-                        s.activities.insert(0, selected);
-                    }
-                    b
-                } else {
-                    let (start, end) = self.draft_range(e, None);
-                    let mut b = old.unwrap_or_else(|| {
-                        Block::titled(
-                            id(),
-                            name.into(),
-                            COLORS[s.activities.len() % COLORS.len()].into(),
-                            start,
-                            end,
-                        )
-                    });
-                    b.activity_id.clear();
-                    b.profile.title = Some(name.into());
-                    b.profile.icon = e.icon.clone();
-                    if e.written {
-                        b.set_description(description);
-                    }
-                    b
-                };
-                self.select_after_save = vec![b.id.clone()];
-                s.put(b);
             }
             Panel::MenuDescription => {
                 if description.encode_utf16().count() > 500 {
@@ -425,8 +446,7 @@ impl App {
             Panel::Time => {
                 if let Some(b) = old {
                     let Some((a, z)) = e.interval() else {
-                        self.error = Some("Enter two different times.".into());
-                        return Task::none();
+                        return self.reject("Enter two different times.");
                     };
                     s.resize(
                         b,
@@ -451,29 +471,8 @@ impl App {
                 }
             }
             Panel::Activity => {
-                let Some(mut a) = e.activity.clone() else {
-                    return Task::none();
-                };
-                a.name = e.name.clone();
-                a.color = color.unwrap();
-                a.profile.icon = e.icon.clone();
-                a.profile.description = (!description.is_empty()).then(|| description.clone());
-                if description.encode_utf16().count() > 500 {
-                    return self.reject("Use up to 500 characters.");
-                }
-                if a.profile.alerts.is_some() || e.alerts != Default::default() {
-                    a.profile.alerts = Some(e.alerts.clone());
-                }
-                a.profile.default_duration = if e.duration.is_empty() {
-                    None
-                } else {
-                    let Ok(d) = e.duration.parse() else {
-                        return self.reject("Enter a duration in minutes.");
-                    };
-                    Some(d)
-                };
-                if let Err(msg) = s.save_activity(a) {
-                    return self.reject(msg);
+                if let Err(err) = save_activity_edit(e, s, color.unwrap(), description) {
+                    return self.reject(err);
                 }
             }
             Panel::Repeat => {
@@ -539,6 +538,7 @@ impl App {
             },
         )
     }
+
     pub fn apply(&mut self, msg: Message) -> Task<Message> {
         let mut next = self.session.data.clone();
         let s = &mut next.schedule;
@@ -565,9 +565,11 @@ impl App {
                 if self.clipboard.is_empty() {
                     return Task::none();
                 }
-                if self.clipboard.iter().any(|b| {
-                    !b.standalone() && !s.activities.iter().any(|a| a.id == b.activity_id)
-                }) {
+                if self
+                    .clipboard
+                    .iter()
+                    .any(|b| !b.standalone() && !s.activities.iter().any(|a| a.id == b.activity_id))
+                {
                     self.clipboard.clear();
                     return self.reject("The copied activity is no longer available.");
                 }
@@ -644,8 +646,7 @@ impl App {
                         .as_ref()
                         .is_some_and(|e| e.panel == Panel::Reset)
                     {
-                        self.grid.viewport = Default::default();
-                        return self.open_editor(Panel::Settings, None);
+                        return self.finish_reset();
                     }
                     self.error = None;
                     return Task::none();
@@ -656,4 +657,123 @@ impl App {
         }
         self.session.commit(next, change)
     }
+}
+
+fn save_block_details(
+    e: &Editor,
+    grid: &Grid,
+    s: &mut Schedule,
+    old: Option<Block>,
+    description: String,
+    range: (i64, i64),
+) -> Result<(Option<String>, String), &'static str> {
+    let name = e.name.trim();
+    if name.is_empty() {
+        return Err("Enter a title.");
+    }
+    let creating = e.panel == Panel::Create;
+    let choice = match &e.choice {
+        Selection::Saved(id) | Selection::Restore(id) => Some(id.as_str()),
+        Selection::Create | Selection::Typing | Selection::NewActivity => None,
+    };
+    if name.encode_utf16().count() > 60 || description.encode_utf16().count() > 500 {
+        return Err("Use up to 60 characters for the name and 500 for the description.");
+    }
+    let matching = if matches!(e.choice, Selection::NewActivity) {
+        let activity = dawkly_core::workspace::Activity {
+            id: id(),
+            name: name.into(),
+            color: old
+                .as_ref()
+                .map(|b| b.color.clone())
+                .unwrap_or_else(|| COLORS[s.activities.len() % COLORS.len()].into()),
+            profile: Default::default(),
+        };
+        s.save_activity(activity)?;
+        Some(s.activities.len() - 1)
+    } else {
+        choice.and_then(|key| s.activities.iter().position(|a| a.id == key))
+    };
+    let mut picked_choice = None;
+    let b = if let Some(index) = matching {
+        let a = &mut s.activities[index];
+        if !creating {
+            a.profile.icon = e.icon.clone()
+        }
+        let mut b = old.unwrap_or_else(|| Block::for_activity(id(), a, range.0, range.1));
+        b.change_activity(
+            a,
+            (e.written || matches!(e.choice, Selection::NewActivity) && !description.is_empty())
+                .then_some(description),
+        );
+        if matches!(e.choice, Selection::Restore(_)) {
+            a.profile.archived = None;
+        }
+        if e.remember && a.profile.removed_from_library != Some(true) {
+            a.profile.description = b.profile.description.clone();
+        }
+        if creating && grid.slot.is_none() {
+            a.profile.last_duration = Some((b.end - b.start) as u32);
+        }
+        if creating
+            || grid
+                .first_selected()
+                .is_some_and(|selected| selected.activity_id != b.activity_id)
+        {
+            picked_choice = Some(dawkly_core::activity::name_key(&s.activities[index].name));
+            let selected = s.activities.remove(index);
+            s.activities.insert(0, selected);
+        }
+        b
+    } else {
+        let mut b = old.unwrap_or_else(|| {
+            Block::titled(
+                id(),
+                name.into(),
+                COLORS[s.activities.len() % COLORS.len()].into(),
+                range.0,
+                range.1,
+            )
+        });
+        b.activity_id.clear();
+        b.profile.title = Some(name.into());
+        b.profile.icon = e.icon.clone();
+        if e.written {
+            b.set_description(description);
+        }
+        b
+    };
+    let block_id = b.id.clone();
+    s.put(b);
+    Ok((picked_choice, block_id))
+}
+
+fn save_activity_edit(
+    e: &Editor,
+    s: &mut Schedule,
+    color: String,
+    description: String,
+) -> Result<(), &'static str> {
+    let Some(mut a) = e.activity.clone() else {
+        return Ok(());
+    };
+    a.name = e.name.clone();
+    a.color = color;
+    a.profile.icon = e.icon.clone();
+    a.profile.description = (!description.is_empty()).then(|| description.clone());
+    if description.encode_utf16().count() > 500 {
+        return Err("Use up to 500 characters.");
+    }
+    if a.profile.alerts.is_some() || e.alerts != Default::default() {
+        a.profile.alerts = Some(e.alerts.clone());
+    }
+    a.profile.default_duration = if e.duration.is_empty() {
+        None
+    } else {
+        let Ok(d) = e.duration.parse() else {
+            return Err("Enter a duration in minutes.");
+        };
+        Some(d)
+    };
+    s.save_activity(a)
 }

@@ -1,0 +1,258 @@
+use crate::{
+    now,
+    platform::{self, tray},
+    App, CloseIntent, Message,
+};
+use dawkly_core::calendar::DAY;
+use iced::{window, Size, Task};
+
+pub(super) fn next_local_midnight(now: chrono::DateTime<chrono::Local>) -> Option<i64> {
+    use chrono::{Duration, TimeZone};
+    let tomorrow = now.date_naive().succ_opt()?;
+    let wall = tomorrow.and_hms_opt(0, 0, 0)?;
+    if let Some(instant) = chrono::Local.from_local_datetime(&wall).earliest() {
+        return Some(instant.timestamp());
+    }
+    (1..=180)
+        .find_map(|m| {
+            chrono::Local
+                .from_local_datetime(&(wall + Duration::minutes(m)))
+                .earliest()
+        })
+        .map(|instant| instant.timestamp())
+}
+
+impl App {
+    fn toolbar_insets(&self) -> (i32, i32) {
+        if self.in_settings_view() {
+            (0, 108)
+        } else {
+            crate::view::TOOLBAR_INSETS
+        }
+    }
+
+    pub(super) fn sync_insets(&self) {
+        if self.integrated && self.handle != 0 {
+            // SAFETY: this handler runs on the event loop owning the main HWND.
+            unsafe { dawkly_frame::set_insets(self.handle as _, self.toolbar_insets()) }
+        }
+    }
+
+    pub(crate) fn dismiss(&mut self) -> Task<Message> {
+        self.overflow = None;
+        self.tray_focus = None;
+        self.mute_menu = false;
+        self.mute_hover = None;
+        self.popup.take().map(window::close).unwrap_or_default()
+    }
+
+    pub(super) fn resize_tray(&self, id: window::Id) -> Task<Message> {
+        let mut size = Size::new(platform::TRAY_WIDTH, self.popup_height);
+        let (mut pos, left) = platform::popup_position(self.popup_anchor.0, size);
+        if self.mute_menu {
+            size.width += platform::MUTE_WIDTH;
+            if left {
+                pos.x -= platform::MUTE_WIDTH;
+            }
+        }
+        Task::batch([window::resize(id, size), window::move_to(id, pos)]).chain(tray::shape(
+            id,
+            self.popup_height,
+            self.mute_menu,
+            left,
+        ))
+    }
+
+    pub(crate) fn request_close(&mut self, intent: CloseIntent) -> Task<Message> {
+        if self.session.pending {
+            if !matches!(self.closing, Some(CloseIntent::Quit)) {
+                self.closing = Some(intent);
+            }
+            return Task::none();
+        }
+        let intent = match self.flush_inline_before_close(intent) {
+            Ok(save) => return save,
+            Err(intent) => intent,
+        };
+        platform::host::remember(
+            &self.session.store.lock().unwrap(),
+            self.handle,
+            matches!(intent, CloseIntent::Tray(_)),
+            now().div_euclid(DAY),
+        );
+        self.session.save_view(self.grid.saved_view());
+        self.cancel();
+        if let CloseIntent::Tray(id) = intent {
+            if self.tray.as_ref().and_then(|t| t.rect()).is_none() {
+                return window::minimize(id, true);
+            }
+        }
+        platform::host::hide_before_destroy(self.handle);
+        match intent {
+            CloseIntent::Quit => {
+                self.session.cleanup_demo();
+                iced::exit()
+            }
+            CloseIntent::Tray(id) => {
+                self.grid.clear_render_data();
+                self.main = None;
+                self.handle = 0;
+                self.integrated = false;
+                window::close(id)
+            }
+        }
+    }
+
+    pub(super) fn handle_lifecycle(&mut self, msg: Message) -> Task<Message> {
+        match msg {
+            Message::Init => {
+                if !std::env::args().any(|s| s == "--no-tray") {
+                    self.tray = tray::icon();
+                }
+                self.reload_sounds();
+                let automatic = std::env::args_os().any(|a| a == "--autostart");
+                if platform::host::show(
+                    &self.session.store.lock().unwrap(),
+                    automatic,
+                    self.tray.is_some(),
+                    now().div_euclid(DAY),
+                ) {
+                    return self.update(Message::Open);
+                }
+            }
+            Message::SystemTheme(light) => {
+                if self.light != light {
+                    self.light = light;
+                    self.sync_caption();
+                    self.grid.clear_render_data();
+                }
+            }
+            Message::RecreateTray => {
+                if !std::env::args().any(|s| s == "--no-tray") {
+                    self.tray = tray::icon();
+                }
+            }
+            Message::Handle(id, handle) if self.main == Some(id) => {
+                self.handle = handle;
+                // Winit owns the client surface. Keep an ordinary caption if subclassing fails.
+                self.integrated =
+                    unsafe { dawkly_frame::attach(handle as _, self.toolbar_insets()) };
+                self.sync_caption();
+                platform::host::restore(&self.session.store.lock().unwrap(), handle);
+                return window::scale_factor(id).map(move |scale| Message::DisplayScale(id, scale));
+            }
+            Message::DisplayScale(id, _) if self.popup == Some(id) => {
+                return tray::shape(id, self.popup_height, self.mute_menu, self.popup_anchor.1)
+            }
+            Message::DisplayScale(id, scale) if self.main == Some(id) => {
+                self.grid.display_scale = scale;
+            }
+            Message::Open => {
+                self.grid.now = now();
+                let close = self.dismiss();
+                if let Some(id) = self.main {
+                    return close
+                        .chain(window::minimize(id, false))
+                        .chain(window::gain_focus(id));
+                }
+                let (id, open) = window::open(window::Settings {
+                    position: window::Position::Centered,
+                    size: Size::new(1150., 760.),
+                    icon: window::icon::from_rgba(
+                        include_bytes!("../../assets/icon.rgba").to_vec(),
+                        32,
+                        32,
+                    )
+                    .ok(),
+                    min_size: Some(Size::new(
+                        dawkly_frame::MIN_WIDTH as f32,
+                        dawkly_frame::MIN_HEIGHT as f32,
+                    )),
+                    exit_on_close_request: false,
+                    ..Default::default()
+                });
+                self.main = Some(id);
+                return close.chain(open.then(|id| {
+                    window::run(id, move |w| {
+                        use iced::window::raw_window_handle::RawWindowHandle;
+                        let handle = match w.window_handle().map(|v| v.as_raw()) {
+                            Ok(RawWindowHandle::Win32(raw)) => raw.hwnd.get(),
+                            _ => 0,
+                        };
+                        Message::Handle(id, handle)
+                    })
+                }));
+            }
+            Message::Popup(p) => {
+                if self.popup.is_some() {
+                    return self.dismiss();
+                }
+                self.grid.now = now();
+                self.popup_height = self.tray_height();
+                let height = self.popup_height;
+                let size = Size::new(platform::TRAY_WIDTH, height);
+                let (position, left) = platform::popup_position(p, size);
+                self.popup_anchor = (p, left);
+                self.overflow = tray::overflow_at(p);
+                let passive = self.overflow.is_some();
+                let (id, open) = window::open(window::Settings {
+                    position: window::Position::Specific(position),
+                    size,
+                    visible: false,
+                    decorations: false,
+                    resizable: false,
+                    level: window::Level::AlwaysOnTop,
+                    exit_on_close_request: false,
+                    ..Default::default()
+                });
+                self.popup = Some(id);
+                let dark = self.dark();
+                return open.then(move |id| {
+                    tray::shape(id, height, false, false).chain(tray::show(id, passive, dark))
+                });
+            }
+            Message::Focused(id) => {
+                if self.popup == Some(id) {
+                    self.overflow = None;
+                }
+            }
+            Message::CheckOverflow => {
+                if self.overflow.is_some_and(|h| !tray::overflow_visible(h)) {
+                    return self.dismiss();
+                }
+            }
+            Message::Quit => return self.request_close(CloseIntent::Quit),
+            Message::Close(id) if self.main == Some(id) => {
+                // Capture Shift now, before a pending write or note autosave finishes.
+                let intent = if dawkly_frame::take_shift_close(self.handle as _)
+                    || platform::shift_down()
+                    || self.tray.is_none()
+                {
+                    CloseIntent::Quit
+                } else {
+                    CloseIntent::Tray(id)
+                };
+                return self.request_close(intent);
+            }
+            Message::Blur(id) | Message::Close(id) if self.popup == Some(id) => {
+                return self.dismiss()
+            }
+            Message::Blur(_) => {
+                if let Some(origin) = self.gesture.take() {
+                    self.grid.rollback(origin, &self.session.data.schedule);
+                    self.finish_gesture();
+                }
+                self.grid.hot = None;
+                self.grid.hovered_link = None;
+                if self.editor.is_none() {
+                    self.grid.corner = None;
+                }
+                self.shift = false;
+                self.copy_hover = false;
+                self.preview_previous();
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+}
