@@ -13,7 +13,7 @@ fn runtime_start_demo_skips_loop_and_check_handles_recovery_and_play_errors() {
     let (_rt_demo, task) = Runtime::start(&demo_session);
     assert!(iced_runtime::task::into_stream(task).is_none());
     drop(demo_session);
-    let _ = std::fs::remove_dir_all(&dir);
+    drop(std::fs::remove_dir_all(&dir));
 
     let rec_dir = std::env::temp_dir().join(crate::session::id());
     std::fs::create_dir_all(&rec_dir).unwrap();
@@ -44,6 +44,6 @@ fn runtime_start_demo_skips_loop_and_check_handles_recovery_and_play_errors() {
         )))
     ));
     drop((runtime, real_session, rec_session));
-    let _ = std::fs::remove_dir_all(&rec_dir);
-    let _ = std::fs::remove_dir_all(&real_dir);
+    drop(std::fs::remove_dir_all(&rec_dir));
+    drop(std::fs::remove_dir_all(&real_dir));
 }

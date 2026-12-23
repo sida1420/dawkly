@@ -258,9 +258,13 @@ impl iced_core::Widget<crate::Message, Theme, iced::Renderer> for Shadow {
             dark: theme.extended_palette().is_dark,
         };
         let mut cache = tree.state.downcast_ref::<ShadowCache>().borrow_mut();
-        if cache.as_ref().is_none_or(|(old, _)| *old != key) {
-            *cache = Some((key, key.raster()));
-        }
+        let handle = if let Some((_, handle)) = cache.as_ref().filter(|(old, _)| *old == key) {
+            handle.clone()
+        } else {
+            let handle = key.raster();
+            *cache = Some((key, handle.clone()));
+            handle
+        };
         let bounds = iced::Rectangle {
             x: b.x.round() - PAD as f32,
             y: b.y.round() - (PAD - OFFSET) as f32,
@@ -269,7 +273,7 @@ impl iced_core::Widget<crate::Message, Theme, iced::Renderer> for Shadow {
         };
         iced_core::image::Renderer::draw_image(
             renderer,
-            iced_core::Image::new(cache.as_ref().unwrap().1.clone()),
+            iced_core::Image::new(handle),
             bounds,
             bounds,
         );

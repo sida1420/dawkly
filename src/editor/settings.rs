@@ -478,13 +478,14 @@ impl App {
         };
         let mut parts = Vec::new();
         for (when, mode) in [("Before", &a.before), ("Start", &a.start), ("End", &a.end)] {
-            if *mode != AlertMode::Default {
-                let id = serde_json::to_value(mode).unwrap();
-                parts.push(format!(
-                    "{when}: {}",
-                    mode_name(id.as_str().unwrap()).to_lowercase()
-                ));
-            }
+            let label = match mode {
+                AlertMode::Default => continue,
+                AlertMode::Both => mode_name("both"),
+                AlertMode::Popup => mode_name("popup"),
+                AlertMode::Sound => mode_name("sound"),
+                AlertMode::Off => mode_name("off"),
+            };
+            parts.push(format!("{when}: {}", label.to_lowercase()));
         }
         if a.sound != "default" {
             parts.push(self.sound_name(&a.sound).to_owned());

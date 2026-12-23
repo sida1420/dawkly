@@ -562,7 +562,7 @@ fn more_actions_hover_cancels_stale_transitions_and_preserves_parent() {
         let anchor = a.editor.as_ref().unwrap().anchor;
         // Deliver timer completions explicitly, including those already cancelled.
         let hover = |a: &mut App, inside| {
-            let _ = a.update(Message::MoreHover(Trigger, inside));
+            drop(a.update(Message::MoreHover(Trigger, inside)));
             Message::MoreDelay(a.editor.as_ref().unwrap().more_delay.unwrap(), inside)
         };
         let pending = hover(a, true);
@@ -576,7 +576,7 @@ fn more_actions_hover_cancels_stale_transitions_and_preserves_parent() {
         send(a, Message::MoreHover(Trigger, false));
         send(a, closing);
         assert_eq!(a.editor.as_ref().unwrap().panel, Panel::More);
-        let _ = a.update(Message::MoreHover(Submenu, false));
+        drop(a.update(Message::MoreHover(Submenu, false)));
         let token = a.editor.as_ref().unwrap().more_delay.unwrap();
         send(a, Message::MoreDelay(token, false));
         assert_eq!(a.editor.as_ref().unwrap().panel, Panel::Menu);

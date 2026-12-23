@@ -14,8 +14,11 @@ pub fn play_windows_default() -> Result<(), Box<dyn std::error::Error>> {
     const CURRENT: &str = r"AppEvents\Schemes\Apps\.Default\Notification.Reminder\.Current";
     const NOT_FOUND: i32 = 0x80070002_u32 as i32;
     let flags = SND_NODEFAULT | SND_SYSTEM;
-    let play =
-        |name, source| unsafe { PlaySoundW(name, std::ptr::null_mut(), flags | source) != 0 };
+    let play = |name, source| {
+        // SAFETY: Callers pass either a static `w!` literal or a null-terminated UTF-16 `Vec<u16>`
+        // buffer kept alive for this synchronous call; `hmod` is null because `SND_RESOURCE` is unused.
+        unsafe { PlaySoundW(name, std::ptr::null_mut(), flags | source) != 0 }
+    };
     if play(w!("Notification.Reminder"), SND_ALIAS) {
         return Ok(());
     }
@@ -81,7 +84,7 @@ mod tests {
         let mut wav = b"RIFF\xc4\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\xa0\x00\x00\x00".to_vec();
         wav.resize(204, 0);
         // Valid WAV either plays or returns a missing-device error without panicking.
-        let _ = play_sound(wav, f32::NAN);
-        let _ = super::play_windows_default();
+        drop(play_sound(wav, f32::NAN));
+        drop(super::play_windows_default());
     }
 }

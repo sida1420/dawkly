@@ -40,8 +40,6 @@ fn tray_mute_duration_is_a_dismissible_child() {
 
 #[test]
 fn tray_keeps_quit_visible_with_or_without_status() {
-    use iced::{Color, Pixels, Size};
-    use iced_core::renderer::Headless;
     with_app(|a| {
         let popup = window::Id::unique();
         a.popup = Some(popup);
@@ -75,91 +73,98 @@ fn tray_keeps_quit_visible_with_or_without_status() {
             let has_next = range.end > 2;
             a.session.data.schedule.blocks = all[range].to_vec();
             assert_eq!(a.tray_height(), height);
-            for (label, open, left) in [
+            for variant in [
                 ("main", false, false),
                 ("left", true, true),
                 ("right", true, false),
             ] {
-                a.mute_menu = open;
-                a.popup_anchor.1 = left;
-                let mut size = iced::Size::new(platform::TRAY_WIDTH, a.tray_height());
-                if open {
-                    size.width += platform::MUTE_WIDTH;
-                }
-                let mut renderer = iced::Renderer::new(Font::with_name("Segoe UI"), Pixels(14.));
-                let mut ui = iced_runtime::UserInterface::build(
-                    a.view(popup),
-                    size,
-                    Default::default(),
-                    &mut renderer,
-                );
-                let theme = crate::style::theme(true);
-                ui.draw(
-                    &mut renderer,
-                    &theme,
-                    &iced_core::renderer::Style {
-                        text_color: theme.palette().text,
-                    },
-                    iced::mouse::Cursor::Unavailable,
-                );
-                let size = Size::new(size.width as u32, size.height as u32);
-                let image = renderer.screenshot(size, 1., Color::BLACK);
-                let offset = if left {
-                    platform::MUTE_WIDTH as usize
-                } else {
-                    0
-                };
-                // Current starts exactly at t, so only Next has an activity-colored mark.
-                let mut swatch_pixels = 0;
-                for pixel in image
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, p)| (p[..3] == [0xe4, 0x30, 0x77]).then_some(i))
-                {
-                    let x = pixel % size.width as usize;
-                    assert!(
-                        x > offset + 30 && x < offset + 65,
-                        "unexpected tray marker at {x}"
-                    );
-                    swatch_pixels += 1;
-                }
-                if has_next {
-                    assert!(
-                        (64..100).contains(&swatch_pixels),
-                        "swatch pixels {swatch_pixels}"
-                    );
-                } else {
-                    assert_eq!(swatch_pixels, 0);
-                }
-                let has_label = |y: usize| {
-                    (offset + 11..offset + 46)
-                        .any(|x| image[(y * size.width as usize + x) * 4] > 110)
-                };
-                let h = size.height as usize;
-                if open {
-                    let x = if left { 12 } else { size.width as usize - 136 };
-                    for index in 0..3 {
-                        let top = h - platform::tray::FLYOUT_HEIGHT as usize
-                            + 4
-                            + index * platform::tray::ACTION_HEIGHT as usize;
-                        assert!(
-                            (top..top + 29)
-                                .filter(|y| (x..x + 45)
-                                    .any(|xx| image[(y * size.width as usize + xx) * 4] > 110))
-                                .count()
-                                >= 7,
-                            "missing mute option {index}, left={left}"
-                        );
-                    }
-                }
-                assert!(
-                    (h - 26..h - 4).filter(|&y| has_label(y)).count() >= 7,
-                    "{label}"
-                );
-                assert!(!(h - 3..h).any(has_label), "{label} clipped");
+                verify_tray_render_variant(a, popup, has_next, variant);
             }
         }
     });
+}
+
+fn verify_tray_render_variant(
+    a: &mut App,
+    popup: window::Id,
+    has_next: bool,
+    (label, open, left): (&str, bool, bool),
+) {
+    use iced::{Color, Pixels, Size};
+    use iced_core::renderer::Headless;
+    a.mute_menu = open;
+    a.popup_anchor.1 = left;
+    let mut size = iced::Size::new(platform::TRAY_WIDTH, a.tray_height());
+    if open {
+        size.width += platform::MUTE_WIDTH;
+    }
+    let mut renderer = iced::Renderer::new(Font::with_name("Segoe UI"), Pixels(14.));
+    let mut ui =
+        iced_runtime::UserInterface::build(a.view(popup), size, Default::default(), &mut renderer);
+    let theme = crate::style::theme(true);
+    ui.draw(
+        &mut renderer,
+        &theme,
+        &iced_core::renderer::Style {
+            text_color: theme.palette().text,
+        },
+        iced::mouse::Cursor::Unavailable,
+    );
+    let size = Size::new(size.width as u32, size.height as u32);
+    let image = renderer.screenshot(size, 1., Color::BLACK);
+    let offset = if left {
+        platform::MUTE_WIDTH as usize
+    } else {
+        0
+    };
+    // Current starts exactly at t, so only Next has an activity-colored mark.
+    let mut swatch_pixels = 0;
+    for pixel in image
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| (p[..3] == [0xe4, 0x30, 0x77]).then_some(i))
+    {
+        let x = pixel % size.width as usize;
+        assert!(
+            x > offset + 30 && x < offset + 65,
+            "unexpected tray marker at {x}"
+        );
+        swatch_pixels += 1;
+    }
+    if has_next {
+        assert!(
+            (64..100).contains(&swatch_pixels),
+            "swatch pixels {swatch_pixels}"
+        );
+    } else {
+        assert_eq!(swatch_pixels, 0);
+    }
+    let has_label = |y: usize| {
+        (offset + 11..offset + 46).any(|x| image[(y * size.width as usize + x) * 4] > 110)
+    };
+    let h = size.height as usize;
+    if open {
+        let x = if left { 12 } else { size.width as usize - 136 };
+        for index in 0..3 {
+            let top = h - platform::tray::FLYOUT_HEIGHT as usize
+                + 4
+                + index * platform::tray::ACTION_HEIGHT as usize;
+            assert!(
+                (top..top + 29)
+                    .filter(
+                        |y| (x..x + 45).any(|xx| image[(y * size.width as usize + xx) * 4] > 110)
+                    )
+                    .count()
+                    >= 7,
+                "missing mute option {index}, left={left}"
+            );
+        }
+    }
+    assert!(
+        (h - 26..h - 4).filter(|&y| has_label(y)).count() >= 7,
+        "{label}"
+    );
+    assert!(!(h - 3..h).any(has_label), "{label} clipped");
 }

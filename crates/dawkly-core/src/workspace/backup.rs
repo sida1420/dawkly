@@ -221,7 +221,7 @@ pub fn write_file(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> R
     drop(file);
     let published = written.and_then(|_| Ok(fs::rename(&temporary, path)?));
     if published.is_err() {
-        let _ = fs::remove_file(temporary);
+        drop(fs::remove_file(temporary));
     }
     published
 }
@@ -336,7 +336,7 @@ fn restore_into(store: &mut Store, archive: &Archive) -> Result<Option<String>> 
                 return Ok(None);
             }
             Err(error) => {
-                let _ = fs::remove_file(path);
+                drop(fs::remove_file(path));
                 return Err(error);
             }
         }
@@ -361,7 +361,7 @@ struct Automatic {
 pub fn automatic_backup(state: &WorkspaceState, day: NaiveDate) -> Result<()> {
     let day = day.to_string();
     let (revision, directory, archive) = {
-        let store = state.lock().unwrap();
+        let store = state.lock().map_err(|_| "Workspace lock poisoned.")?;
         if store.is_recovering() {
             return Ok(());
         }
@@ -390,7 +390,7 @@ pub fn automatic_backup(state: &WorkspaceState, day: NaiveDate) -> Result<()> {
     archive.write_file(&directory.join(format!("automatic-{day}.dawkly")))?;
     state
         .lock()
-        .unwrap()
+        .map_err(|_| "Workspace lock poisoned.")?
         .set_metadata(LAST_AUTOMATIC, &Automatic { day, revision })?;
     prune_automatic(&directory)
 }

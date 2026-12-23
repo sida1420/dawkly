@@ -530,11 +530,52 @@ fn marquee_outlines_follow_the_pointer_before_release() {
     assert_eq!(ids, vec![0, 1]);
 }
 
-#[test]
-fn dragging_another_card_replaces_the_old_highlight_until_cancel() {
+fn render_drag_snapshot(g: &Grid) -> Vec<u8> {
     use iced::{Color, Font, Pixels};
     use iced_core::renderer::Headless;
     use iced_graphics::geometry::Renderer as _;
+    let mut renderer = Renderer::new(Font::default(), Pixels(14.));
+    for layer in g.paint(
+        &Pointer::default(),
+        &renderer,
+        Rectangle::with_size(Size::new(755., 720.)),
+        true,
+        None,
+    ) {
+        renderer.draw_geometry(layer);
+    }
+    renderer.screenshot(Size::new(755, 720), 1., Color::BLACK)
+}
+
+fn assert_three_card_fade(grid: &mut Grid) {
+    grid.blocks[1] = grid.blocks[1].shifted(-180);
+    grid.clear_render_data();
+    let boxes = grid.layout.get(grid, Size::new(755., 720.));
+    let [(rear, _, _), (middle, mid, _), (front, top, _)] = boxes[..] else {
+        panic!("expected three cards")
+    };
+    drop(boxes);
+    grid.blocks[rear].color = "#ff0000".into();
+    grid.blocks[middle].color = "#00ff00".into();
+    grid.blocks[front].color = "#0000ff".into();
+    let sample_pair = |g: &Grid| {
+        let image = render_drag_snapshot(g);
+        [mid.x + (top.x - mid.x) / 2., top.x + top.width / 2.]
+            .map(|x| image[4 * (755 * 78 + x as usize) + 1])
+    };
+    grid.selected.clear();
+    let [solid, covered] = sample_pair(grid);
+    grid.selected = vec![middle];
+    let [selected, through] = sample_pair(grid);
+    assert_eq!(selected, solid);
+    assert!(through > covered);
+    grid.selected.clear();
+    grid.focus = Some(middle);
+    assert_eq!(sample_pair(grid), [solid, through]);
+}
+
+#[test]
+fn dragging_another_card_replaces_the_old_highlight_until_cancel() {
     let mut data = Schedule::default();
     for start in [60, 240, 420] {
         data.put(Block::titled(
@@ -546,23 +587,10 @@ fn dragging_another_card_replaces_the_old_highlight_until_cancel() {
         ));
     }
     let mut grid = Grid::new(&data, 0, -1, 15);
-    let render = |g: &Grid| {
-        let mut renderer = Renderer::new(Font::default(), Pixels(14.));
-        for layer in g.paint(
-            &Pointer::default(),
-            &renderer,
-            Rectangle::with_size(Size::new(755., 720.)),
-            true,
-            None,
-        ) {
-            renderer.draw_geometry(layer);
-        }
-        renderer.screenshot(Size::new(755, 720), 1., Color::BLACK)
-    };
-    let plain = render(&grid);
+    let plain = render_drag_snapshot(&grid);
     grid.selected = vec![0, 1];
     grid.focus = Some(1);
-    let selected = render(&grid);
+    let selected = render_drag_snapshot(&grid);
     let rows = 755 * 4 * 190;
     assert!(plain[..rows] != selected[..rows]);
     for plan in [
@@ -571,11 +599,11 @@ fn dragging_another_card_replaces_the_old_highlight_until_cancel() {
     ] {
         grid.drag_preview(Some(plan));
         assert!(
-            render(&grid)[..rows] == plain[..rows],
+            render_drag_snapshot(&grid)[..rows] == plain[..rows],
             "old highlight painted during drag"
         );
         grid.drag_preview(None);
-        assert!(render(&grid) == selected);
+        assert!(render_drag_snapshot(&grid) == selected);
     }
 
     // On an exact overlap, changing the rear card must change the visible
@@ -591,7 +619,7 @@ fn dragging_another_card_replaces_the_old_highlight_until_cancel() {
     drop(overlap);
     let sample = |grid: &Grid| {
         let offset = 4 * (755 * 78 + (area.x + area.width / 2.) as usize);
-        render(grid)[offset]
+        render_drag_snapshot(grid)[offset]
     };
     grid.blocks[0].color = "#ff0000".into();
     grid.clear_render_data();
@@ -619,30 +647,7 @@ fn dragging_another_card_replaces_the_old_highlight_until_cancel() {
     }
     assert_ne!(opaque, blue);
 
-    grid.blocks[1] = grid.blocks[1].shifted(-180);
-    grid.clear_render_data();
-    let boxes = grid.layout.get(&grid, Size::new(755., 720.));
-    let [(rear, _, _), (middle, mid, _), (front, top, _)] = boxes[..] else {
-        panic!("expected three cards")
-    };
-    drop(boxes);
-    grid.blocks[rear].color = "#ff0000".into();
-    grid.blocks[middle].color = "#00ff00".into();
-    grid.blocks[front].color = "#0000ff".into();
-    let sample_pair = |g: &Grid| {
-        let image = render(g);
-        [mid.x + (top.x - mid.x) / 2., top.x + top.width / 2.]
-            .map(|x| image[4 * (755 * 78 + x as usize) + 1])
-    };
-    grid.selected.clear();
-    let [solid, covered] = sample_pair(&grid);
-    grid.selected = vec![middle];
-    let [selected, through] = sample_pair(&grid);
-    assert_eq!(selected, solid);
-    assert!(through > covered);
-    grid.selected.clear();
-    grid.focus = Some(middle);
-    assert_eq!(sample_pair(&grid), [solid, through]);
+    assert_three_card_fade(&mut grid);
 }
 
 #[test]

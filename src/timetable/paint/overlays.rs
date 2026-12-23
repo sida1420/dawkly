@@ -16,12 +16,8 @@ impl Grid {
         pointer: Option<Point>,
         layers: &mut Vec<Geometry>,
     ) {
-        let w = ctx.col_width;
         let mut f = Frame::new(renderer, b.size());
         let mut f_used = false;
-        let scale = self.display_scale;
-        let pixel = ctx.pixel;
-        let align = |v: f32, origin: f32| ((origin + v) * scale).round() / scale - origin;
         let y_at = |minute| self.viewport.screen(self.scale.fraction_at(minute)) * b.height;
 
         if let Some(slot) = self
@@ -29,23 +25,7 @@ impl Grid {
             .filter(|_| state.drag.is_none() && self.ghosts.is_empty())
         {
             f_used = true;
-            let x = self.gutter() + w * ((slot - self.week) / DAY) as f32;
-            let y = align(y_at(slot.rem_euclid(DAY)), b.y);
-            f.fill_rectangle(
-                Point::new(x - 2., y - 2.),
-                Size::new(w + 4., 5.),
-                Color::TRANSPARENT,
-            );
-            let mut left = align(x, b.x);
-            let end = align(x + w, b.x);
-            while left < end {
-                f.fill_rectangle(
-                    Point::new(left, y),
-                    Size::new((end - left).min(3.), pixel),
-                    ctx.colors.accent.scale_alpha(0.55),
-                );
-                left += 6.;
-            }
+            self.paint_slot_indicator(&mut f, b, ctx, slot);
         }
         if state.drag.is_none() && state.ruler.is_none() && self.ghosts.is_empty() {
             if self.blocks.is_empty() && self.slot.is_none() {
@@ -60,89 +40,143 @@ impl Grid {
                 );
             }
             let hovered = pointer.and_then(|p| self.hit(b, p));
-            if let Some((idx, rect, base)) = hovered {
-                let block = &self.blocks[idx];
-                let start = block.start;
-                if rect.height >= 18. && !(self.selected.len() > 1 && self.selected.contains(&idx))
-                {
-                    let width = (rect.width * 0.35).min(24.);
-                    let x = rect.x + (rect.width - width) * 0.5;
-                    // Snap the shared thickness once. At 125% two logical units
-                    // straddle 2.5 pixels, so snapping each edge can give unequal bars.
-                    // Stay within the card's edge padding, outside its note.
-                    let thickness = (2. * scale).floor().max(1.) / scale;
-                    let top = ((rect.y + b.y + 3.) * scale).floor() / scale - b.y - thickness;
-                    let bottom = ((rect.y + b.y + rect.height - 3.) * scale).ceil() / scale - b.y;
-                    for (y, active) in [(top, start >= base), (bottom, block.end <= base + DAY)] {
-                        if !active {
-                            continue;
-                        }
-                        let handle = Rectangle::new(Point::new(x, y), Size::new(width, thickness));
-                        let above = ctx
-                            .boxes
-                            .iter()
-                            .rev()
-                            .take_while(|(i, _, day)| (*i, *day) != (idx, base))
-                            .filter_map(|(_, other, _)| self.viewport.visible(*other, b.height));
-                        let draw = |f: &mut Frame, part: Rectangle| {
-                            stroke_bounds(f, part);
-                            if let Some(m) = ctx.motion.filter(|_| self.active_at_clock(idx, base))
-                            {
-                                f.with_save(|f| {
-                                    m.apply(f);
-                                    f.fill(
-                                        &Path::rectangle(part.position(), part.size()),
-                                        ctx.colors.text.scale_alpha(0.66),
-                                    );
-                                });
-                            } else {
-                                f.fill_rectangle(
-                                    part.position(),
-                                    part.size(),
-                                    ctx.colors.text.scale_alpha(0.66),
-                                );
-                            }
-                        };
-                        match corner::clip::exposed(handle, above) {
-                            None => {
-                                f_used = true;
-                                draw(&mut f, handle);
-                            }
-                            Some(parts) => {
-                                for part in parts {
-                                    f_used = true;
-                                    draw(&mut f, part);
-                                }
-                            }
-                        }
-                    }
-                }
+            if let Some(hovered) = hovered {
+                f_used |= self.paint_hover_handles(&mut f, b, ctx, hovered);
             }
             let time_width = if self.twelve { 50. } else { 28. };
             if let Some(pt) = pointer.filter(|p| {
                 p.x >= self.gutter() && p.x + 14. + time_width <= b.width && hovered.is_none()
             }) {
                 f_used = true;
-                let (_, minute) = self.point_time(pt, b.size());
-                let m = self.snap_minute(minute).clamp(0, DAY - self.snap);
-                let mut time = self.time(m);
-                if time.starts_with('0') {
-                    time.remove(0);
-                }
-                let pos = Point::new(pt.x + 14., (pt.y - 7.).clamp(0., (b.height - 14.).max(0.)));
-                // Fractional DPI can rasterize a glyph just outside Iced's text bounds.
-                // Include the fringe in the damage region when the time moves or disappears.
-                f.fill_rectangle(
-                    Point::new(pos.x - 2., pos.y - 2.),
-                    Size::new(time_width + 4., 18.),
-                    Color::TRANSPARENT,
-                );
-                label(&mut f, time, pos, 10., false, ctx.colors.text, None);
+                self.paint_pointer_time(&mut f, b, ctx, pt, time_width);
             }
         }
         if f_used {
             layers.push(f.into_geometry());
         }
+    }
+
+    fn paint_slot_indicator(&self, f: &mut Frame, b: Rectangle, ctx: &PaintCtx<'_>, slot: i64) {
+        let w = ctx.col_width;
+        let scale = self.display_scale;
+        let align = |v: f32, origin: f32| ((origin + v) * scale).round() / scale - origin;
+        let y = align(
+            self.viewport
+                .screen(self.scale.fraction_at(slot.rem_euclid(DAY)))
+                * b.height,
+            b.y,
+        );
+        let x = self.gutter() + w * ((slot - self.week) / DAY) as f32;
+        f.fill_rectangle(
+            Point::new(x - 2., y - 2.),
+            Size::new(w + 4., 5.),
+            Color::TRANSPARENT,
+        );
+        let mut left = align(x, b.x);
+        let end = align(x + w, b.x);
+        while left < end {
+            f.fill_rectangle(
+                Point::new(left, y),
+                Size::new((end - left).min(3.), ctx.pixel),
+                ctx.colors.accent.scale_alpha(0.55),
+            );
+            left += 6.;
+        }
+    }
+
+    fn paint_hover_handles(
+        &self,
+        f: &mut Frame,
+        b: Rectangle,
+        ctx: &PaintCtx<'_>,
+        hovered: (usize, Rectangle, i64),
+    ) -> bool {
+        let (idx, rect, base) = hovered;
+        let block = &self.blocks[idx];
+        if rect.height < 18. || (self.selected.len() > 1 && self.selected.contains(&idx)) {
+            return false;
+        }
+        let scale = self.display_scale;
+        let width = (rect.width * 0.35).min(24.);
+        let x = rect.x + (rect.width - width) * 0.5;
+        // Snap the shared thickness once. At 125% two logical units
+        // straddle 2.5 pixels, so snapping each edge can give unequal bars.
+        // Stay within the card's edge padding, outside its note.
+        let thickness = (2. * scale).floor().max(1.) / scale;
+        let top = ((rect.y + b.y + 3.) * scale).floor() / scale - b.y - thickness;
+        let bottom = ((rect.y + b.y + rect.height - 3.) * scale).ceil() / scale - b.y;
+        let mut drawn = false;
+        for (y, active) in [
+            (top, block.start >= base),
+            (bottom, block.end <= base + DAY),
+        ] {
+            if !active {
+                continue;
+            }
+            let handle = Rectangle::new(Point::new(x, y), Size::new(width, thickness));
+            let above = ctx
+                .boxes
+                .iter()
+                .rev()
+                .take_while(|(i, _, day)| (*i, *day) != (idx, base))
+                .filter_map(|(_, other, _)| self.viewport.visible(*other, b.height));
+            let draw = |f: &mut Frame, part: Rectangle| {
+                stroke_bounds(f, part);
+                if let Some(m) = ctx.motion.filter(|_| self.active_at_clock(idx, base)) {
+                    f.with_save(|f| {
+                        m.apply(f);
+                        f.fill(
+                            &Path::rectangle(part.position(), part.size()),
+                            ctx.colors.text.scale_alpha(0.66),
+                        );
+                    });
+                } else {
+                    f.fill_rectangle(
+                        part.position(),
+                        part.size(),
+                        ctx.colors.text.scale_alpha(0.66),
+                    );
+                }
+            };
+            match corner::clip::exposed(handle, above) {
+                None => {
+                    drawn = true;
+                    draw(f, handle);
+                }
+                Some(parts) => {
+                    for part in parts {
+                        drawn = true;
+                        draw(f, part);
+                    }
+                }
+            }
+        }
+        drawn
+    }
+
+    fn paint_pointer_time(
+        &self,
+        f: &mut Frame,
+        b: Rectangle,
+        ctx: &PaintCtx<'_>,
+        pt: Point,
+        time_width: f32,
+    ) {
+        let (_, minute) = self.point_time(pt, b.size());
+        let m = self.snap_minute(minute).clamp(0, DAY - self.snap);
+        let mut time = self.time(m);
+        if time.starts_with('0') {
+            time.remove(0);
+        }
+        let pos = Point::new(pt.x + 14., (pt.y - 7.).clamp(0., (b.height - 14.).max(0.)));
+        // Fractional DPI can rasterize a glyph just outside Iced's text bounds.
+        // Include the fringe in the damage region when the time moves or disappears.
+        f.fill_rectangle(
+            Point::new(pos.x - 2., pos.y - 2.),
+            Size::new(time_width + 4., 18.),
+            Color::TRANSPARENT,
+        );
+        label(f, time, pos, 10., false, ctx.colors.text, None);
     }
 
     pub(super) fn paint_drag_overlays(
@@ -188,83 +222,91 @@ impl Grid {
             .clamp(start.div_euclid(DAY), (end - 1).div_euclid(DAY))
             * DAY;
         if d.mode == Mode::Create {
-            // Keep 7 fixed slots so backwards multi-day drags never shift indices in
-            // damage::list, and fold the duration guide into the active day's cache so
-            // tiny-skia only processes one merged damage region and one Geometry group.
-            for n in 0..7 {
-                let base = self.week + n * DAY;
-                let layer = &self.paint_cache.days[n as usize];
-                let visible = (start < base + DAY && end > base)
-                    .then(|| {
-                        let rect =
-                            layout::draft_rect(self, self.surface(b.size()), base, start, end);
-                        self.viewport.visible(rect, b.height)
-                    })
-                    .flatten();
-                if let Some(r) = visible {
-                    let from = (start - base).max(0);
-                    let until = (end - base).min(DAY);
-                    let guide_minutes = (base == day).then_some(end - start);
-                    let key = Some(DraftKey {
-                        from,
-                        until,
-                        twelve: self.twelve,
-                        dark: ctx.dark,
-                        guide: guide_minutes,
-                    });
-                    if layer.draft_key.replace(key) != key {
-                        layer.draft.clear();
-                    }
-                    let mut bounds = r.expand(2.);
+            return self.paint_create_overlays(renderer, b, ctx, (start, end), day);
+        }
+        self.paint_resize_overlays(renderer, b, ctx, (start, end), day)
+    }
+
+    fn paint_create_overlays(
+        &self,
+        renderer: &Renderer,
+        b: Rectangle,
+        ctx: &PaintCtx<'_>,
+        (start, end): (i64, i64),
+        day: i64,
+    ) -> Vec<Geometry> {
+        let mut gesture = Vec::new();
+        // Keep 7 fixed slots so backwards multi-day drags never shift indices in
+        // damage::list, and fold the duration guide into the active day's cache so
+        // tiny-skia only processes one merged damage region and one Geometry group.
+        for n in 0..7 {
+            let base = self.week + n * DAY;
+            let layer = &self.paint_cache.days[n as usize];
+            let visible = (start < base + DAY && end > base)
+                .then(|| {
+                    let rect = layout::draft_rect(self, self.surface(b.size()), base, start, end);
+                    self.viewport.visible(rect, b.height)
+                })
+                .flatten();
+            if let Some(r) = visible {
+                let from = (start - base).max(0);
+                let until = (end - base).min(DAY);
+                let guide_minutes = (base == day).then_some(end - start);
+                let key = Some(DraftKey {
+                    from,
+                    until,
+                    twelve: self.twelve,
+                    dark: ctx.dark,
+                    guide: guide_minutes,
+                });
+                if layer.draft_key.replace(key) != key {
+                    layer.draft.clear();
+                }
+                let bounds = draft_bounds(r, b, guide_minutes);
+                gesture.push(layer.draft.draw_with_bounds(renderer, bounds, |f| {
+                    draft(
+                        f,
+                        r,
+                        format!("{} - {}", self.time(from), self.time(until)),
+                        ctx.dark,
+                        &self.paint_cache.labels,
+                    );
                     if let Some(minutes) = guide_minutes {
                         let top = r.y.max(0.);
                         let bottom = (r.y + r.height).min(b.height);
-                        let right = (r.x + r.width + 2.).min(b.width - 2.);
-                        let width = crate::editor::duration(minutes).len() as f32 * 6.5 + 12.;
-                        let left = (r.x - 2.).min((right - width - 2.).max(0.)).max(0.);
-                        let top_b = (top - 25.).max(0.);
-                        let bottom_b = (bottom + 27.).min(b.height);
-                        let guide_box = Rectangle::new(
-                            Point::new(left, top_b),
-                            Size::new((right + 6. - left).max(1.), (bottom_b - top_b).max(1.)),
-                        );
-                        bounds = bounds.union(&guide_box);
-                    }
-                    gesture.push(layer.draft.draw_with_bounds(renderer, bounds, |f| {
-                        draft(
+                        duration_guide(
                             f,
-                            r,
-                            format!("{} - {}", self.time(from), self.time(until)),
-                            ctx.dark,
+                            (r.x + r.width + 2.).min(b.width - 2.),
+                            top..bottom,
+                            minutes,
                             &self.paint_cache.labels,
+                            ctx,
+                            false,
                         );
-                        if let Some(minutes) = guide_minutes {
-                            let top = r.y.max(0.);
-                            let bottom = (r.y + r.height).min(b.height);
-                            duration_guide(
-                                f,
-                                (r.x + r.width + 2.).min(b.width - 2.),
-                                top..bottom,
-                                minutes,
-                                &self.paint_cache.labels,
-                                ctx,
-                                false,
-                            );
-                        }
-                    }));
-                } else {
-                    if layer.draft_key.replace(None).is_some() {
-                        layer.draft.clear();
                     }
-                    gesture.push(layer.draft.draw_with_bounds(
-                        renderer,
-                        Rectangle::default(),
-                        |_| {},
-                    ));
+                }));
+            } else {
+                if layer.draft_key.replace(None).is_some() {
+                    layer.draft.clear();
                 }
+                gesture.push(
+                    layer
+                        .draft
+                        .draw_with_bounds(renderer, Rectangle::default(), |_| {}),
+                );
             }
-            return gesture;
         }
+        gesture
+    }
+
+    fn paint_resize_overlays(
+        &self,
+        renderer: &Renderer,
+        b: Rectangle,
+        ctx: &PaintCtx<'_>,
+        (start, end): (i64, i64),
+        day: i64,
+    ) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, b.size());
         for n in 0..7 {
             let base = self.week + n * DAY;
@@ -289,9 +331,27 @@ impl Grid {
                 );
             }
         }
-        gesture.push(f.into_geometry());
-        gesture
+        vec![f.into_geometry()]
     }
+}
+
+fn draft_bounds(r: Rectangle, b: Rectangle, guide_minutes: Option<i64>) -> Rectangle {
+    let mut bounds = r.expand(2.);
+    if let Some(minutes) = guide_minutes {
+        let top = r.y.max(0.);
+        let bottom = (r.y + r.height).min(b.height);
+        let right = (r.x + r.width + 2.).min(b.width - 2.);
+        let width = crate::editor::duration(minutes).len() as f32 * 6.5 + 12.;
+        let left = (r.x - 2.).min((right - width - 2.).max(0.)).max(0.);
+        let top_b = (top - 25.).max(0.);
+        let bottom_b = (bottom + 27.).min(b.height);
+        let guide_box = Rectangle::new(
+            Point::new(left, top_b),
+            Size::new((right + 6. - left).max(1.), (bottom_b - top_b).max(1.)),
+        );
+        bounds = bounds.union(&guide_box);
+    }
+    bounds
 }
 
 pub(super) fn draft(f: &mut Frame, r: Rectangle, interval: String, dark: bool, labels: &Labels) {

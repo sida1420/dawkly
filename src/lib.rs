@@ -68,7 +68,7 @@ impl App {
     fn sync_caption(&self) {
         if self.integrated && self.handle != 0 {
             let [r, g, b, _] = self.theme().palette().background.into_rgba8();
-            // This handler runs on the event loop owning the main HWND.
+            // SAFETY: `self.handle` is the live main HWND owned by the UI event loop thread.
             unsafe { dawkly_frame::set_appearance(self.handle as _, [r, g, b], self.dark()) }
         }
     }
@@ -251,7 +251,7 @@ fn start(session: Session, activation: Task<Message>) -> (App, Task<Message>) {
     let error = session
         .store
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"))
         .is_recovering()
         .then(|| "Couldn’t open the timetable. Changes can’t be saved.".into());
     let (startup, startup_blocked) = if platform::host::installed() {

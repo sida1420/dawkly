@@ -14,26 +14,34 @@ impl Scratch {
             std::process::id(),
             Local::now().timestamp_micros()
         ));
-        std::fs::create_dir(&path).unwrap();
-        let db = Connection::open(path.join("timetable.sqlite3")).unwrap();
-        db.execute_batch(include_str!(
+        if let Err(e) = std::fs::create_dir(&path) {
+            panic!("failed to create scratch directory {}: {e}", path.display());
+        }
+        let db_path = path.join("timetable.sqlite3");
+        let db = Connection::open(&db_path)
+            .unwrap_or_else(|e| panic!("failed to open {}: {e}", db_path.display()));
+        if let Err(e) = db.execute_batch(include_str!(
             "../../../tests/fixtures/schedule/legacy-v1.sql"
-        ))
-        .unwrap();
+        )) {
+            panic!("failed to load legacy-v1.sql: {e}");
+        }
         Self(path)
     }
     fn open(&self) -> Store {
-        let store = Store::open_directory(self.0.clone()).unwrap();
+        let store = Store::open_directory(self.0.clone())
+            .unwrap_or_else(|e| panic!("failed to open store {}: {e}", self.0.display()));
         assert!(!store.is_recovering());
         store
     }
     fn db(&self) -> Connection {
-        Connection::open(self.0.join("timetable.sqlite3")).unwrap()
+        let db_path = self.0.join("timetable.sqlite3");
+        Connection::open(&db_path)
+            .unwrap_or_else(|e| panic!("failed to open {}: {e}", db_path.display()))
     }
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        drop(std::fs::remove_dir_all(&self.0));
     }
 }
 #[test]

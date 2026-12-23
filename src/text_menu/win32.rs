@@ -205,7 +205,9 @@ impl SubclassGuard {
 
 impl Drop for SubclassGuard {
     fn drop(&mut self) {
-        if self.active && unsafe { IsWindow(self.hwnd) } != 0 {
+        // SAFETY: `self.hwnd` was captured when this thread installed the subclass.
+        let is_window = self.active && unsafe { IsWindow(self.hwnd) } != 0;
+        if is_window {
             // SAFETY: hwnd is still a live window with this subclass installed.
             unsafe {
                 RemoveWindowSubclass(self.hwnd, Some(menu_proc), self.id);

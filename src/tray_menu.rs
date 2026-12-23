@@ -218,91 +218,137 @@ impl App {
         height
     }
 
+    fn tray_block_name(&self, b: &Block, current: bool) -> Element<'static, Message> {
+        let target = platform::links::first(b);
+        let label = iced::widget::rich_text::<(), _, _, _>([iced::widget::span(
+            self.grid.name(b).to_owned(),
+        )
+        .underline(target.is_some())])
+        .size(if current { 14 } else { 12 })
+        .width(Length::Fill)
+        .wrapping(text::Wrapping::None);
+        let label = if current {
+            label.font(iced::Font {
+                weight: iced::font::Weight::Bold,
+                ..iced::Font::with_name("Segoe UI")
+            })
+        } else {
+            label
+        };
+        if let Some(url) = target {
+            mouse_area(label)
+                .interaction(iced::mouse::Interaction::Pointer)
+                .on_press(Message::TrayLink(url))
+                .into()
+        } else {
+            label.into()
+        }
+    }
+
+    fn push_tray_current<'a>(
+        &self,
+        col: iced::widget::Column<'a, Message>,
+        b: &Block,
+        running: usize,
+        t: i64,
+    ) -> iced::widget::Column<'a, Message> {
+        let color = b.color.parse::<Color>().unwrap_or(Color::WHITE);
+        let mut line = row![self.tray_block_name(b, true)]
+            .spacing(5)
+            .align_y(Alignment::Center);
+        if running > 1 {
+            line = line.push(
+                text(format!("+{} running", running - 1))
+                    .size(11)
+                    .style(text::secondary),
+            );
+        }
+        col.push(
+            line.push(text(format!("Ends {}", self.grid.time(b.end.rem_euclid(DAY)))).size(12)),
+        )
+        .push(
+            progress_bar(0.0..=(b.end - b.start) as f32, (t - b.start) as f32)
+                .girth(4)
+                .style(move |theme: &iced::Theme| progress_bar::Style {
+                    background: theme.extended_palette().background.strong.color.into(),
+                    bar: color.into(),
+                    border: iced::border::rounded(4),
+                }),
+        )
+    }
+
+    fn push_tray_next<'a>(
+        &self,
+        col: iced::widget::Column<'a, Message>,
+        b: &Block,
+        together: usize,
+        t: i64,
+    ) -> iced::widget::Column<'a, Message> {
+        let color = b
+            .color
+            .parse::<Color>()
+            .unwrap_or(self.theme().palette().text);
+        let mut line = row![
+            text("Next").size(12),
+            crate::editor::color::activity_swatch(color),
+            self.tray_block_name(b, false)
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center);
+        if together > 1 {
+            line = line.push(
+                text(format!("+{} more", together - 1))
+                    .size(11)
+                    .style(text::secondary),
+            );
+        }
+        let clock = self.grid.time(b.start.rem_euclid(DAY));
+        if let Some(date) = next_date(b.start, t) {
+            col.push(line).push(container(
+                text(format!("{date} · {clock}"))
+                    .size(11)
+                    .style(text::secondary),
+            ))
+        } else {
+            col.push(line.push(text(clock).size(12)))
+        }
+    }
+
+    fn tray_mute_flyout(&self, left: bool) -> Element<'static, Message> {
+        let options = iced::widget::Column::with_children(
+            self.tray_actions(true)
+                .into_iter()
+                .enumerate()
+                .map(|(i, (label, msg))| self.tray_row(true, i, label, msg)),
+        )
+        .padding(4)
+        .width(platform::MUTE_WIDTH + platform::tray::FLYOUT_OVERLAP);
+        let panel = container(options)
+            .height(f32::from(platform::tray::FLYOUT_HEIGHT))
+            .style(crate::style::tray);
+        let side = mouse_area(crate::style::shadowed(panel, platform::tray::RADIUS))
+            .on_enter(Message::MuteHover(true))
+            .on_exit(Message::MuteHover(false));
+        let dock = container(side).align_bottom(Length::Fill);
+        if left {
+            dock.align_left(Length::Fill)
+        } else {
+            dock.align_right(Length::Fill)
+        }
+        .into()
+    }
+
     pub(super) fn tray_view(&self) -> Element<'_, Message> {
         let mut c = column![].spacing(1);
         let t = self.grid.now;
         let schedule = &self.session.data.schedule;
         let generated = schedule.tray_repeats(t);
         let s = status(schedule.blocks.iter().chain(&generated), t);
-        let name = |b: &Block, current: bool| -> Element<'static, Message> {
-            let target = platform::links::first(b);
-            let label = iced::widget::rich_text::<(), _, _, _>([iced::widget::span(
-                self.grid.name(b).to_owned(),
-            )
-            .underline(target.is_some())])
-            .size(if current { 14 } else { 12 })
-            .width(Length::Fill)
-            .wrapping(text::Wrapping::None);
-            let label = if current {
-                label.font(iced::Font {
-                    weight: iced::font::Weight::Bold,
-                    ..iced::Font::with_name("Segoe UI")
-                })
-            } else {
-                label
-            };
-            if let Some(url) = target {
-                mouse_area(label)
-                    .interaction(iced::mouse::Interaction::Pointer)
-                    .on_press(Message::TrayLink(url))
-                    .into()
-            } else {
-                label.into()
-            }
-        };
         if let Some(b) = s.current {
-            let color = b.color.parse::<Color>().unwrap_or(Color::WHITE);
-            let mut line = row![name(b, true)].spacing(5).align_y(Alignment::Center);
-            if s.running > 1 {
-                line = line.push(
-                    text(format!("+{} running", s.running - 1))
-                        .size(11)
-                        .style(text::secondary),
-                );
-            }
-            c =
-                c.push(line.push(
-                    text(format!("Ends {}", self.grid.time(b.end.rem_euclid(DAY)))).size(12),
-                ))
-                .push(
-                    progress_bar(0.0..=(b.end - b.start) as f32, (t - b.start) as f32)
-                        .girth(4)
-                        .style(move |theme: &iced::Theme| progress_bar::Style {
-                            background: theme.extended_palette().background.strong.color.into(),
-                            bar: color.into(),
-                            border: iced::border::rounded(4),
-                        }),
-                );
+            c = self.push_tray_current(c, b, s.running, t);
         }
         if let Some(b) = s.next {
-            let color = b
-                .color
-                .parse::<Color>()
-                .unwrap_or(self.theme().palette().text);
-            let mut line = row![
-                text("Next").size(12),
-                crate::editor::color::activity_swatch(color),
-                name(b, false)
-            ]
-            .spacing(5)
-            .align_y(Alignment::Center);
-            if s.together > 1 {
-                line = line.push(
-                    text(format!("+{} more", s.together - 1))
-                        .size(11)
-                        .style(text::secondary),
-                );
-            }
-            let clock = self.grid.time(b.start.rem_euclid(DAY));
-            if let Some(date) = next_date(b.start, t) {
-                c = c.push(line).push(container(
-                    text(format!("{date} · {clock}"))
-                        .size(11)
-                        .style(text::secondary),
-                ));
-            } else {
-                c = c.push(line.push(text(clock).size(12)));
-            }
+            c = self.push_tray_next(c, b, s.together, t);
         }
         if let Some((err, _)) = self.tray_error_banner() {
             if s.current.is_some() || s.next.is_some() {
@@ -343,26 +389,7 @@ impl App {
         };
         let mut layers = iced::widget::stack![row![space().width(x), menu].width(Length::Fill)];
         if self.mute_menu {
-            let options = iced::widget::Column::with_children(
-                self.tray_actions(true)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (label, msg))| self.tray_row(true, i, label, msg)),
-            )
-            .padding(4)
-            .width(platform::MUTE_WIDTH + platform::tray::FLYOUT_OVERLAP);
-            let panel = container(options)
-                .height(f32::from(platform::tray::FLYOUT_HEIGHT))
-                .style(crate::style::tray);
-            let side = mouse_area(crate::style::shadowed(panel, platform::tray::RADIUS))
-                .on_enter(Message::MuteHover(true))
-                .on_exit(Message::MuteHover(false));
-            let dock = container(side).align_bottom(Length::Fill);
-            layers = layers.push(if left {
-                dock.align_left(Length::Fill)
-            } else {
-                dock.align_right(Length::Fill)
-            });
+            layers = layers.push(self.tray_mute_flyout(left));
         }
         layers.into()
     }

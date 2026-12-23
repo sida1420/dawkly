@@ -12,7 +12,7 @@ impl Grid {
         } else {
             self.week
         };
-        let minute = if self.viewport.zoom() == 1. {
+        let minute = if self.viewport.zoom() <= 1. {
             480
         } else {
             let top = self.scale.minute_at(self.viewport.day(0.));

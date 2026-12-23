@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn mid_drag_ctrl_alt_resize_grips_and_create_drag_follow_rules() {
-    use iced::widget::canvas::Program;
     let mut s = Schedule::default();
     s.put(Block::titled(
         "a".into(),
@@ -32,43 +31,60 @@ fn mid_drag_ctrl_alt_resize_grips_and_create_drag_follow_rules() {
     let rect_a = boxes[0].1;
     let rect_tiny = boxes[2].1;
 
+    assert_mid_drag_modifier_switches(&grid, bounds, rect_a);
+    assert_resize_grip_thresholds(&mut grid, bounds, rect_a, rect_tiny);
+    assert_create_drag_and_gutter_abort(&grid, bounds);
+    assert_vertical_edge_autoscroll(&mut grid, size);
+}
+
+fn assert_mid_drag_modifier_switches(grid: &Grid, bounds: Rectangle, rect_a: Rectangle) {
+    use iced::widget::canvas::Program;
     // 1. Mid-drag Ctrl switches Move <-> Copy live and at release; Alt toggles Push (DEC-UI-03).
     let mut pointer = Pointer::default();
     let start = Point::new(rect_a.x + 20., rect_a.y + rect_a.height * 0.5);
     let moved = Point::new(rect_a.x + 20., rect_a.y + rect_a.height * 0.5 + 30.);
-    let _ = grid.update(
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
         bounds,
         mouse::Cursor::Available(start),
-    );
-    let _ = grid.update(
+    ));
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Mouse(mouse::Event::CursorMoved { position: moved }),
         bounds,
         mouse::Cursor::Available(moved),
-    );
-    assert_eq!(pointer.drag.as_ref().unwrap().intent, Some(Transfer::Move));
-    let _ = grid.update(
+    ));
+    let Some(drag) = pointer.drag.as_ref() else {
+        panic!("expected active drag");
+    };
+    assert_eq!(drag.intent, Some(Transfer::Move));
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::CTRL)),
         bounds,
         mouse::Cursor::Available(moved),
-    );
-    assert_eq!(pointer.drag.as_ref().unwrap().intent, Some(Transfer::Copy));
-    let _ = grid.update(
+    ));
+    let Some(drag) = pointer.drag.as_ref() else {
+        panic!("expected active drag");
+    };
+    assert_eq!(drag.intent, Some(Transfer::Copy));
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::ALT)),
         bounds,
         mouse::Cursor::Available(moved),
-    );
-    assert_eq!(pointer.drag.as_ref().unwrap().intent, Some(Transfer::Push));
-    let _ = grid.update(
+    ));
+    let Some(drag) = pointer.drag.as_ref() else {
+        panic!("expected active drag");
+    };
+    assert_eq!(drag.intent, Some(Transfer::Push));
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::CTRL)),
         bounds,
         mouse::Cursor::Available(moved),
-    );
+    ));
     let action = grid
         .update(
             &mut pointer,
@@ -81,52 +97,73 @@ fn mid_drag_ctrl_alt_resize_grips_and_create_drag_follow_rules() {
         action,
         Some(Message::Drop(DropPlan::Transfer(Transfer::Copy, _)))
     ));
+}
 
+fn assert_resize_grip_thresholds(
+    grid: &mut Grid,
+    bounds: Rectangle,
+    rect_a: Rectangle,
+    rect_tiny: Rectangle,
+) {
+    use iced::widget::canvas::Program;
     // 2. Resize grip threshold (<18px tiny card falls back to Mode::Move; multi-select locks resize).
     let mut pointer = Pointer::default();
     let tiny_edge = rect_tiny.center();
     assert!(rect_tiny.height < 18.);
-    let _ = grid.update(
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
         bounds,
         mouse::Cursor::Available(tiny_edge),
-    );
-    assert_eq!(pointer.drag.take().unwrap().mode, Mode::Move);
+    ));
+    let Some(drag) = pointer.drag.take() else {
+        panic!("expected drag on tiny card");
+    };
+    assert_eq!(drag.mode, Mode::Move);
 
     let a_bottom = Point::new(rect_a.x + 20., rect_a.y + rect_a.height - 2.);
-    let _ = grid.update(
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
         bounds,
         mouse::Cursor::Available(a_bottom),
-    );
-    assert_eq!(pointer.drag.take().unwrap().mode, Mode::End);
+    ));
+    let Some(drag) = pointer.drag.take() else {
+        panic!("expected resize drag on bottom edge");
+    };
+    assert_eq!(drag.mode, Mode::End);
 
     grid.selected = vec![0, 1];
-    let _ = grid.update(
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
         bounds,
         mouse::Cursor::Available(a_bottom),
-    );
-    assert_eq!(pointer.drag.take().unwrap().mode, Mode::Move);
+    ));
+    let Some(drag) = pointer.drag.take() else {
+        panic!("expected move drag on multi-select");
+    };
+    assert_eq!(drag.mode, Mode::Move);
+}
 
+fn assert_create_drag_and_gutter_abort(grid: &Grid, bounds: Rectangle) {
+    use iced::widget::canvas::Program;
     // 3. Backwards & multi-day Create drag, plus releasing in gutter aborts.
+    let mut pointer = Pointer::default();
     let c_start = Point::new(grid.gutter() + 250., 300.);
     let c_back = Point::new(grid.gutter() + 120., 180.);
-    let _ = grid.update(
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
         bounds,
         mouse::Cursor::Available(c_start),
-    );
-    let _ = grid.update(
+    ));
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Mouse(mouse::Event::CursorMoved { position: c_back }),
         bounds,
         mouse::Cursor::Available(c_back),
-    );
+    ));
     let create_act = grid
         .update(
             &mut pointer,
@@ -137,20 +174,20 @@ fn mid_drag_ctrl_alt_resize_grips_and_create_drag_follow_rules() {
         .and_then(|a| a.into_inner().0);
     assert!(matches!(create_act, Some(Message::Drop(DropPlan::Create(a, b))) if b - a > DAY));
 
-    let _ = grid.update(
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
         bounds,
         mouse::Cursor::Available(c_start),
-    );
-    let _ = grid.update(
+    ));
+    drop(grid.update(
         &mut pointer,
         &canvas::Event::Mouse(mouse::Event::CursorMoved {
             position: Point::new(10., 200.),
         }),
         bounds,
         mouse::Cursor::Available(Point::new(10., 200.)),
-    );
+    ));
     let abort_act = grid
         .update(
             &mut pointer,
@@ -160,7 +197,9 @@ fn mid_drag_ctrl_alt_resize_grips_and_create_drag_follow_rules() {
         )
         .and_then(|a| a.into_inner().0);
     assert!(matches!(abort_act, Some(Message::AbortGesture)));
+}
 
+fn assert_vertical_edge_autoscroll(grid: &mut Grid, size: Size) {
     // 4. Vertical edge auto-scroll pauses under Shift and publishes an upward View otherwise.
     grid.restore_view((2., 720));
     let top_before = grid.viewport.offset(size.height);

@@ -67,13 +67,15 @@ pub(super) fn detect<'a>(blocks: &[&'a Block], now: i64, first_day: i64) -> Vec<
             }
             // Keep the best run ending at the latest date. A distant one-off
             // must not invalidate a newer routine at the same time.
-            let (start, misses) = (0..hits.len() - 1)
+            let Some((start, misses)) = (0..hits.len() - 1)
                 .map(|i| {
                     let missed = (day(latest) - day(hits[i])) / step + 1 - (hits.len() - i) as i64;
                     (i, missed)
                 })
                 .min_by_key(|&(i, missed)| i as i64 + missed)
-                .unwrap();
+            else {
+                continue;
+            };
             let hits = &hits[start..];
             if misses >= hits.len() as i64 - 1 {
                 continue;

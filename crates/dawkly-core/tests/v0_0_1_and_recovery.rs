@@ -14,31 +14,40 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn from_sql(name: &str, sql: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "dawkly-{name}-{}-{}",
-            std::process::id(),
-            Local::now().timestamp_nanos_opt().unwrap()
-        ));
-        fs::create_dir(&path).unwrap();
+        let nanos = Local::now()
+            .timestamp_nanos_opt()
+            .unwrap_or_else(|| panic!("timestamp out of nanosecond range"));
+        let path =
+            std::env::temp_dir().join(format!("dawkly-{name}-{}-{nanos}", std::process::id(),));
+        if let Err(e) = fs::create_dir(&path) {
+            panic!("failed to create scratch directory {}: {e}", path.display());
+        }
         if !sql.is_empty() {
-            let db = Connection::open(path.join("timetable.sqlite3")).unwrap();
-            db.execute_batch(sql).unwrap();
+            let db_path = path.join("timetable.sqlite3");
+            let db = Connection::open(&db_path)
+                .unwrap_or_else(|e| panic!("failed to open {}: {e}", db_path.display()));
+            if let Err(e) = db.execute_batch(sql) {
+                panic!("failed to initialize sql fixture: {e}");
+            }
         }
         Self(path)
     }
     fn open(&self) -> Store {
-        let store = Store::open_directory(self.0.clone()).unwrap();
+        let store = Store::open_directory(self.0.clone())
+            .unwrap_or_else(|e| panic!("failed to open store {}: {e}", self.0.display()));
         assert!(!store.is_recovering());
         store
     }
     fn db(&self) -> Connection {
-        Connection::open(self.0.join("timetable.sqlite3")).unwrap()
+        let db_path = self.0.join("timetable.sqlite3");
+        Connection::open(&db_path)
+            .unwrap_or_else(|e| panic!("failed to open {}: {e}", db_path.display()))
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        drop(fs::remove_dir_all(&self.0));
     }
 }
 

@@ -216,7 +216,7 @@ fn recurrence_validation_sparse_lookahead_and_day_scale_ratios() {
     assert!(commit(&mut store, json!({"activities":[a], "blocks":[], "series":[{"id":"r","firstDay":1,"template":tpl,"deletedDays":[1,1],"periods":[valid_period]}]})).is_err());
     assert!(commit(&mut store, json!({"activities":[a], "blocks":[{"id":"repeat:r:2","activityId":"a","start":2*DAY+540,"end":2*DAY+600,"color":"#123456"}], "series":[{"id":"r","firstDay":1,"template":tpl,"deletedDays":[],"periods":[valid_period]}]})).is_err());
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    drop(std::fs::remove_dir_all(dir));
 
     // Sparse lookahead + earlier-minute same-day + DayScale recurring-only & unsupported ratio.
     let sparse: Schedule = serde_json::from_value(json!({

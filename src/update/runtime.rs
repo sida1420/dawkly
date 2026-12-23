@@ -5,6 +5,70 @@ use iced::Task;
 use std::time::Instant;
 
 impl App {
+    fn handle_runtime_event(&mut self, event: runtime::Event) -> Task<Message> {
+        use runtime::Event;
+        match event {
+            Event::Activate(target) => {
+                if self.gesture.is_some() {
+                    return Task::none();
+                }
+                if self.editor.is_none()
+                    && !self.session.pending
+                    && self
+                        .runtime
+                        .prompt
+                        .as_ref()
+                        .is_some_and(|p| Some(p.target) == target)
+                {
+                    return self.update(Message::PlanWeek);
+                }
+                return self.update(Message::Open);
+            }
+            Event::Unmuted => {
+                if self
+                    .mute_until
+                    .is_none_or(|t| t > chrono::Local::now().timestamp())
+                {
+                    return Task::none();
+                }
+                self.runtime.wake(false, None);
+                self.muted = false;
+                self.mute_until = None;
+            }
+            Event::Error(e) | Event::Finished(Err(e)) => self.error = Some(e),
+            Event::Finished(Ok(())) => {
+                if self.planning_target() {
+                    self.planning = false;
+                    self.copy_hover = false;
+                    self.grid.preview(vec![], false);
+                }
+                self.runtime.prompt = None;
+                self.runtime.wake(self.muted, self.mute_until);
+            }
+            Event::Plan(prompt) => {
+                // A new banner changes the canvas origin. Hold it off
+                // until release, then let the user open the target week.
+                if self.gesture.is_some() {
+                    self.runtime.deferred = Some(prompt);
+                    return Task::none();
+                }
+                let open = prompt.as_ref().is_some_and(|p| {
+                    p.open
+                        && self
+                            .runtime
+                            .prompt
+                            .as_ref()
+                            .is_none_or(|old| !old.open || old.target != p.target)
+                });
+                self.runtime.prompt = prompt;
+                if open && self.editor.is_none() && !self.session.pending {
+                    return self.update(Message::PlanWeek);
+                }
+            }
+        }
+        Task::none()
+    }
+
     pub(super) fn handle_runtime(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::MuteHover(hover) => {
@@ -50,68 +114,7 @@ impl App {
                 }
                 Err(e) => self.error = Some(e),
             },
-            Message::Runtime(event) => {
-                use runtime::Event;
-                match event {
-                    Event::Activate(target) => {
-                        if self.gesture.is_some() {
-                            return Task::none();
-                        }
-                        if self.editor.is_none()
-                            && !self.session.pending
-                            && self
-                                .runtime
-                                .prompt
-                                .as_ref()
-                                .is_some_and(|p| Some(p.target) == target)
-                        {
-                            return self.update(Message::PlanWeek);
-                        }
-                        return self.update(Message::Open);
-                    }
-                    Event::Unmuted => {
-                        if self
-                            .mute_until
-                            .is_none_or(|t| t > chrono::Local::now().timestamp())
-                        {
-                            return Task::none();
-                        }
-                        self.runtime.wake(false, None);
-                        self.muted = false;
-                        self.mute_until = None;
-                    }
-                    Event::Error(e) | Event::Finished(Err(e)) => self.error = Some(e),
-                    Event::Finished(Ok(())) => {
-                        if self.planning_target() {
-                            self.planning = false;
-                            self.copy_hover = false;
-                            self.grid.preview(vec![], false);
-                        }
-                        self.runtime.prompt = None;
-                        self.runtime.wake(self.muted, self.mute_until);
-                    }
-                    Event::Plan(prompt) => {
-                        // A new banner changes the canvas origin. Hold it off
-                        // until release, then let the user open the target week.
-                        if self.gesture.is_some() {
-                            self.runtime.deferred = Some(prompt);
-                            return Task::none();
-                        }
-                        let open = prompt.as_ref().is_some_and(|p| {
-                            p.open
-                                && self
-                                    .runtime
-                                    .prompt
-                                    .as_ref()
-                                    .is_none_or(|old| !old.open || old.target != p.target)
-                        });
-                        self.runtime.prompt = prompt;
-                        if open && self.editor.is_none() && !self.session.pending {
-                            return self.update(Message::PlanWeek);
-                        }
-                    }
-                }
-            }
+            Message::Runtime(event) => return self.handle_runtime_event(event),
             Message::PlanWeek => {
                 if let Some(p) = self.runtime.prompt.as_ref() {
                     self.planning = true;
@@ -126,7 +129,7 @@ impl App {
                 self.grid.now = now();
                 if let Some(id) = self.popup {
                     let height = self.tray_height();
-                    if self.popup_height != height {
+                    if self.popup_height.to_bits() != height.to_bits() {
                         self.popup_height = height;
                         return self.resize_tray(id);
                     }

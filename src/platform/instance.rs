@@ -23,6 +23,8 @@ pub fn listen(folder: &Path) -> std::io::Result<Option<Task<Message>>> {
         .chain([0])
         .collect();
     // An auto-reset event also remembers a request received during startup.
+    // SAFETY: `name` is null-terminated UTF-16; if `CreateEventW` returns non-null,
+    // `OwnedHandle::from_raw_handle` takes exclusive ownership of that handle.
     let (event, existing) = unsafe {
         let raw = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
         if raw.is_null() {
@@ -35,6 +37,7 @@ pub fn listen(folder: &Path) -> std::io::Result<Option<Task<Message>>> {
         if std::env::args_os().any(|s| s == "--autostart") {
             return Ok(None);
         }
+        // SAFETY: `event` is a valid `OwnedHandle` for the named event object.
         if unsafe { SetEvent(event.as_raw_handle()) } == 0 {
             return Err(std::io::Error::last_os_error());
         }
@@ -44,6 +47,7 @@ pub fn listen(folder: &Path) -> std::io::Result<Option<Task<Message>>> {
     std::thread::Builder::new()
         .name("activation".into())
         .spawn(move || {
+            // SAFETY: `event` is owned by this closure and remains a valid `OwnedHandle`.
             while unsafe { WaitForSingleObject(event.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0 {
                 if tx.unbounded_send(Message::Open).is_err() {
                     break;

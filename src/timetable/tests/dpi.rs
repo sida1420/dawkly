@@ -154,11 +154,6 @@ fn scrolled_card_icon_is_suppressed_behind_higher_card() {
 
 #[test]
 fn marquee_guide_and_handles_leave_no_trails_at_fractional_dpi() {
-    use iced::widget::canvas::Program;
-    use iced::{Color, Font, Pixels};
-    use iced_graphics::{damage, geometry::Renderer as _, Viewport};
-    use iced_tiny_skia::Layer;
-
     let mut schedule = Schedule::default();
     schedule.put(Block::titled(
         "a".into(),
@@ -170,125 +165,141 @@ fn marquee_guide_and_handles_leave_no_trails_at_fractional_dpi() {
     let mut grid = Grid::new(&schedule, 0, -1, 15);
     let bounds = Rectangle::with_size(Size::new(640., 480.));
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
-        grid.display_scale = scale;
-        let size = Size::new((640. * scale) as u32, (480. * scale) as u32);
-        let viewport = Viewport::with_physical_size(size, scale);
-        let mut pixels = tiny_skia::Pixmap::new(size.width, size.height).unwrap();
-        let mut mask = tiny_skia::Mask::new(size.width, size.height).unwrap();
-        let mut previous = Vec::new();
-        let mut original = Vec::new();
-        let mut pointer = Pointer::default();
+        verify_marquee_trail_at_scale(&mut grid, bounds, scale);
+    }
+}
 
-        let boxes = grid.layout.get(&grid, bounds.size());
-        let card = boxes[0].1;
-        drop(boxes);
-        let on_card = Some(Point::new(
-            card.x + card.width * 0.5,
-            card.y + card.height * 0.5,
-        ));
-
-        let mut settled = Vec::new();
-        for step in 0..=14 {
-            let mut renderer = Renderer::new(Font::default(), Pixels(14.));
-            let cursor = match step {
-                1..=3 => {
-                    if step == 1 {
-                        let _ = grid.update(
-                            &mut pointer,
-                            &canvas::Event::Mouse(mouse::Event::ButtonPressed(
-                                mouse::Button::Right,
-                            )),
-                            bounds,
-                            mouse::Cursor::Available(Point::new(150., 80.)),
-                        );
-                    }
-                    if let Some(d) = &mut pointer.drag {
-                        d.current = match step {
-                            1 => Point::new(150., 80.),
-                            2 => Point::new(420., 340.),
-                            _ => Point::new(220., 160.),
-                        };
-                    }
-                    None
-                }
-                4 => {
-                    pointer.drag = None;
-                    let _ = grid.update(
-                        &mut pointer,
-                        &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-                        bounds,
-                        mouse::Cursor::Available(Point::new(220., 80.)),
-                    );
-                    if let Some(d) = &mut pointer.drag {
-                        d.current = Point::new(220., 320.);
-                    }
-                    None
-                }
-                5 => {
-                    if let Some(d) = &mut pointer.drag {
-                        d.current = Point::new(220., 180.);
-                    }
-                    None
-                }
-                6 => {
-                    pointer.drag = None;
-                    None
-                }
-                7..=10 => on_card,
-                11..=14 => None,
-                _ => None,
-            };
-            for layer in grid.paint(&pointer, &renderer, bounds, true, cursor) {
-                renderer.draw_geometry(layer);
+fn marquee_step_cursor(
+    grid: &Grid,
+    pointer: &mut Pointer,
+    bounds: Rectangle,
+    step: usize,
+    on_card: Option<Point>,
+) -> Option<Point> {
+    use iced::widget::canvas::Program;
+    match step {
+        1..=3 => {
+            if step == 1 {
+                drop(grid.update(
+                    pointer,
+                    &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+                    bounds,
+                    mouse::Cursor::Available(Point::new(150., 80.)),
+                ));
             }
-            let changes = damage::diff(
-                &previous,
-                renderer.layers(),
-                |l| vec![l.bounds],
-                Layer::damage,
-            );
-            previous = renderer.layers().to_vec();
-            renderer.draw(
-                &mut pixels.as_mut(),
-                &mut mask,
-                &viewport,
-                &damage::group(changes, bounds),
-                Color::BLACK,
-            );
-            if step == 0 {
-                original = pixels.data().to_vec();
-            } else if step == 13 {
-                settled = pixels.data().to_vec();
-            } else if matches!(step, 6 | 14) {
-                if !pixels
+            if let Some(d) = &mut pointer.drag {
+                d.current = match step {
+                    1 => Point::new(150., 80.),
+                    2 => Point::new(420., 340.),
+                    _ => Point::new(220., 160.),
+                };
+            }
+            None
+        }
+        4 => {
+            pointer.drag = None;
+            drop(grid.update(
+                pointer,
+                &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                bounds,
+                mouse::Cursor::Available(Point::new(220., 80.)),
+            ));
+            if let Some(d) = &mut pointer.drag {
+                d.current = Point::new(220., 320.);
+            }
+            None
+        }
+        5 => {
+            if let Some(d) = &mut pointer.drag {
+                d.current = Point::new(220., 180.);
+            }
+            None
+        }
+        6 => {
+            pointer.drag = None;
+            None
+        }
+        7..=10 => on_card,
+        _ => None,
+    }
+}
+
+fn verify_marquee_trail_at_scale(grid: &mut Grid, bounds: Rectangle, scale: f32) {
+    use iced::{Color, Font, Pixels};
+    use iced_graphics::{damage, geometry::Renderer as _, Viewport};
+    use iced_tiny_skia::Layer;
+
+    grid.display_scale = scale;
+    let size = Size::new((640. * scale) as u32, (480. * scale) as u32);
+    let viewport = Viewport::with_physical_size(size, scale);
+    let mut pixels = tiny_skia::Pixmap::new(size.width, size.height)
+        .unwrap_or_else(|| panic!("failed to create pixmap"));
+    let mut mask = tiny_skia::Mask::new(size.width, size.height)
+        .unwrap_or_else(|| panic!("failed to create mask"));
+    let mut previous = Vec::new();
+    let mut original = Vec::new();
+    let mut pointer = Pointer::default();
+
+    let boxes = grid.layout.get(grid, bounds.size());
+    let card = boxes[0].1;
+    drop(boxes);
+    let on_card = Some(Point::new(
+        card.x + card.width * 0.5,
+        card.y + card.height * 0.5,
+    ));
+
+    let mut settled = Vec::new();
+    for step in 0..=14 {
+        let mut renderer = Renderer::new(Font::default(), Pixels(14.));
+        let cursor = marquee_step_cursor(grid, &mut pointer, bounds, step, on_card);
+        for layer in grid.paint(&pointer, &renderer, bounds, true, cursor) {
+            renderer.draw_geometry(layer);
+        }
+        let changes = damage::diff(
+            &previous,
+            renderer.layers(),
+            |l| vec![l.bounds],
+            Layer::damage,
+        );
+        previous = renderer.layers().to_vec();
+        renderer.draw(
+            &mut pixels.as_mut(),
+            &mut mask,
+            &viewport,
+            &damage::group(changes, bounds),
+            Color::BLACK,
+        );
+        if step == 0 {
+            original = pixels.data().to_vec();
+        } else if step == 13 {
+            settled = pixels.data().to_vec();
+        } else if matches!(step, 6 | 14) {
+            if !pixels
+                .data()
+                .iter()
+                .zip(&original)
+                .all(|(a, b)| a.abs_diff(*b) <= 1)
+            {
+                let diffs: Vec<_> = pixels
                     .data()
+                    .as_chunks::<4>()
+                    .0
                     .iter()
-                    .zip(&original)
-                    .all(|(a, b)| a.abs_diff(*b) <= 1)
-                {
-                    let diffs: Vec<_> = pixels
-                        .data()
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .zip(original.as_chunks::<4>().0)
-                        .enumerate()
-                        .filter(|(_, (a, b))| {
-                            a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 1)
-                        })
-                        .take(8)
-                        .map(|(i, (a, b))| (i % size.width as usize, i / size.width as usize, a, b))
-                        .collect();
-                    panic!(
-                        "stray pixels left after marquee/guide/handle at step {step}, scale {scale}x: {diffs:?}"
-                    );
-                }
-                if step == 14 {
-                    assert!(
-                        pixels.data() == settled,
-                        "partial repaint accumulated at {scale}x"
-                    );
-                }
+                    .zip(original.as_chunks::<4>().0)
+                    .enumerate()
+                    .filter(|(_, (a, b))| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 1))
+                    .take(8)
+                    .map(|(i, (a, b))| (i % size.width as usize, i / size.width as usize, a, b))
+                    .collect();
+                panic!(
+                    "stray pixels left after marquee/guide/handle at step {step}, scale {scale}x: {diffs:?}"
+                );
+            }
+            if step == 14 {
+                assert!(
+                    pixels.data() == settled,
+                    "partial repaint accumulated at {scale}x"
+                );
             }
         }
     }

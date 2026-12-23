@@ -42,7 +42,7 @@ impl App {
                     p["activeRange"].as_f64().unwrap_or(1.),
                     dawkly_core::scale::RATIOS.map(|n| {
                         (
-                            if n == 1. {
+                            if n <= 1. {
                                 "Off".into()
                             } else {
                                 format!("{n}×")

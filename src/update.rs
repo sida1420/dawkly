@@ -58,40 +58,38 @@ impl App {
         task
     }
 
-    fn update_inner(&mut self, mut msg: Message) -> Task<Message> {
-        if matches!(&msg, Message::Key(keyboard::Key::Character(c),m) if m.control() && m.shift() && c.eq_ignore_ascii_case("q"))
-        {
-            return self.request_close(CloseIntent::Quit);
-        }
+    fn should_ignore_while_pending(msg: &Message) -> bool {
+        !matches!(
+            msg,
+            Message::Quit
+                | Message::Close(_)
+                | Message::Saved(..)
+                | Message::FileDone(..)
+                | Message::SoundMutated(..)
+                | Message::Runtime(_)
+                | Message::SystemTheme(_)
+                | Message::RecreateTray
+                | Message::CueFrame(_)
+                | Message::Tick
+                | Message::Open
+                | Message::DisplayScale(..)
+                | Message::Shift(_)
+                | Message::CopyHover(_)
+                | Message::Blur(_)
+        )
+    }
+
+    fn prepare_message(&mut self, mut msg: Message) -> Result<Message, Task<Message>> {
         if self.gesture.is_some()
             && matches!(
                 msg,
                 Message::Key(..) | Message::PlanWeek | Message::QuickCopy | Message::CopyHover(_)
             )
         {
-            return Task::none();
+            return Err(Task::none());
         }
-        if self.session.pending
-            && !matches!(
-                msg,
-                Message::Quit
-                    | Message::Close(_)
-                    | Message::Saved(..)
-                    | Message::FileDone(..)
-                    | Message::SoundMutated(..)
-                    | Message::Runtime(_)
-                    | Message::SystemTheme(_)
-                    | Message::RecreateTray
-                    | Message::CueFrame(_)
-                    | Message::Tick
-                    | Message::Open
-                    | Message::DisplayScale(..)
-                    | Message::Shift(_)
-                    | Message::CopyHover(_)
-                    | Message::Blur(_)
-            )
-        {
-            return Task::none();
+        if self.session.pending && Self::should_ignore_while_pending(&msg) {
+            return Err(Task::none());
         }
         if matches!(
             msg,
@@ -114,7 +112,7 @@ impl App {
                 | Message::Delete
         ) {
             match self.flush_description_before(msg) {
-                crate::actions::DeferredCommand::Save(task) => return task,
+                crate::actions::DeferredCommand::Save(task) => return Err(task),
                 crate::actions::DeferredCommand::Proceed(original) => msg = original,
             }
         }
@@ -133,6 +131,40 @@ impl App {
             }
             self.grid.focus = None;
         }
+        Ok(msg)
+    }
+
+    fn handle_key_message(
+        &mut self,
+        key: keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Task<Message> {
+        let window = self
+            .main
+            .filter(|_| self.handle != 0 && self.popup.is_none());
+        let previous = window.map(|id| (id, self.title(id)));
+        let task = self.key(key, modifiers);
+        if let Some((id, old)) = previous {
+            let new = self.title(id);
+            if new != old {
+                // SAFETY: this handler runs synchronously on the live main window.
+                unsafe {
+                    dawkly_frame::announce(self.handle as _, &new);
+                }
+            }
+        }
+        task
+    }
+
+    fn update_inner(&mut self, msg: Message) -> Task<Message> {
+        if matches!(&msg, Message::Key(keyboard::Key::Character(c),m) if m.control() && m.shift() && c.eq_ignore_ascii_case("q"))
+        {
+            return self.request_close(CloseIntent::Quit);
+        }
+        let msg = match self.prepare_message(msg) {
+            Ok(msg) => msg,
+            Err(task) => return task,
+        };
         match msg {
             Message::Init
             | Message::SystemTheme(_)
@@ -205,23 +237,7 @@ impl App {
                 }
                 Task::none()
             }
-            Message::Key(key, modifiers) => {
-                let window = self
-                    .main
-                    .filter(|_| self.handle != 0 && self.popup.is_none());
-                let previous = window.map(|id| (id, self.title(id)));
-                let task = self.key(key, modifiers);
-                if let Some((id, old)) = previous {
-                    let new = self.title(id);
-                    if new != old {
-                        // SAFETY: this handler runs synchronously on the live main window.
-                        unsafe {
-                            dawkly_frame::announce(self.handle as _, &new);
-                        }
-                    }
-                }
-                task
-            }
+            Message::Key(key, modifiers) => self.handle_key_message(key, modifiers),
             Message::Ignore => Task::none(),
 
             other => self.handle_editor(other),

@@ -159,6 +159,8 @@ fn shell_open(handle: isize, target: &str) -> Result<(), String> {
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     };
     let path: Vec<_> = target.encode_utf16().chain([0]).collect();
+    // SAFETY: `w!("open")` is a static null-terminated UTF-16 string and `path` is a
+    // null-terminated UTF-16 buffer live for the synchronous `ShellExecuteW` call.
     let result = unsafe {
         ShellExecuteW(
             handle as _,

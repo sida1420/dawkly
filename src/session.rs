@@ -117,7 +117,12 @@ impl Session {
             minute: minute as f64,
             active_range: self.data.preferences["activeRange"].as_f64().unwrap_or(1.),
         };
-        let _ = self.store.lock().unwrap().sync_view(Some(&v), None);
+        drop(
+            self.store
+                .lock()
+                .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"))
+                .sync_view(Some(&v), None),
+        );
     }
     pub fn first_day(&self) -> i64 {
         self.data.preferences["firstDay"]
@@ -157,7 +162,9 @@ impl Session {
         let store = self.store.clone();
         Task::perform(
             tokio::task::spawn_blocking(move || {
-                let mut store = store.lock().unwrap();
+                let mut store = store
+                    .lock()
+                    .map_err(|_| String::from("Workspace lock poisoned."))?;
                 store
                     .commit_edit(data, Local::now())
                     .map_err(|e| e.to_string())?;
@@ -191,19 +198,23 @@ impl Session {
             _ => return,
         }
         self.scores = popularity(&self.choices);
-        let _ = self
-            .store
-            .lock()
-            .unwrap()
-            .sync_view(None, Some(&self.choices));
+        drop(
+            self.store
+                .lock()
+                .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"))
+                .sync_view(None, Some(&self.choices)),
+        );
     }
     pub fn cleanup_demo(&mut self) {
         if !self.demo {
             return;
         }
         self._lock = None;
-        self.store.lock().unwrap().release_files();
-        let _ = std::fs::remove_dir_all(&self.folder);
+        self.store
+            .lock()
+            .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"))
+            .release_files();
+        drop(std::fs::remove_dir_all(&self.folder));
     }
 }
 #[cfg(test)]

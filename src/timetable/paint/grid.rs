@@ -158,7 +158,7 @@ impl Background {
     ) -> Geometry {
         let mut key = self.key.borrow_mut();
         if key.as_ref().is_none_or(|k| {
-            k.scale != grid.display_scale
+            k.scale.to_bits() != grid.display_scale.to_bits()
                 || k.origin != bounds.position()
                 || k.viewport != grid.viewport
                 || k.dark != dark
@@ -296,26 +296,6 @@ impl Grid {
         layers: &mut Vec<Geometry>,
     ) {
         let w = ctx.col_width;
-        let boxes = ctx.boxes;
-        let covered = |idx: usize| {
-            let (i, r, day) = boxes[idx];
-            if self.icon(self.display_block(i)).is_none() {
-                return false;
-            }
-            let Some(icon) = self
-                .viewport
-                .visible(r, b.height)
-                .and_then(|r| self.icon_rect(r))
-            else {
-                return false;
-            };
-            boxes[idx + 1..]
-                .iter()
-                .filter(|&&(_, _, other_day)| other_day == day)
-                .filter_map(|(_, other, _)| self.viewport.visible(*other, b.height))
-                .any(|other| icon.intersects(&other))
-        };
-
         // The software renderer damages the full bounds of an invalidated
         // cache. Bound each one to its column, including the outline.
         let day_bounds = |d: usize| Rectangle {
@@ -343,39 +323,7 @@ impl Grid {
         } else {
             for (d, day) in self.paint_cache.days.iter().enumerate() {
                 let base = self.week + d as i64 * DAY;
-                let day_indices: Vec<usize> =
-                    (0..fixed).filter(|&idx| boxes[idx].2 == base).collect();
-                let entries: Vec<_> = day_indices
-                    .iter()
-                    .map(|&idx| {
-                        let (index, rect, _) = boxes[idx];
-                        let block = self.display_block(index);
-                        let hide_note =
-                            !ctx.live && self.corner == Some(crate::timetable::Corner(index, base));
-                        let note = corner::canvas_note(self, boxes, idx, b.size(), ctx.live);
-                        let overlapping = day_indices
-                            .iter()
-                            .any(|&other| other != idx && boxes[other].1.intersects(&rect));
-                        let key = CardKey {
-                            index,
-                            rect,
-                            coverage: Coverage {
-                                icon_covered: covered(idx),
-                                overlapping,
-                            },
-                            elapsed: self.elapsed(block),
-                            focus: ctx.focus == Some(index)
-                                && self.segment.is_none_or(|d| d == base),
-                            selected: ctx
-                                .selection
-                                .contains(&index)
-                                .then_some(ctx.selection.len()),
-                            hide_note,
-                            note_rect: note.as_ref().map(|n| n.compact),
-                        };
-                        (idx, key, note)
-                    })
-                    .collect();
+                let entries = self.day_card_entries(ctx, fixed, base, b.size());
                 let mut cards = day.cards.borrow_mut();
                 if !cards.iter().copied().eq(entries.iter().map(|(_, k, _)| *k)) {
                     day.geometry.clear();
@@ -414,7 +362,83 @@ impl Grid {
                 StationaryKey::capture(self, ctx.focus, ctx.selection, b.size(), ctx.dark)
             });
         }
+        self.paint_floating_cards(renderer, b, ctx, fixed, layers);
+    }
 
+    fn card_icon_covered(
+        &self,
+        boxes: &[(usize, Rectangle, i64)],
+        idx: usize,
+        height: f32,
+    ) -> bool {
+        let (i, r, day) = boxes[idx];
+        if self.icon(self.display_block(i)).is_none() {
+            return false;
+        }
+        let Some(icon) = self
+            .viewport
+            .visible(r, height)
+            .and_then(|r| self.icon_rect(r))
+        else {
+            return false;
+        };
+        boxes[idx + 1..]
+            .iter()
+            .filter(|&&(_, _, other_day)| other_day == day)
+            .filter_map(|(_, other, _)| self.viewport.visible(*other, height))
+            .any(|other| icon.intersects(&other))
+    }
+
+    fn day_card_entries(
+        &self,
+        ctx: &PaintCtx<'_>,
+        fixed: usize,
+        base: i64,
+        size: Size,
+    ) -> Vec<(usize, CardKey, Option<corner::CompactNote>)> {
+        let boxes = ctx.boxes;
+        let day_indices: Vec<usize> = (0..fixed).filter(|&idx| boxes[idx].2 == base).collect();
+        day_indices
+            .iter()
+            .map(|&idx| {
+                let (index, rect, _) = boxes[idx];
+                let block = self.display_block(index);
+                let hide_note =
+                    !ctx.live && self.corner == Some(crate::timetable::Corner(index, base));
+                let note = corner::canvas_note(self, boxes, idx, size, ctx.live);
+                let overlapping = day_indices
+                    .iter()
+                    .any(|&other| other != idx && boxes[other].1.intersects(&rect));
+                let key = CardKey {
+                    index,
+                    rect,
+                    coverage: Coverage {
+                        icon_covered: self.card_icon_covered(boxes, idx, size.height),
+                        overlapping,
+                    },
+                    elapsed: self.elapsed(block),
+                    focus: ctx.focus == Some(index) && self.segment.is_none_or(|d| d == base),
+                    selected: ctx
+                        .selection
+                        .contains(&index)
+                        .then_some(ctx.selection.len()),
+                    hide_note,
+                    note_rect: note.as_ref().map(|n| n.compact),
+                };
+                (idx, key, note)
+            })
+            .collect()
+    }
+
+    fn paint_floating_cards(
+        &self,
+        renderer: &Renderer,
+        b: Rectangle,
+        ctx: &PaintCtx<'_>,
+        fixed: usize,
+        layers: &mut Vec<Geometry>,
+    ) {
+        let boxes = ctx.boxes;
         let mut f = Frame::new(renderer, b.size());
         let mut f_used = false;
         for idx in fixed..boxes.len() {
@@ -429,7 +453,7 @@ impl Grid {
                 ctx,
                 idx,
                 Coverage {
-                    icon_covered: covered(idx),
+                    icon_covered: self.card_icon_covered(boxes, idx, b.height),
                     overlapping,
                 },
                 note.as_ref(),

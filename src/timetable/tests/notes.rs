@@ -56,7 +56,7 @@ fn compact_note_hit_regions_exclude_foreground_cards() {
                         "gap={gap} {size:?} {note:?} covers {front:?}"
                     );
                 }
-                if size.width == 1512. && gap == 42 {
+                if size.width > 1500. && gap == 42 {
                     assert!(
                         hits.iter()
                             .any(|(_, p)| p.x + p.width > front.x + front.width - 5.
@@ -388,8 +388,6 @@ fn drag_duration_pixels_are_independent_of_the_note_behind_them() {
 
 #[test]
 fn dense_noted_week_keeps_widget_tree_constant_and_renders_notes() {
-    use iced::{widget::canvas::Program, Color, Event, Font, Pixels};
-    use iced_core::renderer::Headless;
     crate::workflows::with_app(|app| {
         app.grid.notes = true;
         let mut schedule = Schedule::default();
@@ -414,91 +412,102 @@ fn dense_noted_week_keeps_widget_tree_constant_and_renders_notes() {
         let size = Size::new(1280., 720.);
         let view = app.surface(size);
         assert_eq!(iced_core::widget::Tree::new(&view).children.len(), 1);
+        drop(view);
         assert_eq!(app.grid.note_hits.borrow().len(), 84);
 
-        let mut renderer = iced::Renderer::new(Font::with_name("Segoe UI"), Pixels(14.));
-        let mut ui = iced_runtime::UserInterface::build(
-            app.surface(size),
-            size,
-            Default::default(),
-            &mut renderer,
-        );
-        let theme = crate::style::theme(true);
-        ui.draw(
-            &mut renderer,
-            &theme,
-            &iced_core::renderer::Style {
-                text_color: theme.palette().text,
-            },
-            mouse::Cursor::Unavailable,
-        );
-        let image = renderer.screenshot(Size::new(1280, 720), 1., Color::BLACK);
-        // Bright note bubble pixels should appear near the right side of columns across the week.
-        let mut bright = 0;
-        for y in (20..700).step_by(4) {
-            for x in (80..1260).step_by(4) {
-                let px = &image[(y * 1280 + x) * 4..][..3];
-                if px[0] > 200 && px[1] > 190 && px[2] > 180 {
-                    bright += 1;
-                }
+        assert_dense_week_bubbles_rendered(app, size);
+        assert_dense_week_hover_and_click(app, size);
+    });
+}
+
+fn assert_dense_week_bubbles_rendered(app: &crate::App, size: Size) {
+    use iced::{Color, Font, Pixels};
+    use iced_core::renderer::Headless;
+    let mut renderer = iced::Renderer::new(Font::with_name("Segoe UI"), Pixels(14.));
+    let mut ui = iced_runtime::UserInterface::build(
+        app.surface(size),
+        size,
+        Default::default(),
+        &mut renderer,
+    );
+    let theme = crate::style::theme(true);
+    ui.draw(
+        &mut renderer,
+        &theme,
+        &iced_core::renderer::Style {
+            text_color: theme.palette().text,
+        },
+        mouse::Cursor::Unavailable,
+    );
+    let image = renderer.screenshot(Size::new(1280, 720), 1., Color::BLACK);
+    // Bright note bubble pixels should appear near the right side of columns across the week.
+    let mut bright = 0;
+    for y in (20..700).step_by(4) {
+        for x in (80..1260).step_by(4) {
+            let px = &image[(y * 1280 + x) * 4..][..3];
+            if px[0] > 200 && px[1] > 190 && px[2] > 180 {
+                bright += 1;
             }
         }
+    }
+    assert!(
+        bright >= 80,
+        "expected note bubbles rendered on canvas, got {bright}"
+    );
+}
+
+fn assert_dense_week_hover_and_click(app: &crate::App, size: Size) {
+    use iced::{widget::canvas::Program, Event};
+    // Sweeping across noted cards and gaps should not publish Hover messages or rebuild surface.
+    let bounds = Rectangle::with_size(size);
+    let mut state = Pointer::default();
+    for y in [35., 58., 80., 120.] {
+        let act = app.grid.update(
+            &mut state,
+            &Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::new(100., y),
+            }),
+            bounds,
+            mouse::Cursor::Available(Point::new(100., y)),
+        );
+        let msg = act.and_then(|a| a.into_inner().0);
         assert!(
-            bright >= 80,
-            "expected note bubbles rendered on canvas, got {bright}"
+            msg.is_none(),
+            "expected no Message::Hover across non-empty noted card/gap at y={y}"
         );
+    }
 
-        // Sweeping across noted cards and gaps should not publish Hover messages or rebuild surface.
-        let bounds = Rectangle::with_size(size);
-        let mut state = Pointer::default();
-        for y in [35., 58., 80., 120.] {
-            let act = app.grid.update(
-                &mut state,
-                &Event::Mouse(mouse::Event::CursorMoved {
-                    position: Point::new(100., y),
-                }),
-                bounds,
-                mouse::Cursor::Available(Point::new(100., y)),
-            );
-            let msg = act.and_then(|a| a.into_inner().0);
-            assert!(
-                msg.is_none(),
-                "expected no Message::Hover across non-empty noted card/gap at y={y}"
-            );
-        }
-
-        // Hovering and clicking an actual compact note still triggers Corner hover & CornerEdit.
-        let (key, hit_rect) = app.grid.note_hits.borrow()[0];
-        let pt = Point::new(
-            hit_rect.x + hit_rect.width * 0.5,
-            hit_rect.y + hit_rect.height * 0.5,
-        );
-        let hover_msg = app
-            .grid
-            .update(
-                &mut state,
-                &Event::Mouse(mouse::Event::CursorMoved { position: pt }),
-                bounds,
-                mouse::Cursor::Available(pt),
-            )
-            .and_then(|a| a.into_inner().0);
-        assert!(matches!(hover_msg, Some(Message::Hover(_, Some(k))) if k == key));
-        assert_eq!(
-            app.grid
-                .mouse_interaction(&state, bounds, mouse::Cursor::Available(pt)),
-            mouse::Interaction::Pointer
-        );
-        let press_msg = app
-            .grid
-            .update(
-                &mut state,
-                &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-                bounds,
-                mouse::Cursor::Available(pt),
-            )
-            .and_then(|a| a.into_inner().0);
-        assert!(matches!(press_msg, Some(Message::CornerEdit(k, false)) if k == key));
-    });
+    // Hovering and clicking an actual compact note still triggers Corner hover & CornerEdit.
+    let (key, hit_rect) = app.grid.note_hits.borrow()[0];
+    let pt = Point::new(
+        hit_rect.x + hit_rect.width * 0.5,
+        hit_rect.y + hit_rect.height * 0.5,
+    );
+    let hover_msg = app
+        .grid
+        .update(
+            &mut state,
+            &Event::Mouse(mouse::Event::CursorMoved { position: pt }),
+            bounds,
+            mouse::Cursor::Available(pt),
+        )
+        .and_then(|a| a.into_inner().0);
+    assert!(matches!(hover_msg, Some(Message::Hover(_, Some(k))) if k == key));
+    assert_eq!(
+        app.grid
+            .mouse_interaction(&state, bounds, mouse::Cursor::Available(pt)),
+        mouse::Interaction::Pointer
+    );
+    let press_msg = app
+        .grid
+        .update(
+            &mut state,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            bounds,
+            mouse::Cursor::Available(pt),
+        )
+        .and_then(|a| a.into_inner().0);
+    assert!(matches!(press_msg, Some(Message::CornerEdit(k, false)) if k == key));
 }
 
 #[test]
@@ -509,13 +518,13 @@ fn break_preview_detaches_only_the_target_heading_even_without_ghosts() {
         let mut other = b.clone();
         other.profile.series_id = Some("weekly".into());
         a.grid.blocks = vec![b.clone(), other.clone()];
-        let _ = a.update(Message::Panel(crate::Panel::Suggestions));
+        drop(a.update(Message::Panel(crate::Panel::Suggestions)));
         assert!(a.grid.heading(&b, 180.).1);
-        let _ = a.update(Message::PreviewBreak(Some("daily".into())));
+        drop(a.update(Message::PreviewBreak(Some("daily".into()))));
         assert!(a.grid.ghosts.is_empty());
         assert!(!a.grid.heading(&b, 180.).1);
         assert!(a.grid.heading(&other, 180.).1);
-        let _ = a.update(Message::PreviewBreak(None));
+        drop(a.update(Message::PreviewBreak(None)));
         assert!(a.grid.heading(&b, 180.).1);
     });
 }

@@ -5,7 +5,7 @@ fn reference() -> Value {
     serde_json::from_str(include_str!(
         "../../../tests/fixtures/schedule/reference.json"
     ))
-    .unwrap()
+    .unwrap_or_else(|e| panic!("invalid reference fixture: {e}"))
 }
 #[test]
 fn repeat_planning_and_editing() {

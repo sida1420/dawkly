@@ -117,8 +117,7 @@ fn activity_icon_picker_is_a_draft_until_saved() {
 
 #[test]
 fn panels_render_and_dismiss_in_compact_and_roomy_windows() {
-    use iced::{Pixels, Size};
-    use iced_core::renderer::Headless;
+    use iced::Pixels;
     with_app(|a| {
         let window = window::Id::unique();
         let mut renderer = iced::Renderer::new(Font::with_name("Segoe UI"), Pixels(14.));
@@ -149,118 +148,14 @@ fn panels_render_and_dismiss_in_compact_and_roomy_windows() {
             Panel::Import,
             Panel::Restore,
         ] {
-            send(a, key(Named::Home));
-            let range = (a.grid.week + 60, a.grid.week + 120);
-            match panel {
-                Panel::Activity => send(a, Message::Activity(None)),
-                Panel::Remove => send(
-                    a,
-                    Message::Remove(a.session.data.schedule.activities[0].id.clone()),
-                ),
-                Panel::Note => send(a, Message::Key(Key::Character("n".into()), Modifiers::CTRL)),
-                _ => {
-                    let task = a.open_editor(panel, Some(range));
-                    drain(a, task);
-                }
-            }
-            if panel == Panel::Restore {
-                let snapshot = Archive::snapshot(&a.session.store.lock().unwrap()).unwrap();
-                a.archive = Some(("Test backup".to_owned(), Arc::new(snapshot)));
-            }
-            if panel == Panel::Import {
-                a.import = Some(Arc::new(dawkly_core::range::ImportPlan {
-                    schedule: a.session.data.schedule.clone(),
-                    added: 0,
-                    skipped: 1,
-                }));
-            }
-            assert_eq!(a.editor.as_ref().unwrap().panel, panel);
-            for (width, height, dark) in [(640., 460., true), (1152., 791., false)] {
-                let mut ui = iced_runtime::UserInterface::build(
-                    if matches!(panel, Panel::Settings | Panel::Note) {
-                        a.view(window)
-                    } else {
-                        a.panel(a.editor.as_ref().unwrap())
-                    },
-                    Size::new(width, height),
-                    Default::default(),
-                    &mut renderer,
-                );
-                // Widgets default to disabled until their first redraw event.
-                let _ = ui.update(
-                    &[iced::Event::Window(iced::window::Event::RedrawRequested(
-                        std::time::Instant::now(),
-                    ))],
-                    iced::mouse::Cursor::Unavailable,
-                    &mut renderer,
-                    &mut iced_core::clipboard::Null,
-                    &mut Vec::new(),
-                );
-                let theme = crate::style::theme(dark);
-                ui.draw(
-                    &mut renderer,
-                    &theme,
-                    &iced_core::renderer::Style {
-                        text_color: theme.palette().text,
-                    },
-                    iced::mouse::Cursor::Unavailable,
-                );
-                let image = renderer.screenshot(
-                    Size::new(width as u32, height as u32),
-                    1.,
-                    iced::Color::BLACK,
-                );
-                // Check the actual panel background, independent of installed fonts.
-                let (pixels, _) = image.as_chunks::<4>();
-                let colors = crate::style::palette(&theme);
-                let surface = if panel == Panel::Note {
-                    colors.timetable
-                } else if panel == Panel::Settings {
-                    colors.canvas
-                } else {
-                    colors.surface
-                }
-                .into_rgba8();
-                assert!(
-                    pixels.iter().filter(|p| **p == surface).take(100).count() == 100,
-                    "{panel:?} {width}"
-                );
-                if matches!(
-                    panel,
-                    Panel::Activity | Panel::Time | Panel::Color | Panel::Alerts | Panel::Details
-                ) {
-                    // The primary action must fit before any scrolling, even at minimum height.
-                    let accent = crate::style::palette(&theme).accent.into_rgba8();
-                    let rows = pixels
-                        .chunks_exact(width as usize)
-                        .filter(|line| line.iter().filter(|p| **p == accent).take(20).count() == 20)
-                        .count();
-                    assert!(
-                        rows >= 32,
-                        "{panel:?} at {width} has only {rows} visible action rows"
-                    );
-                }
-                if panel == Panel::Help {
-                    // The full set of shortcuts fits on desktop. At minimum height
-                    // it must scroll without painting a thick accent stripe.
-                    let w = width as usize;
-                    // The thumb is a continuous strip. Its x position follows the content width.
-                    let fg = crate::style::palette(&theme).text.into_rgba8();
-                    let thumb = (0..w)
-                        .filter(|&x| {
-                            (100..120).all(|y| {
-                                let p = pixels[y * w + x];
-                                (0..3).all(|i| {
-                                    p[i].abs_diff(
-                                        (surface[i] as f32 * 0.73 + fg[i] as f32 * 0.27).round()
-                                            as u8,
-                                    ) <= 2
-                                })
-                            })
-                        })
-                        .count();
-                    assert_eq!(thumb, if width < 800. { 4 } else { 0 }, "{width}");
-                }
+            open_test_panel(a, panel);
+            assert_eq!(
+                a.editor.as_ref().map(|e| e.panel),
+                Some(panel),
+                "expected {panel:?} to be open"
+            );
+            for viewport in [(640., 460., true), (1152., 791., false)] {
+                assert_panel_renders_at_size(a, &mut renderer, window, panel, viewport);
             }
             send(a, key(Named::Escape));
             assert!(
@@ -271,4 +166,135 @@ fn panels_render_and_dismiss_in_compact_and_roomy_windows() {
             a.import = None;
         }
     });
+}
+
+fn open_test_panel(a: &mut App, panel: Panel) {
+    send(a, key(Named::Home));
+    let range = (a.grid.week + 60, a.grid.week + 120);
+    match panel {
+        Panel::Activity => send(a, Message::Activity(None)),
+        Panel::Remove => send(
+            a,
+            Message::Remove(a.session.data.schedule.activities[0].id.clone()),
+        ),
+        Panel::Note => send(a, Message::Key(Key::Character("n".into()), Modifiers::CTRL)),
+        _ => {
+            let task = a.open_editor(panel, Some(range));
+            drain(a, task);
+        }
+    }
+    if panel == Panel::Restore {
+        let store = a
+            .session
+            .store
+            .lock()
+            .unwrap_or_else(|e| panic!("store lock poisoned: {e}"));
+        let snapshot = Archive::snapshot(&store).unwrap_or_else(|e| panic!("snapshot failed: {e}"));
+        a.archive = Some(("Test backup".to_owned(), Arc::new(snapshot)));
+    }
+    if panel == Panel::Import {
+        a.import = Some(Arc::new(dawkly_core::range::ImportPlan {
+            schedule: a.session.data.schedule.clone(),
+            added: 0,
+            skipped: 1,
+        }));
+    }
+}
+
+fn assert_panel_renders_at_size(
+    a: &App,
+    renderer: &mut iced::Renderer,
+    window: window::Id,
+    panel: Panel,
+    (width, height, dark): (f32, f32, bool),
+) {
+    use iced::Size;
+    use iced_core::renderer::Headless;
+    let Some(editor) = a.editor.as_ref() else {
+        panic!("expected editor for {panel:?}");
+    };
+    let mut ui = iced_runtime::UserInterface::build(
+        if matches!(panel, Panel::Settings | Panel::Note) {
+            a.view(window)
+        } else {
+            a.panel(editor)
+        },
+        Size::new(width, height),
+        Default::default(),
+        renderer,
+    );
+    // Widgets default to disabled until their first redraw event.
+    drop(ui.update(
+        &[iced::Event::Window(iced::window::Event::RedrawRequested(
+            std::time::Instant::now(),
+        ))],
+        iced::mouse::Cursor::Unavailable,
+        renderer,
+        &mut iced_core::clipboard::Null,
+        &mut Vec::new(),
+    ));
+    let theme = crate::style::theme(dark);
+    ui.draw(
+        renderer,
+        &theme,
+        &iced_core::renderer::Style {
+            text_color: theme.palette().text,
+        },
+        iced::mouse::Cursor::Unavailable,
+    );
+    let image = renderer.screenshot(
+        Size::new(width as u32, height as u32),
+        1.,
+        iced::Color::BLACK,
+    );
+    // Check the actual panel background, independent of installed fonts.
+    let (pixels, _) = image.as_chunks::<4>();
+    let colors = crate::style::palette(&theme);
+    let surface = if panel == Panel::Note {
+        colors.timetable
+    } else if panel == Panel::Settings {
+        colors.canvas
+    } else {
+        colors.surface
+    }
+    .into_rgba8();
+    assert!(
+        pixels.iter().filter(|p| **p == surface).take(100).count() == 100,
+        "{panel:?} {width}"
+    );
+    if matches!(
+        panel,
+        Panel::Activity | Panel::Time | Panel::Color | Panel::Alerts | Panel::Details
+    ) {
+        // The primary action must fit before any scrolling, even at minimum height.
+        let accent = crate::style::palette(&theme).accent.into_rgba8();
+        let rows = pixels
+            .chunks_exact(width as usize)
+            .filter(|line| line.iter().filter(|p| **p == accent).take(20).count() == 20)
+            .count();
+        assert!(
+            rows >= 32,
+            "{panel:?} at {width} has only {rows} visible action rows"
+        );
+    }
+    if panel == Panel::Help {
+        // The full set of shortcuts fits on desktop. At minimum height
+        // it must scroll without painting a thick accent stripe.
+        let w = width as usize;
+        // The thumb is a continuous strip. Its x position follows the content width.
+        let fg = crate::style::palette(&theme).text.into_rgba8();
+        let thumb = (0..w)
+            .filter(|&x| {
+                (100..120).all(|y| {
+                    let p = pixels[y * w + x];
+                    (0..3).all(|i| {
+                        p[i].abs_diff(
+                                (surface[i] as f32 * 0.73 + fg[i] as f32 * 0.27).round() as u8
+                            ) <= 2
+                    })
+                })
+            })
+            .count();
+        assert_eq!(thumb, if width < 800. { 4 } else { 0 }, "{width}");
+    }
 }

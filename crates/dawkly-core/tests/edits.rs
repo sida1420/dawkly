@@ -9,7 +9,8 @@ fn sample() -> Schedule {
  "blocks":[{"id":"one","start":540,"end":600,"activityId":"a","color":"#347660"},
  {"id":"two","start":570,"end":615,"activityId":"a","color":"#888888","alerts":{"before":"both","start":"popup","end":"sound","sound":"silent"}},
  {"id":"outside","start":10080,"end":10140,"activityId":"a","color":"#888888"}]
- })).unwrap()
+ }))
+    .unwrap_or_else(|e| panic!("invalid sample schedule: {e}"))
 }
 #[test]
 fn clock_edits_preserve_whole_days_and_minutes() {

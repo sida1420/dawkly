@@ -18,6 +18,12 @@ pub(super) fn anchored<'a>(
         anchor,
     })
 }
+fn child_layout(l: Layout<'_>) -> Layout<'_> {
+    l.children()
+        .next()
+        .unwrap_or_else(|| unreachable!("Anchored has one child"))
+}
+
 struct Anchored<'a> {
     pane: Element<'a, Message>,
     anchor: Rectangle,
@@ -58,7 +64,7 @@ impl Widget<Message, Theme, Renderer> for Anchored<'_> {
     fn operate(&mut self, t: &mut Tree, l: Layout<'_>, r: &Renderer, op: &mut dyn Operation) {
         self.pane
             .as_widget_mut()
-            .operate(&mut t.children[0], l.children().next().unwrap(), r, op)
+            .operate(&mut t.children[0], child_layout(l), r, op)
     }
     fn update(
         &mut self,
@@ -74,7 +80,7 @@ impl Widget<Message, Theme, Renderer> for Anchored<'_> {
         self.pane.as_widget_mut().update(
             &mut t.children[0],
             event,
-            l.children().next().unwrap(),
+            child_layout(l),
             cursor,
             r,
             clipboard,
@@ -90,13 +96,9 @@ impl Widget<Message, Theme, Renderer> for Anchored<'_> {
         view: &Rectangle,
         r: &Renderer,
     ) -> mouse::Interaction {
-        self.pane.as_widget().mouse_interaction(
-            &t.children[0],
-            l.children().next().unwrap(),
-            cursor,
-            view,
-            r,
-        )
+        self.pane
+            .as_widget()
+            .mouse_interaction(&t.children[0], child_layout(l), cursor, view, r)
     }
     fn draw(
         &self,
@@ -113,7 +115,7 @@ impl Widget<Message, Theme, Renderer> for Anchored<'_> {
             r,
             theme,
             style,
-            l.children().next().unwrap(),
+            child_layout(l),
             cursor,
             view,
         )
@@ -126,17 +128,72 @@ impl Widget<Message, Theme, Renderer> for Anchored<'_> {
         v: &Rectangle,
         offset: iced::Vector,
     ) -> Option<overlay::Element<'a, Message, Theme, Renderer>> {
-        self.pane.as_widget_mut().overlay(
-            &mut t.children[0],
-            l.children().next().unwrap(),
-            r,
-            v,
-            offset,
-        )
+        self.pane
+            .as_widget_mut()
+            .overlay(&mut t.children[0], child_layout(l), r, v, offset)
     }
 }
 
 impl App {
+    fn more_submenu<'a>(
+        &'a self,
+        e: &'a Editor,
+        layers: iced::widget::Stack<'a, Message>,
+    ) -> Element<'a, Message> {
+        use iced::widget::{container, float, mouse_area, opaque};
+        let first = self.grid.first_selected();
+        let single = self.grid.selected.len() == 1;
+        let reactions =
+            single && super::settings::hidden(&self.session.data.preferences, "reactions");
+        let mut items = iced::widget::column(self.menu_buttons(e, super::Panel::More));
+        if reactions {
+            items = items.push(self.quick_reactions(first, e.marked));
+        }
+        let panel = container(crate::style::scroll(items))
+            .width(if reactions { 268 } else { 188 })
+            .padding(7)
+            .style(crate::style::popup);
+        let child = mouse_area(opaque(crate::style::shadowed(
+            panel,
+            crate::style::POPUP_RADIUS,
+        )))
+        .on_enter(Message::MoreHover(super::MoreTarget::Submenu, true))
+        .on_exit(Message::MoreHover(super::MoreTarget::Submenu, false));
+        let size = e.menu_size;
+        let anchor = e
+            .anchor
+            .unwrap_or(iced::Rectangle::with_size(iced::Size::ZERO));
+        let child = float(child).translate(move |bounds, view| {
+            let x = super::panel_x(anchor, size.width, view);
+            let right = x + size.width - 4.;
+            let left = x - bounds.width + 4.;
+            let top = anchor.y.min(view.height - size.height - 8.).max(38.);
+            let bottom = top + size.height;
+            // Align the first action with the trigger above the optional reaction strip.
+            let strip = if single && !reactions { 33. } else { 0. };
+            let mut y = bottom - strip - 35. - 2. * 7.;
+            let x = if right + bounds.width <= view.width - 8. {
+                right
+            } else if left >= 8. {
+                left
+            } else {
+                y = if bottom + bounds.height - 4. <= view.height - 8. {
+                    bottom - 4.
+                } else {
+                    top - bounds.height + 4.
+                };
+                x
+            };
+            iced::Vector::new(
+                x.clamp(6., (view.width - bounds.width - 6.).max(6.)) - bounds.x,
+                y.clamp(38., (view.height - bounds.height - 6.).max(38.)) - bounds.y,
+            )
+        });
+        layers
+            .push(container(child).padding(iced::Padding::default().top(46.)))
+            .into()
+    }
+
     pub fn with_picker<'a>(
         &'a self,
         e: &'a Editor,
@@ -146,56 +203,7 @@ impl App {
         let first = self.grid.first_selected();
         let schedule = &self.session.data.schedule;
         if e.panel == super::Panel::More && !e.reactions_open {
-            let single = self.grid.selected.len() == 1;
-            let reactions =
-                single && super::settings::hidden(&self.session.data.preferences, "reactions");
-            let mut items = iced::widget::column(self.menu_buttons(e, super::Panel::More));
-            if reactions {
-                items = items.push(self.quick_reactions(first, e.marked));
-            }
-            let panel = container(crate::style::scroll(items))
-                .width(if reactions { 268 } else { 188 })
-                .padding(7)
-                .style(crate::style::popup);
-            let child = mouse_area(opaque(crate::style::shadowed(
-                panel,
-                crate::style::POPUP_RADIUS,
-            )))
-            .on_enter(Message::MoreHover(super::MoreTarget::Submenu, true))
-            .on_exit(Message::MoreHover(super::MoreTarget::Submenu, false));
-            let size = e.menu_size;
-            let anchor = e
-                .anchor
-                .unwrap_or(iced::Rectangle::with_size(iced::Size::ZERO));
-            let child = float(child).translate(move |bounds, view| {
-                let x = super::panel_x(anchor, size.width, view);
-                let right = x + size.width - 4.;
-                let left = x - bounds.width + 4.;
-                let top = anchor.y.min(view.height - size.height - 8.).max(38.);
-                let bottom = top + size.height;
-                // Align the first action with the trigger above the optional reaction strip.
-                let strip = if single && !reactions { 33. } else { 0. };
-                let mut y = bottom - strip - 35. - 2. * 7.;
-                let x = if right + bounds.width <= view.width - 8. {
-                    right
-                } else if left >= 8. {
-                    left
-                } else {
-                    y = if bottom + bounds.height - 4. <= view.height - 8. {
-                        bottom - 4.
-                    } else {
-                        top - bounds.height + 4.
-                    };
-                    x
-                };
-                iced::Vector::new(
-                    x.clamp(6., (view.width - bounds.width - 6.).max(6.)) - bounds.x,
-                    y.clamp(38., (view.height - bounds.height - 6.).max(38.)) - bounds.y,
-                )
-            });
-            return layers
-                .push(container(child).padding(iced::Padding::default().top(46.)))
-                .into();
+            return self.more_submenu(e, layers);
         }
         let content = if let Some(p) = e.picker {
             let panel = self.date_time_panel(p);

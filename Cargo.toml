@@ -2,11 +2,32 @@
 members = ["crates/dawkly-core", "crates/dawkly-audio", "crates/dawkly-frame"]
 resolver = "2"
 
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+let_underscore_must_use = "warn"
+large_stack_arrays = "warn"
+undocumented_unsafe_blocks = "warn"
+cognitive_complexity = "warn"
+too_many_lines = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+float_cmp = "warn"
+checked_conversions = "warn"
+lossy_float_literal = "warn"
+mem_forget = "warn"
+
 [package]
 name = "dawkly"
 version = "0.0.1"
 edition = "2021"
 publish = false
+
+[lints]
+workspace = true
 
 [dependencies]
 dawkly-frame = { path = "crates/dawkly-frame" }

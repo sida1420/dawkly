@@ -377,7 +377,9 @@ impl App {
             return self.tray_view();
         }
         if self.in_settings_view() {
-            return self.settings_view(self.editor.as_ref().unwrap());
+            if let Some(editor) = self.editor.as_ref() {
+                return self.settings_view(editor);
+            }
         }
         let c = crate::style::colors(self.dark());
         let mut content = column![self.toolbar(false)];

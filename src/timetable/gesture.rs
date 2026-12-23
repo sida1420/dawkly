@@ -231,8 +231,8 @@ impl Grid {
                         *contact = Some((at, direction));
                     }
                 } else if sources.len() > 1 {
-                    let low = sources.iter().map(|b| b.start).min().unwrap();
-                    let high = sources.iter().map(|b| b.end).max().unwrap();
+                    let low = sources.iter().map(|b| b.start).min()?;
+                    let high = sources.iter().map(|b| b.end).max()?;
                     // Clamp relative offsets within the destination week.
                     let turn = -(start - self.week).div_euclid(WEEK) * WEEK;
                     let unit = if mods.shift() { 1 } else { self.snap };

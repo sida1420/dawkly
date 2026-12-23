@@ -355,53 +355,93 @@ pub(super) fn push_note_layer<'a, 'b>(
     mut layers: iced::widget::Stack<'a, Message>,
     top: &mut Option<ExpandedOverlay<'a>>,
 ) -> iced::widget::Stack<'a, Message> {
-    let NoteLayerArgs {
-        boxes,
-        n,
-        size,
-        key,
-        cn,
-        note,
-        expanded,
-        label,
-        anchor,
-        editing,
-        active,
-        dragging,
-    } = args;
     let full = Rectangle {
-        height: cn.compact.height + TAIL,
-        ..cn.compact
+        height: args.cn.compact.height + TAIL,
+        ..args.cn.compact
     };
-    let pieces = clip::exposed(full, visible_above(grid, boxes, n, full, size.height));
+    let pieces = clip::exposed(
+        full,
+        visible_above(grid, args.boxes, args.n, full, args.size.height),
+    );
     if let Some(parts) = &pieces {
-        if parts.is_empty() && !expanded {
+        if parts.is_empty() && !args.expanded {
             return layers;
         }
-        if !dragging {
-            for part in parts.iter().filter_map(|p| p.intersection(&cn.compact)) {
-                hits.push((key, part));
-                if !expanded && note.is_empty() {
-                    let target = mouse_area(space().width(part.width).height(part.height))
-                        .interaction(iced::mouse::Interaction::Pointer)
-                        .on_press(Message::CornerEdit(key, false));
-                    layers = layers.push(pin(target).x(part.x).y(part.y));
-                }
-            }
+        if !args.dragging {
+            layers = push_exposed_note_hits(&args, parts, hits, layers);
         }
-    } else if !dragging {
-        hits.push((key, cn.compact));
+    } else if !args.dragging {
+        hits.push((args.key, args.cn.compact));
     }
     // Stationary compact notes paint on the cached day canvas unless they
     // overlap their own card's emoji or contain an occluded color glyph
     // (Iced composites canvas color glyphs above canvas paths).
-    if !expanded && !note.is_empty() && !note_needs_overlay(grid, boxes, n, size, cn, dragging) {
+    if !args.expanded
+        && !args.note.is_empty()
+        && !note_needs_overlay(grid, args.boxes, args.n, args.size, args.cn, args.dragging)
+    {
         return layers;
     }
-    let tint = cn.tint;
-    let width = anchor.width;
-    let height = anchor.height;
-    let item: Element<'a, Message> = if let Some(e) = editing.filter(|_| active) {
+    let tint = args.cn.tint;
+    let width = args.anchor.width;
+    let height = args.anchor.height;
+    let item = note_bubble_element(grid, &args, pieces.is_some(), tint, width, height);
+    let item = pin(item).x(args.anchor.x).y(args.anchor.y);
+    let tail = pin(canvas(Tail(tint)).width(7).height(6))
+        .x(args.anchor.x + width - 9.)
+        .y(args.anchor.y + height - 6. + TAIL);
+    if args.expanded {
+        *top = Some(ExpandedOverlay {
+            item,
+            tail,
+            key: args.key,
+            anchor: args.anchor,
+        });
+    } else if let Some(pieces) = pieces {
+        let clipped: Element<Message> = Element::new(clip::BehindCards {
+            inner: stack![item, tail]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            pieces,
+        });
+        layers = layers.push(clipped);
+    } else {
+        layers = layers.push(item).push(tail);
+    }
+    layers
+}
+
+fn push_exposed_note_hits<'a>(
+    args: &NoteLayerArgs<'a, '_>,
+    parts: &[Rectangle],
+    hits: &mut Vec<(Corner, Rectangle)>,
+    mut layers: iced::widget::Stack<'a, Message>,
+) -> iced::widget::Stack<'a, Message> {
+    for part in parts
+        .iter()
+        .filter_map(|p| p.intersection(&args.cn.compact))
+    {
+        hits.push((args.key, part));
+        if !args.expanded && args.note.is_empty() {
+            let target = mouse_area(space().width(part.width).height(part.height))
+                .interaction(iced::mouse::Interaction::Pointer)
+                .on_press(Message::CornerEdit(args.key, false));
+            layers = layers.push(pin(target).x(part.x).y(part.y));
+        }
+    }
+    layers
+}
+
+fn note_bubble_element<'a>(
+    grid: &Grid,
+    args: &NoteLayerArgs<'a, '_>,
+    clipped: bool,
+    tint: Color,
+    width: f32,
+    height: f32,
+) -> Element<'a, Message> {
+    if let Some(e) = args.editing.filter(|_| args.active) {
         let input = text_editor(&e.note)
             .id("note")
             .on_action(Message::Edit)
@@ -429,63 +469,42 @@ pub(super) fn push_note_layer<'a, 'b>(
             .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
             .padding(8)
             .height(Length::Shrink);
-        opaque(
+        return opaque(
             container(crate::text_menu::editor(&e.note, input))
                 .width(width)
                 .style(move |_| bubble(tint)),
-        )
-    } else {
-        let ink = Color::from_rgb8(21, 38, 55);
-        let linked = if expanded {
-            crate::editor::linked_text(note, None, ink, NOTE_SIZE, LINE, grid.compact_links)
-        } else {
-            None
-        };
-        let content = linked.unwrap_or_else(|| {
-            crate::editor::plain_text(label, NOTE_SIZE, LINE)
-                .color(ink)
-                .into()
-        });
-        let mut card = container(content)
-            .padding(if expanded { [6., 9.] } else { [2., NOTE_INSET] })
-            .width(width)
-            .style(move |_| bubble(tint));
-        if !expanded {
-            card = card.height(height);
-        }
-        if dragging || (!expanded && pieces.is_some()) {
-            card.into()
-        } else {
-            mouse_area(card)
-                .interaction(iced::mouse::Interaction::Pointer)
-                .on_press(Message::CornerEdit(key, false))
-                .into()
-        }
-    };
-    let item = pin(item).x(anchor.x).y(anchor.y);
-    let tail = pin(canvas(Tail(tint)).width(7).height(6))
-        .x(anchor.x + width - 9.)
-        .y(anchor.y + height - 6. + TAIL);
-    if expanded {
-        *top = Some(ExpandedOverlay {
-            item,
-            tail,
-            key,
-            anchor,
-        });
-    } else if let Some(pieces) = pieces {
-        let clipped: Element<Message> = Element::new(clip::BehindCards {
-            inner: stack![item, tail]
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into(),
-            pieces,
-        });
-        layers = layers.push(clipped);
-    } else {
-        layers = layers.push(item).push(tail);
+        );
     }
-    layers
+    let ink = Color::from_rgb8(21, 38, 55);
+    let linked = if args.expanded {
+        crate::editor::linked_text(args.note, None, ink, NOTE_SIZE, LINE, grid.compact_links)
+    } else {
+        None
+    };
+    let content = linked.unwrap_or_else(|| {
+        crate::editor::plain_text(args.label.clone(), NOTE_SIZE, LINE)
+            .color(ink)
+            .into()
+    });
+    let mut card = container(content)
+        .padding(if args.expanded {
+            [6., 9.]
+        } else {
+            [2., NOTE_INSET]
+        })
+        .width(width)
+        .style(move |_| bubble(tint));
+    if !args.expanded {
+        card = card.height(height);
+    }
+    if args.dragging || (!args.expanded && clipped) {
+        card.into()
+    } else {
+        mouse_area(card)
+            .interaction(iced::mouse::Interaction::Pointer)
+            .on_press(Message::CornerEdit(args.key, false))
+            .into()
+    }
 }
 
 #[cfg(test)]

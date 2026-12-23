@@ -5,8 +5,10 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
 type Metrics = [f64; 5];
-static TABLE: LazyLock<[Vec<Metrics>; 2]> =
-    LazyLock::new(|| serde_json::from_str(include_str!("metrics.json")).unwrap());
+static TABLE: LazyLock<[Vec<Metrics>; 2]> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("metrics.json"))
+        .unwrap_or_else(|e| panic!("invalid embedded glyph metrics: {e}"))
+});
 pub(super) struct Glyph {
     pub left: f64,
     pub right: f64,
@@ -22,7 +24,9 @@ pub(super) fn row(text: &str, time: bool, origin: f64, top: f64, bottom: f64) ->
     let mut result = vec![];
     let mut advance = 0.;
     for segment in text.graphemes(true) {
-        let first = segment.nfd().next().unwrap();
+        let Some(first) = segment.nfd().next() else {
+            continue;
+        };
         let key = match first {
             'đ' => 'd',
             'Đ' => 'D',

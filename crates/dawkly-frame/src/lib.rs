@@ -66,7 +66,9 @@ unsafe fn frame_data(root: HWND) -> Option<usize> {
 /// # Safety
 /// The caller owns the window on the current UI thread.
 pub unsafe fn set_insets(root: HWND, insets: (i32, i32)) {
+    // SAFETY: Caller guarantees `root` belongs to the current UI thread.
     if let Some(frame) = unsafe { frame_data(root) } {
+        // SAFETY: `frame` was stored by `SetWindowSubclass` on `root` and stays valid until `WM_NCDESTROY`.
         unsafe {
             caption::Frame::borrow(frame).insets.set(insets);
         }
@@ -76,14 +78,18 @@ pub unsafe fn set_insets(root: HWND, insets: (i32, i32)) {
 /// # Safety
 /// The caller owns the window on the current UI thread.
 pub unsafe fn set_appearance(root: HWND, [r, g, b]: [u8; 3], dark: bool) {
+    // SAFETY: Caller guarantees `root` belongs to the current UI thread.
     let Some(frame) = (unsafe { frame_data(root) }) else {
         return;
     };
     let color = u32::from_le_bytes([r, g, b, 0]);
+    // SAFETY: `frame` was stored by `SetWindowSubclass` on `root` and stays valid until `WM_NCDESTROY`.
     unsafe {
         caption::Frame::borrow(frame).set_appearance(color, dark);
     }
     let dark_flag = i32::from(dark);
+    // SAFETY: `root` is a live `HWND` on this thread, and `dark_flag` and `color` are aligned
+    // stack scalars matching the byte sizes passed to `DwmSetWindowAttribute`.
     unsafe {
         DwmSetWindowAttribute(
             root,
@@ -136,6 +142,58 @@ unsafe fn pixels(root: HWND, logical: i32) -> i32 {
     (logical * dpi + 48) / 96
 }
 
+unsafe fn handle_nchittest(root: HWND, lparam: LPARAM, frame: usize) -> Option<LRESULT> {
+    if IsZoomed(root) == 0 {
+        let mut bounds = RECT::default();
+        let x = lparam as i16 as i32;
+        let y = (lparam >> 16) as i16 as i32;
+        let edge = pixels(root, TOP_RESIZE);
+        if GetWindowRect(root, &mut bounds) != 0 && (bounds.top..bounds.top + edge).contains(&y) {
+            let corner = pixels(root, 12);
+            return Some(if x < bounds.left + corner {
+                HTTOPLEFT as LRESULT
+            } else if x >= bounds.right - corner {
+                HTTOPRIGHT as LRESULT
+            } else {
+                HTTOP as LRESULT
+            });
+        }
+    }
+    let caption = caption::Frame::borrow(frame);
+    if let Some(hit) = caption.hit_test(root, lparam) {
+        return Some(hit as LRESULT);
+    }
+    use windows_sys::Win32::{
+        Graphics::Gdi::ScreenToClient,
+        UI::WindowsAndMessaging::{GetClientRect, HTCAPTION, HTCLIENT},
+    };
+    let mut p = POINT {
+        x: lparam as i16 as i32,
+        y: (lparam >> 16) as i16 as i32,
+    };
+    let mut rect = RECT::default();
+    if ScreenToClient(root, &mut p) != 0 && GetClientRect(root, &mut rect) != 0 {
+        let (left, right) = caption.insets.get();
+        if (0..rect.right).contains(&p.x) && (0..pixels(root, HEIGHT_DIP)).contains(&p.y) {
+            return Some(
+                if in_caption_drag_strip(
+                    p.x,
+                    p.y,
+                    rect.right,
+                    pixels(root, HEIGHT_DIP),
+                    pixels(root, left),
+                    pixels(root, right + WIDTH_DIP),
+                ) {
+                    HTCAPTION as LRESULT
+                } else {
+                    HTCLIENT as LRESULT
+                },
+            );
+        }
+    }
+    None
+}
+
 unsafe extern "system" fn frame_proc(
     root: HWND,
     msg: u32,
@@ -174,53 +232,8 @@ unsafe extern "system" fn frame_proc(
             return 0;
         }
         WM_NCHITTEST => {
-            if IsZoomed(root) == 0 {
-                let mut bounds = RECT::default();
-                let x = lparam as i16 as i32;
-                let y = (lparam >> 16) as i16 as i32;
-                let edge = pixels(root, TOP_RESIZE);
-                if GetWindowRect(root, &mut bounds) != 0
-                    && (bounds.top..bounds.top + edge).contains(&y)
-                {
-                    let corner = pixels(root, 12);
-                    return if x < bounds.left + corner {
-                        HTTOPLEFT as LRESULT
-                    } else if x >= bounds.right - corner {
-                        HTTOPRIGHT as LRESULT
-                    } else {
-                        HTTOP as LRESULT
-                    };
-                }
-            }
-            let caption = caption::Frame::borrow(frame);
-            if let Some(hit) = caption.hit_test(root, lparam) {
-                return hit as LRESULT;
-            }
-            use windows_sys::Win32::{
-                Graphics::Gdi::ScreenToClient,
-                UI::WindowsAndMessaging::{GetClientRect, HTCAPTION, HTCLIENT},
-            };
-            let mut p = POINT {
-                x: lparam as i16 as i32,
-                y: (lparam >> 16) as i16 as i32,
-            };
-            let mut rect = RECT::default();
-            if ScreenToClient(root, &mut p) != 0 && GetClientRect(root, &mut rect) != 0 {
-                let (left, right) = caption.insets.get();
-                if (0..rect.right).contains(&p.x) && (0..pixels(root, HEIGHT_DIP)).contains(&p.y) {
-                    return if in_caption_drag_strip(
-                        p.x,
-                        p.y,
-                        rect.right,
-                        pixels(root, HEIGHT_DIP),
-                        pixels(root, left),
-                        pixels(root, right + WIDTH_DIP),
-                    ) {
-                        HTCAPTION as LRESULT
-                    } else {
-                        HTCLIENT as LRESULT
-                    };
-                }
+            if let Some(hit) = handle_nchittest(root, lparam, frame) {
+                return hit;
             }
         }
         WM_NCDESTROY => {
@@ -274,13 +287,13 @@ pub unsafe fn announce(root: HWND, text: &str) {
         return;
     }
     if let Ok(provider) = UiaHostProviderFromHwnd(windows::Win32::Foundation::HWND(root)) {
-        let _ = UiaRaiseNotificationEvent(
+        drop(UiaRaiseNotificationEvent(
             &provider,
             NotificationKind_ActionCompleted,
             NotificationProcessing_MostRecent,
             &BSTR::from(text),
             &BSTR::from("Dawkly.Focus"),
-        );
+        ));
     }
 }
 

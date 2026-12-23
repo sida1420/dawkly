@@ -17,16 +17,19 @@ pub fn pointer_in_window(handle: isize, scale: f32) -> Point {
         Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::GetCursorPos,
     };
     let mut point = POINT::default();
-    if handle != 0
-        && unsafe { GetCursorPos(&mut point) != 0 && ScreenToClient(handle as _, &mut point) != 0 }
-    {
-        Point::new(point.x as f32 / scale, point.y as f32 / scale)
-    } else {
-        Point::ORIGIN
+    if handle != 0 {
+        // SAFETY: `handle` is non-zero (`HWND`) and `point` is an aligned stack `POINT`
+        // passed to synchronous `GetCursorPos` and `ScreenToClient` calls.
+        if unsafe { GetCursorPos(&mut point) != 0 && ScreenToClient(handle as _, &mut point) != 0 }
+        {
+            return Point::new(point.x as f32 / scale, point.y as f32 / scale);
+        }
     }
+    Point::ORIGIN
 }
 pub fn shift_down() -> bool {
     // Read the state of Shift when the user's close request is processed.
+    // SAFETY: `GetKeyState` takes a valid virtual-key constant and has no pointer preconditions.
     unsafe { GetKeyState(VK_SHIFT as i32) < 0 }
 }
 pub const TRAY_WIDTH: f32 = 230.;
@@ -38,6 +41,8 @@ pub fn popup_position(p: Point, size: iced::Size) -> (Point, bool) {
     };
     let (mut dx, mut dy) = (96, 96);
     // The tray sends physical screen coordinates. Iced accepts logical units.
+    // SAFETY: `info` has `cbSize` initialized to `size_of::<MONITORINFO>()`, `monitor` is
+    // returned by `MonitorFromPoint`, and `dx`/`dy` are valid aligned stack `u32` pointers.
     unsafe {
         let monitor = MonitorFromPoint(
             POINT {
@@ -96,35 +101,41 @@ pub fn system_theme_events() -> impl iced::futures::Stream<Item = crate::Message
     };
 
     let (tx, rx) = mpsc::unbounded();
-    let _ = std::thread::Builder::new()
-        .name("theme-watch".into())
-        .spawn(move || {
-            let mut key: HKEY = null_mut();
-            let subkey = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes");
-            if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_NOTIFY, &mut key) }
-                != ERROR_SUCCESS
-                || key.is_null()
-            {
-                return;
-            }
-            let mut current = apps_use_light_theme();
-            while unsafe {
-                RegNotifyChangeKeyValue(key, 1, REG_NOTIFY_CHANGE_LAST_SET, null_mut(), 0)
-            } == ERROR_SUCCESS
-            {
-                let light = apps_use_light_theme();
-                if light != current {
-                    current = light;
-                    if tx
-                        .unbounded_send(crate::Message::SystemTheme(light))
-                        .is_err()
-                    {
-                        break;
+    drop(
+        std::thread::Builder::new()
+            .name("theme-watch".into())
+            .spawn(move || {
+                let mut key: HKEY = null_mut();
+                let subkey = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes");
+                // SAFETY: `subkey` is a static null-terminated UTF-16 string and `key`
+                // is a valid aligned stack `HKEY` out-pointer.
+                if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_NOTIFY, &mut key) }
+                    != ERROR_SUCCESS
+                    || key.is_null()
+                {
+                    return;
+                }
+                let mut current = apps_use_light_theme();
+                // SAFETY: `key` is an open non-null registry handle owned exclusively by this thread.
+                while unsafe {
+                    RegNotifyChangeKeyValue(key, 1, REG_NOTIFY_CHANGE_LAST_SET, null_mut(), 0)
+                } == ERROR_SUCCESS
+                {
+                    let light = apps_use_light_theme();
+                    if light != current {
+                        current = light;
+                        if tx
+                            .unbounded_send(crate::Message::SystemTheme(light))
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
                 }
-            }
-            unsafe { RegCloseKey(key) };
-        });
+                // SAFETY: `key` is an open non-null registry handle owned exclusively by this thread.
+                unsafe { RegCloseKey(key) };
+            }),
+    );
     rx
 }
 

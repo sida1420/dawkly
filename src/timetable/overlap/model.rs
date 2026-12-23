@@ -2,6 +2,8 @@
 use super::{
     glyphs::Line, orders::ranks, Card, Cluster, EPS, INDENT, MIN_CARD, RIGHT_MARGIN, SHADOW,
 };
+type GroupStep = (Vec<usize>, Vec<f64>);
+
 pub(super) struct Model<'a> {
     pub cards: &'a [Card],
     pub width: f64,
@@ -15,7 +17,7 @@ pub(super) struct Model<'a> {
     pub preferred: Vec<f64>,
     pub rows: Vec<Line>,
     pub peak: usize,
-    groups: Vec<(Vec<usize>, Vec<f64>)>,
+    groups: Vec<GroupStep>,
     body: Vec<Option<usize>>,
     free: Vec<f64>,
     buried: f64,
@@ -42,12 +44,57 @@ fn blend(mut x: Vec<f64>, min: &[f64], cap: f64) -> Vec<f64> {
     }
     x
 }
+struct CompiledGraph {
+    backs: Vec<Vec<usize>>,
+    fronts: Vec<Vec<usize>>,
+    rows: Vec<Line>,
+    free: Vec<f64>,
+    body: Vec<Option<usize>>,
+    buried: f64,
+}
+
 impl<'a> Cluster<'a> {
     pub fn compile(&self, order: Vec<usize>) -> Model<'a> {
         let cards = self.cards;
-        let n = cards.len();
         let width = self.width;
         let rank = ranks(&order);
+        let graph = self.build_graph(&rank);
+        let depth = pack(&order, &graph.backs, |_, _| 1.)
+            .into_iter()
+            .fold(0., f64::max);
+        let cap = width - MIN_CARD.min(width / (depth + 1.));
+        let gap = self.compute_gap_matrix(&order, &graph.backs, &graph.fronts, cap, depth);
+        let min = pack(&order, &graph.backs, |j, i| gap[j][i]);
+        let mut preferred = gap.clone();
+        let (groups, peak) = self.build_groups(&rank, width, &mut preferred);
+        let preferred = blend(
+            pack(&order, &graph.backs, |j, i| preferred[j][i]),
+            &min,
+            cap,
+        );
+        Model {
+            cards,
+            width,
+            order,
+            rank,
+            backs: graph.backs,
+            fronts: graph.fronts,
+            gap,
+            cap,
+            min,
+            preferred,
+            rows: graph.rows,
+            peak,
+            groups,
+            body: graph.body,
+            free: graph.free,
+            buried: graph.buried,
+        }
+    }
+
+    fn build_graph(&self, rank: &[usize]) -> CompiledGraph {
+        let cards = self.cards;
+        let n = cards.len();
         let mut backs = vec![vec![]; n];
         let mut fronts = backs.clone();
         let mut rows = vec![];
@@ -93,14 +140,29 @@ impl<'a> Cluster<'a> {
                 rows.push(Line::new(cards, i, time, blockers));
             }
         }
-        let depth = pack(&order, &backs, |_, _| 1.)
-            .into_iter()
-            .fold(0., f64::max);
-        let cap = width - MIN_CARD.min(width / (depth + 1.));
+        CompiledGraph {
+            backs,
+            fronts,
+            rows,
+            free,
+            body,
+            buried,
+        }
+    }
+
+    fn compute_gap_matrix(
+        &self,
+        order: &[usize],
+        backs: &[Vec<usize>],
+        fronts: &[Vec<usize>],
+        cap: f64,
+        depth: f64,
+    ) -> Vec<Vec<f64>> {
+        let n = self.cards.len();
         let base = 8.1_f64.min(cap / depth.max(1.));
         let spacing = |j: usize, i: usize, scale: f64| base + self.pair[j][i].grip * scale;
         let fits = |scale| {
-            pack(&order, &backs, |j, i| spacing(j, i, scale))
+            pack(order, backs, |j, i| spacing(j, i, scale))
                 .iter()
                 .all(|v| *v <= cap + EPS)
         };
@@ -123,8 +185,15 @@ impl<'a> Cluster<'a> {
                 gap[j][i] = spacing(j, i, scale);
             }
         }
-        let min = pack(&order, &backs, |j, i| gap[j][i]);
-        let mut preferred = gap.clone();
+        gap
+    }
+
+    fn build_groups(
+        &self,
+        rank: &[usize],
+        width: f64,
+        preferred: &mut [Vec<f64>],
+    ) -> (Vec<GroupStep>, usize) {
         let mut groups = vec![];
         let mut peak = 1;
         for group in &self.groups {
@@ -142,7 +211,7 @@ impl<'a> Cluster<'a> {
                 }
                 pressure.push(target);
             }
-            let sum = pressure.last().unwrap();
+            let sum = pressure.last().copied().unwrap_or(0.);
             let wide = indent.max((width - (k - 1. - sum) * indent) / (1. + sum));
             let mut steps = vec![];
             for (ij, p) in lanes.windows(2).zip(pressure.windows(2)) {
@@ -154,25 +223,7 @@ impl<'a> Cluster<'a> {
             steps.push((width - steps.iter().sum::<f64>()).max(0.));
             groups.push((lanes, steps));
         }
-        let preferred = blend(pack(&order, &backs, |j, i| preferred[j][i]), &min, cap);
-        Model {
-            cards,
-            width,
-            order,
-            rank,
-            backs,
-            fronts,
-            gap,
-            cap,
-            min,
-            preferred,
-            rows,
-            peak,
-            groups,
-            body,
-            free,
-            buried,
-        }
+        (groups, peak)
     }
 }
 impl Model<'_> {

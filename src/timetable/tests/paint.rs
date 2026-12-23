@@ -119,9 +119,6 @@ fn moving_hover_time_leaves_no_trail() {
 
 #[test]
 fn drag_guide_and_clock_repaint_cleanly() {
-    use iced::{Color, Font, Pixels};
-    use iced_graphics::{damage, geometry::Renderer as _, Viewport};
-    use iced_tiny_skia::Layer;
     let mut schedule = Schedule::default();
     for id in ["left", "right"] {
         schedule.put(Block::titled(
@@ -136,117 +133,124 @@ fn drag_guide_and_clock_repaint_cleanly() {
     grid.slot = Some(0);
     let bounds = Rectangle::with_size(Size::new(640., 480.));
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
-        grid.display_scale = scale;
-        let size = Size::new((640. * scale) as u32, (480. * scale) as u32);
-        let viewport = Viewport::with_physical_size(size, scale);
-        let mut pixels = tiny_skia::Pixmap::new(size.width, size.height).unwrap();
-        let mut mask = tiny_skia::Mask::new(size.width, size.height).unwrap();
-        let mut previous = Vec::new();
-        let mut original = Vec::new();
-        let mut pointer = Pointer::default();
+        verify_drag_guide_and_clock_at_scale(&mut grid, bounds, scale);
+    }
+}
 
-        grid.now = -1;
-        for step in 0..=30 {
-            let start = std::time::Instant::now();
-            grid.cue = (step == 29)
-                .then(|| wiggle::Cue::new(start))
-                .and_then(|c| c.advance(start + std::time::Duration::from_millis(250)));
-            if (17..=28).contains(&step) {
-                grid.now = DAY + 490 + step;
-            }
-            let mut renderer = Renderer::new(Font::default(), Pixels(14.));
-            // Cross the whole week, reverse, then clear every cached segment.
-            let point = Point::new(
-                if (5..=10).contains(&step) { 605. } else { 200. },
-                255. - step as f32 * 9.,
+fn assert_clock_line_pixels(
+    pixels: &tiny_skia::Pixmap,
+    grid: &Grid,
+    bounds: Rectangle,
+    scale: f32,
+    step: i64,
+) {
+    let day = (bounds.width - grid.gutter()) / 7.;
+    let x = grid.gutter() + day;
+    let y = (grid.viewport.screen(grid.scale.fraction_at(grid.now - DAY)) * bounds.height * scale)
+        .round() as u32;
+    for col in ((x + 10.) * scale).ceil() as u32..((x + day - 1.) * scale).floor() as u32 {
+        for row in y - 1..=y + 1 {
+            let c = pixels
+                .pixel(col, row)
+                .unwrap_or_else(|| panic!("pixel ({col},{row}) out of bounds"));
+            assert_eq!(
+                c.green() > 180,
+                row == y,
+                "clock at {scale}× step {step}, ({col},{row}) {c:?}"
             );
-            if step == 1 {
-                use iced::widget::canvas::Program;
-                let start = Point::new(105., 75.);
-                let _ = grid.update(
-                    &mut pointer,
-                    &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-                    bounds,
-                    mouse::Cursor::Available(start),
-                );
-                assert!(pointer.drag.is_some());
-            }
-            if let Some(d) = &mut pointer.drag {
-                d.current = point;
-            }
-            if step == 16 {
-                pointer.drag = None;
-            }
-            for layer in grid.paint(&pointer, &renderer, bounds, true, None) {
-                renderer.draw_geometry(layer);
-            }
-            let changes = damage::diff(
-                &previous,
-                renderer.layers(),
-                |l| vec![l.bounds],
-                Layer::damage,
+        }
+    }
+}
+
+fn verify_drag_guide_and_clock_at_scale(grid: &mut Grid, bounds: Rectangle, scale: f32) {
+    use iced::widget::canvas::Program;
+    use iced::{Color, Font, Pixels};
+    use iced_graphics::{damage, geometry::Renderer as _, Viewport};
+    use iced_tiny_skia::Layer;
+
+    grid.display_scale = scale;
+    let size = Size::new((640. * scale) as u32, (480. * scale) as u32);
+    let viewport = Viewport::with_physical_size(size, scale);
+    let mut pixels = tiny_skia::Pixmap::new(size.width, size.height)
+        .unwrap_or_else(|| panic!("failed to create pixmap"));
+    let mut mask = tiny_skia::Mask::new(size.width, size.height)
+        .unwrap_or_else(|| panic!("failed to create mask"));
+    let mut previous = Vec::new();
+    let mut original = Vec::new();
+    let mut pointer = Pointer::default();
+
+    grid.now = -1;
+    for step in 0..=30 {
+        let start = std::time::Instant::now();
+        grid.cue = (step == 29)
+            .then(|| wiggle::Cue::new(start))
+            .and_then(|c| c.advance(start + std::time::Duration::from_millis(250)));
+        if (17..=28).contains(&step) {
+            grid.now = DAY + 490 + step;
+        }
+        let mut renderer = Renderer::new(Font::default(), Pixels(14.));
+        // Cross the whole week, reverse, then clear every cached segment.
+        let point = Point::new(
+            if (5..=10).contains(&step) { 605. } else { 200. },
+            255. - step as f32 * 9.,
+        );
+        if step == 1 {
+            let start = Point::new(105., 75.);
+            drop(grid.update(
+                &mut pointer,
+                &canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                bounds,
+                mouse::Cursor::Available(start),
+            ));
+            assert!(pointer.drag.is_some());
+        }
+        if let Some(d) = &mut pointer.drag {
+            d.current = point;
+        }
+        if step == 16 {
+            pointer.drag = None;
+        }
+        for layer in grid.paint(&pointer, &renderer, bounds, true, None) {
+            renderer.draw_geometry(layer);
+        }
+        let changes = damage::diff(
+            &previous,
+            renderer.layers(),
+            |l| vec![l.bounds],
+            Layer::damage,
+        );
+        previous = renderer.layers().to_vec();
+        renderer.draw(
+            &mut pixels.as_mut(),
+            &mut mask,
+            &viewport,
+            &damage::group(changes, bounds),
+            Color::BLACK,
+        );
+        if step == 0 || step == 28 {
+            original = pixels.data().to_vec();
+        } else if step == 16 || step == 30 {
+            assert!(
+                original == pixels.data(),
+                "residual pixels after step {step} at {scale}"
             );
-            previous = renderer.layers().to_vec();
+        } else if step == 29 {
+            assert!(original != pixels.data(), "cue did not move at {scale}");
+        }
+        if (17..=28).contains(&step) {
+            assert_clock_line_pixels(&pixels, grid, bounds, scale, step);
+        }
+        if step == 15 {
+            assert!(original != pixels.data());
+            let clean = pixels.data().to_vec();
             renderer.draw(
                 &mut pixels.as_mut(),
                 &mut mask,
                 &viewport,
-                &damage::group(changes, bounds),
+                &[bounds],
                 Color::BLACK,
             );
-            if step == 0 {
-                original = pixels.data().to_vec();
-            }
-            if step == 16 {
-                assert!(
-                    original == pixels.data(),
-                    "residual pixels after drag at {scale}"
-                );
-            }
-            if step == 28 {
-                original = pixels.data().to_vec();
-            }
-            if step == 29 {
-                assert!(original != pixels.data(), "cue did not move at {scale}");
-            }
-            if step == 30 {
-                assert!(
-                    original == pixels.data(),
-                    "residual pixels after cue at {scale}"
-                );
-            }
-            if (17..=28).contains(&step) {
-                let day = (bounds.width - grid.gutter()) / 7.;
-                let x = grid.gutter() + day;
-                let y = (grid.viewport.screen(grid.scale.fraction_at(grid.now - DAY))
-                    * bounds.height
-                    * scale)
-                    .round() as u32;
-                for col in
-                    ((x + 10.) * scale).ceil() as u32..((x + day - 1.) * scale).floor() as u32
-                {
-                    for row in y - 1..=y + 1 {
-                        let c = pixels.pixel(col, row).unwrap();
-                        assert_eq!(
-                            c.green() > 180,
-                            row == y,
-                            "clock at {scale}× step {step}, ({col},{row}) {c:?}"
-                        );
-                    }
-                }
-            }
-            if step == 15 {
-                assert!(original != pixels.data());
-                let clean = pixels.data().to_vec();
-                renderer.draw(
-                    &mut pixels.as_mut(),
-                    &mut mask,
-                    &viewport,
-                    &[bounds],
-                    Color::BLACK,
-                );
-                assert!(clean == pixels.data(), "drag trail at {scale}");
-            }
+            assert!(clean == pixels.data(), "drag trail at {scale}");
         }
     }
 }
@@ -307,9 +311,6 @@ fn clock_paints_over_activity_icon() {
 
 #[test]
 fn incremental_cards_match_a_clean_redraw() {
-    use iced::{Color, Font, Pixels};
-    use iced_graphics::{damage, geometry::Renderer as _, Viewport};
-    use iced_tiny_skia::Layer;
     let mut schedule = Schedule::default();
     for (id, start) in [("a", 90), ("b", 120), ("c", DAY + 120), ("d", DAY * 3)] {
         schedule.put(Block::titled(
@@ -323,103 +324,123 @@ fn incremental_cards_match_a_clean_redraw() {
     let mut grid = Grid::new(&schedule, 0, DAY + 240, 15);
     let bounds = Rectangle::with_size(Size::new(720., 480.));
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
-        grid.display_scale = scale;
-        grid.focus = None;
-        let size = Size::new(
-            (bounds.width * scale) as u32,
-            (bounds.height * scale) as u32,
-        );
-        let viewport = Viewport::with_physical_size(size, grid.display_scale);
-        let mut pixels = tiny_skia::Pixmap::new(size.width, size.height).unwrap();
-        let mut clean = pixels.clone();
-        let mut mask = tiny_skia::Mask::new(size.width, size.height).unwrap();
-        let mut previous = Vec::new();
-        let mut paint = |grid: &Grid, target: &mut tiny_skia::Pixmap, incremental: bool| {
-            let mut renderer = Renderer::new(Font::default(), Pixels(14.));
-            for layer in grid.paint(&Pointer::default(), &renderer, bounds, true, None) {
-                renderer.draw_geometry(layer);
-            }
-            let regions = if incremental {
-                let changes = damage::diff(
-                    &previous,
-                    renderer.layers(),
-                    |l| vec![l.bounds],
-                    Layer::damage,
-                );
-                previous = renderer.layers().to_vec();
-                damage::group(changes, bounds)
-            } else {
-                vec![bounds]
-            };
-            renderer.draw(
-                &mut target.as_mut(),
-                &mut mask,
-                &viewport,
-                &regions,
-                Color::BLACK,
+        verify_incremental_cards_at_scale(&mut grid, &schedule, bounds, scale);
+    }
+}
+
+fn apply_incremental_step(grid: &mut Grid, step: usize) {
+    let moved = grid.blocks[0].shifted(DAY);
+    match step {
+        0 => (),
+        1 => grid.selected = vec![0],
+        2 => grid.selected.push(2),
+        3 => grid.drag_preview(Some(DropPlan::Transfer(Transfer::Move, vec![moved]))),
+        4 => grid.drag_preview(Some(DropPlan::Transfer(
+            Transfer::Copy,
+            vec![moved, grid.blocks[1].shifted(DAY)],
+        ))),
+        5 => grid.drag_preview(Some(DropPlan::Resize(0, 90, 420))),
+        6 => grid.drag_preview(None),
+        7 => grid.preview(vec![moved], false),
+        8 => grid.preview(vec![], false),
+        9 => grid.drag_preview(Some(DropPlan::Transfer(
+            Transfer::Push,
+            vec![moved, grid.blocks[2].shifted(150)],
+        ))),
+        _ => {
+            grid.drag_preview(None);
+            grid.selected.clear();
+            grid.focus = Some(1);
+        }
+    }
+}
+
+fn verify_incremental_cards_at_scale(
+    grid: &mut Grid,
+    schedule: &Schedule,
+    bounds: Rectangle,
+    scale: f32,
+) {
+    use iced::{Color, Font, Pixels};
+    use iced_graphics::{damage, geometry::Renderer as _, Viewport};
+    use iced_tiny_skia::Layer;
+
+    grid.display_scale = scale;
+    grid.focus = None;
+    let size = Size::new(
+        (bounds.width * scale) as u32,
+        (bounds.height * scale) as u32,
+    );
+    let viewport = Viewport::with_physical_size(size, grid.display_scale);
+    let mut pixels = tiny_skia::Pixmap::new(size.width, size.height)
+        .unwrap_or_else(|| panic!("failed to create pixmap"));
+    let mut clean = pixels.clone();
+    let mut mask = tiny_skia::Mask::new(size.width, size.height)
+        .unwrap_or_else(|| panic!("failed to create mask"));
+    let mut previous = Vec::new();
+    let mut paint = |grid: &Grid, target: &mut tiny_skia::Pixmap, incremental: bool| {
+        let mut renderer = Renderer::new(Font::default(), Pixels(14.));
+        for layer in grid.paint(&Pointer::default(), &renderer, bounds, true, None) {
+            renderer.draw_geometry(layer);
+        }
+        let regions = if incremental {
+            let changes = damage::diff(
+                &previous,
+                renderer.layers(),
+                |l| vec![l.bounds],
+                Layer::damage,
             );
+            previous = renderer.layers().to_vec();
+            damage::group(changes, bounds)
+        } else {
+            vec![bounds]
         };
-        for step in 0..11 {
-            let moved = grid.blocks[0].shifted(DAY);
-            match step {
-                0 => (),
-                1 => grid.selected = vec![0],
-                2 => grid.selected.push(2),
-                3 => grid.drag_preview(Some(DropPlan::Transfer(Transfer::Move, vec![moved]))),
-                4 => grid.drag_preview(Some(DropPlan::Transfer(
-                    Transfer::Copy,
-                    vec![moved, grid.blocks[1].shifted(DAY)],
-                ))),
-                5 => grid.drag_preview(Some(DropPlan::Resize(0, 90, 420))),
-                6 => grid.drag_preview(None),
-                7 => grid.preview(vec![moved], false),
-                8 => grid.preview(vec![], false),
-                9 => grid.drag_preview(Some(DropPlan::Transfer(
-                    Transfer::Push,
-                    vec![moved, grid.blocks[2].shifted(150)],
-                ))),
-                _ => {
-                    grid.drag_preview(None);
-                    grid.selected.clear();
-                    grid.focus = Some(1);
-                }
+        renderer.draw(
+            &mut target.as_mut(),
+            &mut mask,
+            &viewport,
+            &regions,
+            Color::BLACK,
+        );
+    };
+    for step in 0..11 {
+        apply_incremental_step(grid, step);
+        paint(grid, &mut pixels, true);
+        let mut expected = schedule.clone();
+        if step == 9 {
+            // A push must look like the final schedule, with only the
+            // grabbed card selected. The other cards get no preview border.
+            for block in &grid.ghosts {
+                expected.put(block.clone());
             }
-            paint(&grid, &mut pixels, true);
-            let mut expected = schedule.clone();
-            if step == 9 {
-                // A push must look like the final schedule, with only the
-                // grabbed card selected. The other cards get no preview border.
-                for block in &grid.ghosts {
-                    expected.put(block.clone());
-                }
-            }
-            let mut cold = Grid::new(&expected, 0, grid.now, 15);
-            cold.display_scale = grid.display_scale;
-            cold.selected.clone_from(&grid.selected);
-            cold.focus = grid.focus;
-            if step == 9 {
-                cold.selected = vec![cold
-                    .blocks
-                    .iter()
-                    .position(|b| b.id == grid.ghosts[0].id)
-                    .unwrap()];
-            } else {
-                cold.set_preview(grid.ghosts.clone(), grid.moving, grid.preview_kind.clone());
-            }
-            paint(&cold, &mut clean, false);
-            if let Some(i) = pixels
-                .data()
+        }
+        let mut cold = Grid::new(&expected, 0, grid.now, 15);
+        cold.display_scale = grid.display_scale;
+        cold.selected.clone_from(&grid.selected);
+        cold.focus = grid.focus;
+        if step == 9 {
+            let selected = cold
+                .blocks
                 .iter()
-                .zip(clean.data())
-                .position(|(x, y)| x != y)
-            {
-                let width = size.width as usize;
-                panic!(
-                    "repaint mismatch at {scale}x step {step}, x={}, y={}",
-                    i / 4 % width,
-                    i / 4 / width
-                );
-            }
+                .position(|b| b.id == grid.ghosts[0].id)
+                .unwrap_or_else(|| panic!("pushed block missing from expected schedule"));
+            cold.selected = vec![selected];
+        } else {
+            cold.set_preview(grid.ghosts.clone(), grid.moving, grid.preview_kind.clone());
+        }
+        paint(&cold, &mut clean, false);
+        if let Some(i) = pixels
+            .data()
+            .iter()
+            .zip(clean.data())
+            .position(|(x, y)| x != y)
+        {
+            let width = size.width as usize;
+            panic!(
+                "repaint mismatch at {scale}x step {step}, x={}, y={}",
+                i / 4 % width,
+                i / 4 / width
+            );
         }
     }
 }
@@ -522,12 +543,12 @@ fn display_defaults_keep_even_hours_and_hide_notes_and_dimming() {
     };
     grid.configure(&data, 0);
     assert!(grid.notes && grid.dim_past);
-    assert!((1..24).any(|h| grid.scale.fraction_at(h * 60) != h as f64 / 24.));
+    assert!((1..24).any(|h| (grid.scale.fraction_at(h * 60) - h as f64 / 24.).abs() > 1e-12));
     data.preferences = serde_json::json!({});
     grid.configure(&data, 0);
     assert!(!grid.notes && !grid.dim_past);
     for h in 1..24 {
-        assert_eq!(grid.scale.fraction_at(h * 60), h as f64 / 24.);
+        assert!((grid.scale.fraction_at(h * 60) - h as f64 / 24.).abs() <= 1e-12);
     }
 }
 

@@ -20,6 +20,20 @@ pub(crate) enum DeferredCommand {
     Proceed(Message),
 }
 
+enum DirectSave {
+    Empty,
+    Drop(DropPlan),
+    Export(i64, i64, bool),
+    Preference(Preference),
+    Restore,
+}
+
+enum SaveOutcome {
+    Commit(Change, Option<String>, Vec<String>),
+    Cancel,
+    None,
+}
+
 impl App {
     pub fn planning_time(&self) -> String {
         let time = self.session.data.preferences["planningTime"]
@@ -135,7 +149,16 @@ impl App {
                 .or_else(|| b.map(|b| (b.start, b.end)))
                 .unwrap_or_default(),
         );
-        if matches!(
+        if !self.fill_block_editor(&mut e, panel) || !self.init_panel_editor(&mut e, panel) {
+            return Task::none();
+        }
+        e.anchor = self.editor_anchor(panel, e.range.0);
+        self.editor = Some(e);
+        self.focus_editor(panel)
+    }
+
+    fn fill_block_editor(&self, e: &mut Editor, panel: Panel) -> bool {
+        if !matches!(
             panel,
             Panel::Details
                 | Panel::Time
@@ -145,26 +168,30 @@ impl App {
                 | Panel::Alerts
                 | Panel::Repeat
         ) {
-            if let Some(b) = b {
-                e.fill(b, self.grid.name(b));
-                e.icon = self
-                    .session
-                    .data
-                    .schedule
-                    .activity(&b.activity_id)
-                    .and_then(|a| a.profile.icon.clone())
-                    .or_else(|| b.profile.icon.clone());
-                if panel == Panel::Time {
-                    e.start = self.grid.time(b.start.rem_euclid(DAY));
-                    e.end = self.grid.time(b.end.rem_euclid(DAY));
-                }
-                if panel == Panel::Repeat {
-                    e.set_repeat(b, self.session.data.schedule.repeat_settings(b), &self.grid);
-                }
-            } else if panel != Panel::Details {
-                return Task::none();
-            }
+            return true;
         }
+        let Some(b) = self.grid.first_selected() else {
+            return panel == Panel::Details;
+        };
+        e.fill(b, self.grid.name(b));
+        e.icon = self
+            .session
+            .data
+            .schedule
+            .activity(&b.activity_id)
+            .and_then(|a| a.profile.icon.clone())
+            .or_else(|| b.profile.icon.clone());
+        if panel == Panel::Time {
+            e.start = self.grid.time(b.start.rem_euclid(DAY));
+            e.end = self.grid.time(b.end.rem_euclid(DAY));
+        }
+        if panel == Panel::Repeat {
+            e.set_repeat(b, self.session.data.schedule.repeat_settings(b), &self.grid);
+        }
+        true
+    }
+
+    fn init_panel_editor(&self, e: &mut Editor, panel: Panel) -> bool {
         match panel {
             Panel::Settings => e.planning_time = self.planning_time(),
             Panel::Export => {
@@ -177,7 +204,7 @@ impl App {
             }
             Panel::Transfer => {
                 if self.grid.selected.is_empty() {
-                    return Task::none();
+                    return false;
                 }
                 e.transfer = Some(crate::editor::transfer::Draft::new(
                     self.grid
@@ -194,7 +221,11 @@ impl App {
             Panel::Import => e.original_week = Some(self.grid.week),
             _ => {}
         }
-        if matches!(
+        true
+    }
+
+    fn editor_anchor(&self, panel: Panel, range_start: i64) -> Option<iced::Rectangle> {
+        if !matches!(
             panel,
             Panel::Menu
                 | Panel::MenuDescription
@@ -208,21 +239,24 @@ impl App {
                 | Panel::Repeat
                 | Panel::Transfer
         ) {
-            e.anchor = if panel == Panel::Create {
-                self.grid.anchor(e.range.0)
-            } else {
-                self.editor
-                    .as_ref()
-                    .and_then(|previous| previous.anchor)
-                    .or_else(|| {
-                        self.grid
-                            .selected
-                            .first()
-                            .and_then(|&i| self.grid.anchor(self.grid.segment_start(i)))
-                    })
-            };
+            return None;
         }
-        self.editor = Some(e);
+        if panel == Panel::Create {
+            self.grid.anchor(range_start)
+        } else {
+            self.editor
+                .as_ref()
+                .and_then(|previous| previous.anchor)
+                .or_else(|| {
+                    self.grid
+                        .selected
+                        .first()
+                        .and_then(|&i| self.grid.anchor(self.grid.segment_start(i)))
+                })
+        }
+    }
+
+    fn focus_editor(&mut self, panel: Panel) -> Task<Message> {
         match panel {
             Panel::CopyWeek => {
                 self.refresh_copy();
@@ -385,23 +419,88 @@ impl App {
         let Some(e) = self.editor.as_ref() else {
             return Task::none();
         };
+        if let Some(result) = self.save_direct_action(e) {
+            return match result {
+                Ok(DirectSave::Empty) => Task::none(),
+                Ok(DirectSave::Drop(plan)) => self.apply(Message::Drop(plan)),
+                Ok(DirectSave::Export(a, b, remember)) => {
+                    self.pick_file(crate::files::FileAction::Export(a, b, remember))
+                }
+                Ok(DirectSave::Preference(pref)) => self.apply(Message::Preference(pref)),
+                Ok(DirectSave::Restore) => self.restore_archive(),
+                Err(err) => self.reject(err),
+            };
+        }
         let description = e.description.text();
         let color = crate::editor::color::hex(&e.color);
-        if matches!(e.panel, Panel::Color | Panel::Activity) && color.is_none() {
-            return self.reject("Enter a 3- or 6-digit hex color.");
+        let mut next = self.session.data.clone();
+        let old = self.grid.first_selected().cloned();
+        match self.apply_editor_schedule(e, &mut next.schedule, old, description, color) {
+            Ok(SaveOutcome::Commit(change, choice, select)) => {
+                if let Some(c) = choice {
+                    self.session.choice = Some(c);
+                }
+                if !select.is_empty() {
+                    self.select_after_save = select;
+                }
+                self.session.commit(next, change)
+            }
+            Ok(SaveOutcome::Cancel) => {
+                self.cancel();
+                Task::none()
+            }
+            Ok(SaveOutcome::None) => Task::none(),
+            Err(err) => self.reject(err),
         }
+    }
+
+    fn save_direct_action(&self, e: &Editor) -> Option<Result<DirectSave, &'static str>> {
         if let Some(draft) = &e.transfer {
             if self.grid.ghosts.is_empty() {
-                return Task::none();
+                return Some(Ok(DirectSave::Empty));
             }
-            return self.apply(Message::Drop(DropPlan::Transfer(
+            return Some(Ok(DirectSave::Drop(DropPlan::Transfer(
                 draft.mode,
                 self.grid.ghosts.clone(),
-            )));
+            ))));
         }
-        let mut next = self.session.data.clone();
-        let s = &mut next.schedule;
-        let old = self.grid.first_selected().cloned();
+        match e.panel {
+            Panel::Export => {
+                let (Some(a), Some(b)) = (planning::day(&e.start), planning::day(&e.end)) else {
+                    return Some(Err("Use YYYY-MM-DD dates."));
+                };
+                if a > b {
+                    return Some(Err("End date must follow the start date."));
+                }
+                Some(Ok(DirectSave::Export(a, b, e.remember)))
+            }
+            Panel::Settings => {
+                let Some(t) =
+                    dawkly_core::calendar::clock_minutes(&e.planning_time).filter(|&t| t < DAY)
+                else {
+                    return Some(Err("Enter a valid time."));
+                };
+                Some(Ok(DirectSave::Preference(Preference::Set(
+                    "planningTime",
+                    crate::timetable::clock(t).into(),
+                ))))
+            }
+            Panel::Reset => Some(Ok(DirectSave::Preference(Preference::Reset))),
+            Panel::Restore => Some(Ok(DirectSave::Restore)),
+            _ => None,
+        }
+    }
+
+    fn apply_editor_schedule(
+        &self,
+        e: &Editor,
+        s: &mut Schedule,
+        old: Option<Block>,
+        description: String,
+        color: Option<String>,
+    ) -> Result<SaveOutcome, &'static str> {
+        let mut choice = None;
+        let mut select = Vec::new();
         match e.panel {
             Panel::Create | Panel::Details => {
                 let range = match &e.choice {
@@ -411,26 +510,20 @@ impl App {
                     }
                     _ => self.draft_range(e, None),
                 };
-                match save_block_details(e, &self.grid, s, old, description, range) {
-                    Ok((choice, block_id)) => {
-                        if let Some(c) = choice {
-                            self.session.choice = Some(c);
-                        }
-                        self.select_after_save = vec![block_id];
-                    }
-                    Err(err) => return self.reject(err),
-                }
+                let (picked, block_id) =
+                    save_block_details(e, &self.grid, s, old, description, range)?;
+                choice = picked;
+                select = vec![block_id];
             }
             Panel::MenuDescription => {
                 if description.encode_utf16().count() > 500 {
-                    return self.reject("Use up to 500 characters for the description.");
+                    return Err("Use up to 500 characters for the description.");
                 }
                 if let Some(mut b) = old {
                     if !e.written
                         || b.profile.description.as_deref().unwrap_or_default() == description
                     {
-                        self.cancel();
-                        return Task::none();
+                        return Ok(SaveOutcome::Cancel);
                     }
                     b.set_description(description);
                     s.put(b);
@@ -446,97 +539,108 @@ impl App {
             Panel::Time => {
                 if let Some(b) = old {
                     let Some((a, z)) = e.interval() else {
-                        return self.reject("Enter two different times.");
+                        return Err("Enter two different times.");
                     };
-                    s.resize(
-                        b,
-                        a,
-                        z,
-                        if e.remember {
-                            DurationScope::Default
-                        } else {
-                            DurationScope::Block
-                        },
-                    );
+                    let scope = if e.remember {
+                        DurationScope::Default
+                    } else {
+                        DurationScope::Block
+                    };
+                    s.resize(b, a, z, scope);
                 }
             }
             Panel::Alerts | Panel::Color => {
-                if let Some(b) = old {
-                    let change = if e.panel == Panel::Alerts {
-                        BlockChange::Alerts(e.alerts.clone())
-                    } else {
-                        BlockChange::Color(color.unwrap())
+                let change = if e.panel == Panel::Alerts {
+                    BlockChange::Alerts(e.alerts.clone())
+                } else {
+                    let Some(color) = color else {
+                        return Err("Enter a 3- or 6-digit hex color.");
                     };
+                    BlockChange::Color(color)
+                };
+                if let Some(b) = old {
                     s.change_block(&b, change, e.across.then_some(self.grid.week), e.remember);
                 }
             }
             Panel::Activity => {
-                if let Err(err) = save_activity_edit(e, s, color.unwrap(), description) {
-                    return self.reject(err);
-                }
+                let Some(color) = color else {
+                    return Err("Enter a 3- or 6-digit hex color.");
+                };
+                save_activity_edit(e, s, color, description)?;
             }
             Panel::Repeat => {
                 let Some(plan) = self.repeat_plan(e) else {
-                    return self.reject("No future occurrences.");
+                    return Err("No future occurrences.");
                 };
                 s.save_repeat(plan, id);
             }
             Panel::Import => {
                 let Some(plan) = &self.import else {
-                    return Task::none();
+                    return Ok(SaveOutcome::None);
                 };
-                next.schedule = plan.schedule.clone();
+                *s = plan.schedule.clone();
             }
-            Panel::Export => {
-                let (Some(a), Some(b)) = (planning::day(&e.start), planning::day(&e.end)) else {
-                    return self.reject("Use YYYY-MM-DD dates.");
-                };
-                if a > b {
-                    return self.reject("End date must follow the start date.");
-                }
-                return self.pick_file(crate::files::FileAction::Export(a, b, e.remember));
-            }
-            Panel::Settings => {
-                let Some(t) =
-                    dawkly_core::calendar::clock_minutes(&e.planning_time).filter(|&t| t < DAY)
-                else {
-                    return self.reject("Enter a valid time.");
-                };
-                return self.apply(Message::Preference(Preference::Set(
-                    "planningTime",
-                    crate::timetable::clock(t).into(),
-                )));
-            }
-            Panel::Reset => return self.apply(Message::Preference(Preference::Reset)),
             Panel::CopyWeek => s.blocks.extend(self.grid.ghosts.clone()),
-            Panel::Restore => {
-                let Some((_, archive)) = self.archive.clone() else {
-                    return Task::none();
-                };
-                let store = self.session.store.clone();
-                self.session.pending = true;
-                return Task::perform(
-                    tokio::task::spawn_blocking(move || {
-                        archive
-                            .restore(&mut store.lock().unwrap())
-                            .map(|r| Arc::new(r.workspace))
-                            .map_err(|e| e.to_string())
-                    }),
-                    |res| {
-                        Message::Saved(Change::Restore, res.unwrap_or_else(|e| Err(e.to_string())))
-                    },
-                );
-            }
-            _ => return Task::none(),
+            _ => return Ok(SaveOutcome::None),
         }
-        self.session.commit(
-            next,
-            if e.panel == Panel::Activity {
-                Change::Library
-            } else {
-                Change::Edit
-            },
+        let change = if e.panel == Panel::Activity {
+            Change::Library
+        } else {
+            Change::Edit
+        };
+        Ok(SaveOutcome::Commit(change, choice, select))
+    }
+
+    fn restore_archive(&mut self) -> Task<Message> {
+        let Some((_, archive)) = self.archive.clone() else {
+            return Task::none();
+        };
+        let store = self.session.store.clone();
+        self.session.pending = true;
+        Task::perform(
+            tokio::task::spawn_blocking(move || {
+                let mut store = store
+                    .lock()
+                    .map_err(|_| String::from("Workspace lock poisoned."))?;
+                archive
+                    .restore(&mut store)
+                    .map(|r| Arc::new(r.workspace))
+                    .map_err(|e| e.to_string())
+            }),
+            |res| Message::Saved(Change::Restore, res.unwrap_or_else(|e| Err(e.to_string()))),
         )
+    }
+
+    fn apply_paste(&mut self, s: &mut Schedule) -> Result<bool, &'static str> {
+        let Some(slot) = self.grid.slot else {
+            return Ok(false);
+        };
+        let Some(anchor) = self.clipboard.iter().map(|b| b.start).min() else {
+            return Ok(false);
+        };
+        if self
+            .clipboard
+            .iter()
+            .any(|b| !b.standalone() && !s.activities.iter().any(|a| a.id == b.activity_id))
+        {
+            self.clipboard.clear();
+            return Err("The copied activity is no longer available.");
+        }
+        let delta = slot - anchor;
+        let copies: Vec<_> = self
+            .clipboard
+            .iter()
+            .map(|b| b.independent_copy(id()).shifted(delta))
+            .collect();
+        if copies
+            .iter()
+            .any(|b| b.start < -10_000_000 || b.end > 100_000_000)
+        {
+            return Err("That time is out of range.");
+        }
+        self.select_after_save = copies.iter().map(|b| b.id.clone()).collect();
+        s.blocks.extend(copies);
+        Ok(true)
     }
 
     pub fn apply(&mut self, msg: Message) -> Task<Message> {
@@ -558,37 +662,11 @@ impl App {
                     s.remove_block(&self.grid.blocks[i]);
                 }
             }
-            Message::Paste => {
-                let Some(slot) = self.grid.slot else {
-                    return Task::none();
-                };
-                if self.clipboard.is_empty() {
-                    return Task::none();
-                }
-                if self
-                    .clipboard
-                    .iter()
-                    .any(|b| !b.standalone() && !s.activities.iter().any(|a| a.id == b.activity_id))
-                {
-                    self.clipboard.clear();
-                    return self.reject("The copied activity is no longer available.");
-                }
-                let anchor = self.clipboard.iter().map(|b| b.start).min().unwrap();
-                let delta = slot - anchor;
-                let copies: Vec<_> = self
-                    .clipboard
-                    .iter()
-                    .map(|b| b.independent_copy(id()).shifted(delta))
-                    .collect();
-                if copies
-                    .iter()
-                    .any(|b| b.start < -10_000_000 || b.end > 100_000_000)
-                {
-                    return self.reject("That time is out of range.");
-                }
-                self.select_after_save = copies.iter().map(|b| b.id.clone()).collect();
-                s.blocks.extend(copies);
-            }
+            Message::Paste => match self.apply_paste(s) {
+                Ok(true) => {}
+                Ok(false) => return Task::none(),
+                Err(err) => return self.reject(err),
+            },
             Message::Duplicate => {
                 for &i in &self.grid.selected {
                     let b = &self.grid.blocks[i];

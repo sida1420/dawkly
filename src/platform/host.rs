@@ -9,6 +9,8 @@ pub fn startup_error(error: &str) {
         .encode_utf16()
         .collect();
     let title: Vec<u16> = "Dawkly\0".encode_utf16().collect();
+    // SAFETY: `message` and `title` are null-terminated UTF-16 buffers live for the
+    // synchronous `MessageBoxW` call, and a null parent `HWND` is valid.
     unsafe {
         MessageBoxW(null_mut(), message.as_ptr(), title.as_ptr(), MB_ICONERROR);
     }
@@ -50,21 +52,23 @@ pub fn remember(store: &Store, handle: isize, tray: bool, day: i64) {
     if store.is_recovering() || handle == 0 {
         return;
     }
-    let _ = store.set_metadata("window-intent", &json!({"day":day,"tray":tray}));
+    drop(store.set_metadata("window-intent", &json!({"day":day,"tray":tray})));
+    // SAFETY: `handle` is a non-zero live top-level window `HWND` owned by this thread.
     let Some((normal, maximized)) = (unsafe { dawkly_frame::placement::capture(handle as HWND) })
     else {
         return;
     };
-    let _ = store.set_metadata(
+    drop(store.set_metadata(
         "window-placement",
         &json!({"normal":normal,"maximized":maximized}),
-    );
+    ));
 }
 
 // Hide while the custom caption is still attached. Otherwise Windows can
 // snapshot the restored native frame for its closing animation.
 pub fn hide_before_destroy(handle: isize) {
     if handle != 0 {
+        // SAFETY: `handle` is a non-zero live window `HWND` on the UI thread.
         unsafe { ShowWindow(handle as HWND, SW_HIDE) };
     }
 }
@@ -85,6 +89,8 @@ pub fn restore(store: &Store, handle: isize) {
         return;
     }
     let hwnd = handle as HWND;
+    // SAFETY: `hwnd` is a non-zero live top-level window `HWND` owned by this thread
+    // and `[left, top, right, bottom]` is bounded.
     unsafe {
         if dawkly_frame::placement::restore(hwnd, [left, top, right, bottom], SW_SHOWNORMAL)
             .unwrap_or(false)
@@ -123,5 +129,5 @@ fn show_and_placement_guards_respect_mode_recovery_and_bounds() {
     restore(&store, 0);
     remember(&store, 0, true, day);
     drop(store);
-    let _ = std::fs::remove_dir_all(dir);
+    drop(std::fs::remove_dir_all(dir));
 }

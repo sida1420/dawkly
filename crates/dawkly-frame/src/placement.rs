@@ -69,13 +69,17 @@ pub unsafe fn restore(hwnd: HWND, normal: [i32; 4], show: i32) -> io::Result<boo
     Ok(true)
 }
 fn clamp_to_work_area(hwnd: HWND) -> io::Result<()> {
+    // SAFETY: `restore` (the sole caller) guarantees `hwnd` is a live top-level window on this thread.
     let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     let mut rect = RECT::default();
+    // SAFETY: `info.cbSize` is initialized to `size_of::<MONITORINFO>()`, `monitor` comes from
+    // `MonitorFromWindow`, and `hwnd` is a live window with stack-allocated output structs.
     if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0
+        // SAFETY: `hwnd` is a live top-level window and `rect` is a valid stack `RECT`.
         || unsafe { GetWindowRect(hwnd, &mut rect) } == 0
     {
         return Err(io::Error::last_os_error());
@@ -86,6 +90,7 @@ fn clamp_to_work_area(hwnd: HWND) -> io::Result<()> {
     let left = rect.left.clamp(work.left, work.right - width);
     let top = rect.top.clamp(work.top, work.bottom - height);
     if [left, top, left + width, top + height] != [rect.left, rect.top, rect.right, rect.bottom]
+        // SAFETY: `hwnd` is a live top-level window on this thread and `SetWindowPos` receives valid coordinates.
         && unsafe {
             SetWindowPos(
                 hwnd,

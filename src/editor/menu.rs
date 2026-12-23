@@ -57,47 +57,50 @@ pub(crate) fn compact_link_text(desc: &str) -> String {
     format_description_links(desc, true).0
 }
 
-pub(crate) fn linked_text<'a>(
+fn plain_linked_text<'a>(
     desc: &'a str,
+    links: Vec<(usize, (std::ops::Range<usize>, url::Url))>,
     focus: Option<usize>,
     accent: Color,
     size: u32,
     line: iced::widget::text::LineHeight,
-    compact_links: bool,
-) -> Option<Element<'a, Message>> {
+) -> Element<'a, Message> {
     use iced::widget::{rich_text, span};
-    let links: Vec<_> = crate::platform::links::ranges(desc).enumerate().collect();
-    if links.is_empty() {
-        return None;
-    }
-    if !compact_links {
-        let mut spans = Vec::new();
-        let mut cursor = 0;
-        for (i, (range, url)) in links {
-            if range.start > cursor {
-                spans.push(span(&desc[cursor..range.start]));
-            }
-            cursor = range.end;
-            spans.push(
-                span(&desc[range])
-                    .link(url)
-                    .underline(true)
-                    .color(accent)
-                    .background_maybe((focus == Some(i)).then_some(accent.scale_alpha(0.22))),
-            );
+    let mut spans = Vec::new();
+    let mut cursor = 0;
+    for (i, (range, url)) in links {
+        if range.start > cursor {
+            spans.push(span(&desc[cursor..range.start]));
         }
-        if cursor < desc.len() {
-            spans.push(span(&desc[cursor..]));
-        }
-        return Some(
-            rich_text(spans)
-                .size(size)
-                .line_height(line)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                .on_link_click(Message::Link)
-                .into(),
+        cursor = range.end;
+        spans.push(
+            span(&desc[range])
+                .link(url)
+                .underline(true)
+                .color(accent)
+                .background_maybe((focus == Some(i)).then_some(accent.scale_alpha(0.22))),
         );
     }
+    if cursor < desc.len() {
+        spans.push(span(&desc[cursor..]));
+    }
+    rich_text(spans)
+        .size(size)
+        .line_height(line)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+        .on_link_click(Message::Link)
+        .into()
+}
+
+fn compact_linked_text<'a>(
+    desc: &'a str,
+    links: Vec<(usize, (std::ops::Range<usize>, url::Url))>,
+    focus: Option<usize>,
+    accent: Color,
+    size: u32,
+    line: iced::widget::text::LineHeight,
+) -> Element<'a, Message> {
+    use iced::widget::{rich_text, span};
     let mut rows: Vec<Element<'a, Message>> = Vec::new();
     let mut line_start = 0;
     let mut link_pos = 0;
@@ -167,7 +170,26 @@ pub(crate) fn linked_text<'a>(
         }
         line_start = line_end + 1;
     }
-    Some(iced::widget::Column::with_children(rows).into())
+    iced::widget::Column::with_children(rows).into()
+}
+
+pub(crate) fn linked_text<'a>(
+    desc: &'a str,
+    focus: Option<usize>,
+    accent: Color,
+    size: u32,
+    line: iced::widget::text::LineHeight,
+    compact_links: bool,
+) -> Option<Element<'a, Message>> {
+    let links: Vec<_> = crate::platform::links::ranges(desc).enumerate().collect();
+    if links.is_empty() {
+        return None;
+    }
+    Some(if compact_links {
+        compact_linked_text(desc, links, focus, accent, size, line)
+    } else {
+        plain_linked_text(desc, links, focus, accent, size, line)
+    })
 }
 
 fn menu_preview(desc: &str) -> String {

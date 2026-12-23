@@ -41,6 +41,8 @@ pub fn choose(
         ..Default::default()
     };
     // The buffers above remain live for the entire synchronous dialog.
+    // SAFETY: `params` has `lStructSize` set and `filter`, `extension`, and `path` are
+    // null-terminated UTF-16 buffers that remain valid for the entire synchronous call.
     let result = unsafe {
         if suggested.is_some() {
             GetSaveFileNameW(&mut params)
@@ -49,6 +51,7 @@ pub fn choose(
         }
     };
     if result == 0 {
+        // SAFETY: `CommDlgExtendedError` reads thread-local common dialog status with no pointers.
         return match unsafe { CommDlgExtendedError() } {
             0 => Ok(None),
             n => Err(format!("Windows file dialog failed ({n}).")),

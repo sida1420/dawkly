@@ -9,11 +9,8 @@ use dawkly_core::{
 };
 use serde_json::json;
 
-#[test]
-fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
-    // 1. Picker suggestion tiers: empty vs unmatched (OneOff + Create) vs exact/prefix/word/substring/typo.
-    let mut s = Schedule::default();
-    let act = |id: &str, name: &str, arch: Option<bool>| Activity {
+fn make_activity(id: &str, name: &str, arch: Option<bool>) -> Activity {
+    Activity {
         id: id.into(),
         name: name.into(),
         color: "#347660".into(),
@@ -21,14 +18,18 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
             archived: arch,
             ..Default::default()
         },
-    };
+    }
+}
+
+fn assert_picker_suggestion_tiers() {
+    let mut s = Schedule::default();
     s.activities.extend([
-        act("a1", "Study", None),
-        act("a2", "Study Break", None),
-        act("a3", "Deep Study", None),
-        act("a4", "Midstudy", None),
-        act("a5", "Stdy", None),
-        act("a6", "Old Study", Some(true)),
+        make_activity("a1", "Study", None),
+        make_activity("a2", "Study Break", None),
+        make_activity("a3", "Deep Study", None),
+        make_activity("a4", "Midstudy", None),
+        make_activity("a5", "Stdy", None),
+        make_activity("a6", "Old Study", Some(true)),
     ]);
     let empty = s.suggestions("", &Default::default());
     assert!(empty.default.is_none());
@@ -60,9 +61,10 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
     assert!(matches!(tiered.options[4], Choice::OneOff(_)));
     let exact_arch = s.suggestions("old study", &Default::default());
     assert!(matches!(exact_arch.options.first(), Some(Choice::Restore(a)) if a.id == "a6"));
+}
 
-    // 2. suggested_duration precedence & DurationScope::Last.
-    let mut a = act("x", "Read", None);
+fn assert_duration_scopes_and_activity_removal() {
+    let mut a = make_activity("x", "Read", None);
     a.profile.last_duration = Some(55);
     assert_eq!(a.suggested_duration(0, &[]), 55);
     a.profile.default_duration = Some(40);
@@ -72,10 +74,16 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
     let b = Block::for_activity("b1".into(), &a, 100, 140);
     rs.put(b.clone());
     rs.resize(b.clone(), 100, 190, DurationScope::Last);
-    assert_eq!(rs.activity("x").unwrap().profile.last_duration, Some(90));
-    assert_eq!(rs.activity("x").unwrap().profile.default_duration, Some(40));
+    assert_eq!(
+        rs.activity("x").and_then(|act| act.profile.last_duration),
+        Some(90)
+    );
+    assert_eq!(
+        rs.activity("x")
+            .and_then(|act| act.profile.default_duration),
+        Some(40)
+    );
 
-    // 3. remove_saved_activity breaks future repeats, preserves elapsed/running, detaches blocks.
     let now = 10 * DAY + 600;
     let seed = Block::for_activity("seed".into(), &a, 10 * DAY + 540, 10 * DAY + 660);
     let settings = RepeatSettings {
@@ -86,7 +94,9 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
         duration: 120,
         until_day: None,
     };
-    let plan = rs.plan_repeat(&seed, settings, 1, 10 * DAY, false).unwrap();
+    let Some(plan) = rs.plan_repeat(&seed, settings, 1, 10 * DAY, false) else {
+        panic!("expected repeat plan");
+    };
     rs.save_repeat(plan, || "r".into());
     rs.remove_saved_activity("x", now);
     assert!(rs.activity("x").is_none());
@@ -99,8 +109,9 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
         .blocks
         .iter()
         .all(|b| b.standalone() && b.profile.title.as_deref() == Some("Read")));
+}
 
-    // 4. History::scrub_sound rewrites undo and redo snapshots.
+fn assert_history_scrub_sound() {
     let mut w = Workspace {
         schedule: Default::default(),
         preferences: json!({}),
@@ -121,34 +132,38 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
     };
     h.accept(&mut w, Change::Edit, mk_ws("b1"), None);
     h.accept(&mut w, Change::Edit, mk_ws("b2"), None);
+    let Some(undo_sched) = h.target(Change::Undo).cloned() else {
+        panic!("expected undo target");
+    };
     let undo_t = Workspace {
-        schedule: h.target(Change::Undo).unwrap().clone(),
+        schedule: undo_sched,
         preferences: json!({}),
     };
     h.accept(&mut w, Change::Undo, undo_t, None);
     h.scrub_sound("custom:7");
-    assert_eq!(
-        h.target(Change::Redo).unwrap().blocks[0]
-            .profile
-            .alerts
-            .as_ref()
-            .unwrap()
-            .sound,
-        "default"
-    );
+    let Some(redo_sound) = h
+        .target(Change::Redo)
+        .and_then(|s| s.blocks[0].profile.alerts.as_ref())
+        .map(|alerts| alerts.sound.as_str())
+    else {
+        panic!("expected redo block alerts");
+    };
+    assert_eq!(redo_sound, "default");
+
     h.accept(&mut w, Change::Edit, mk_ws("b3"), None);
     h.scrub_sound("custom:7");
-    assert_eq!(
-        h.target(Change::Undo).unwrap().blocks[0]
-            .profile
-            .alerts
-            .as_ref()
-            .unwrap()
-            .sound,
-        "default"
-    );
+    let Some(undo_sound) = h
+        .target(Change::Undo)
+        .and_then(|s| s.blocks[0].profile.alerts.as_ref())
+        .map(|alerts| alerts.sound.as_str())
+    else {
+        panic!("expected undo block alerts");
+    };
+    assert_eq!(undo_sound, "default");
+}
 
-    // 5. analyze_week rejects standalone patterns and enforces 21-day lookback & week+7 lookahead.
+fn assert_analyze_week_windows() {
+    let a = make_activity("x", "Read", None);
     let mut sa = Schedule::default();
     for d in [1, 2, 3] {
         sa.put(Block::titled(
@@ -170,9 +185,8 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
         22 * DAY + 540,
         22 * DAY + 600,
     ));
-    // old is >21d before now=22*DAY -> outside 21d window.
     assert!(win.analyze_week(22 * DAY + 700, 1, 21 * DAY).is_empty());
-    // Both inside [now - 21d, week + 7d) when gap is 7d.
+
     let mut win2 = Schedule::default();
     win2.activities.push(a);
     win2.put(Block::for_activity(
@@ -189,4 +203,16 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
     ));
     assert_eq!(win2.analyze_week(10 * DAY + 700, 1, 14 * DAY).len(), 1);
     assert!(win2.analyze_week(10 * DAY + 700, 1, 0).is_empty());
+}
+
+#[test]
+fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
+    // 1. Picker suggestion tiers: empty vs unmatched (OneOff + Create) vs exact/prefix/word/substring/typo.
+    assert_picker_suggestion_tiers();
+    // 2 & 3. suggested_duration precedence, DurationScope::Last, and remove_saved_activity.
+    assert_duration_scopes_and_activity_removal();
+    // 4. History::scrub_sound rewrites undo and redo snapshots.
+    assert_history_scrub_sound();
+    // 5. analyze_week rejects standalone patterns and enforces 21-day lookback & week+7 lookahead.
+    assert_analyze_week_windows();
 }

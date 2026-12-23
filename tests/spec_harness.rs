@@ -105,10 +105,7 @@ fn is_valid_iso_date(s: &str) -> bool {
     day <= max_day
 }
 
-#[test]
-fn spec_files_conform_to_schema_and_gate_rules() {
-    let root = workspace_root();
-
+fn check_required_spec_files(root: &Path) {
     for rel in [
         "specs/README.md",
         "specs/oracle-gaps.md",
@@ -120,9 +117,118 @@ fn spec_files_conform_to_schema_and_gate_rules() {
         let p = root.join(rel);
         assert!(p.is_file(), "required spec file missing: {rel}");
     }
+}
+
+fn validate_spec_status(obj: &serde_json::Map<String, Value>, spec_ctx: &str) {
+    let status = require_non_empty_trimmed_str(
+        obj.get("status")
+            .unwrap_or_else(|| panic!("{spec_ctx}: missing `status`")),
+        &format!("{spec_ctx}.status"),
+    );
+    let approved_by = obj
+        .get("approved_by")
+        .unwrap_or_else(|| panic!("{spec_ctx}: missing `approved_by`"));
+    let date = obj
+        .get("date")
+        .unwrap_or_else(|| panic!("{spec_ctx}: missing `date`"));
+
+    match status {
+        "draft" | "unspec'd" => {
+            assert!(
+                approved_by.is_null(),
+                "{spec_ctx}: status `{status}` requires `approved_by: null`"
+            );
+            assert!(
+                date.is_null(),
+                "{spec_ctx}: status `{status}` requires `date: null`"
+            );
+        }
+        "approved" | "cut" | "deferred" => {
+            require_non_empty_trimmed_str(approved_by, &format!("{spec_ctx}.approved_by"));
+            let date_str = require_non_empty_trimmed_str(date, &format!("{spec_ctx}.date"));
+            assert!(
+                is_valid_iso_date(date_str),
+                "{spec_ctx}: invalid `date` `{date_str}` (expected YYYY-MM-DD)"
+            );
+        }
+        other => panic!("{spec_ctx}: invalid status `{other}`"),
+    }
+}
+
+fn validate_spec_entry(
+    entry: &Value,
+    ctx: &str,
+    rel: &str,
+    top_phase: u64,
+    seen_ids: &mut BTreeSet<String>,
+) {
+    let obj = entry
+        .as_object()
+        .unwrap_or_else(|| panic!("{ctx}: spec entry must be an object"));
+
+    let id = require_non_empty_trimmed_str(
+        obj.get("id")
+            .unwrap_or_else(|| panic!("{ctx}: missing `id`")),
+        &format!("{ctx}.id"),
+    );
+    assert!(
+        seen_ids.insert(id.to_owned()),
+        "{ctx}: duplicate spec id `{id}`"
+    );
+
+    let spec_ctx = format!("{rel}:{id}");
+    require_non_empty_trimmed_str(
+        obj.get("name")
+            .unwrap_or_else(|| panic!("{spec_ctx}: missing `name`")),
+        &format!("{spec_ctx}.name"),
+    );
+    require_non_empty_trimmed_str(
+        obj.get("intent")
+            .unwrap_or_else(|| panic!("{spec_ctx}: missing `intent`")),
+        &format!("{spec_ctx}.intent"),
+    );
+
+    let spec_phase = obj
+        .get("phase")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| panic!("{spec_ctx}: missing integer `phase`"));
+    assert!(
+        (1..=4).contains(&spec_phase) && spec_phase == top_phase,
+        "{spec_ctx}: `phase` ({spec_phase}) must match top-level `phase` ({top_phase}) in 1..=4"
+    );
+
+    validate_spec_status(obj, &spec_ctx);
+
+    require_string_array(obj, "invariants", true, &spec_ctx);
+    require_string_array(obj, "non_goals", true, &spec_ctx);
+    require_string_array(obj, "code_owners", true, &spec_ctx);
+    require_string_array(obj, "existing_tests", false, &spec_ctx);
+    require_string_array(obj, "oracle_gaps", false, &spec_ctx);
+    require_string_array(obj, "decision_ids", false, &spec_ctx);
+
+    let oracle = obj
+        .get("oracle")
+        .and_then(Value::as_object)
+        .unwrap_or_else(|| panic!("{spec_ctx}: `oracle` must be an object"));
+    let auto = require_string_array(oracle, "automated", false, &format!("{spec_ctx}.oracle"));
+    let manual = require_string_array(
+        oracle,
+        "windows_manual",
+        false,
+        &format!("{spec_ctx}.oracle"),
+    );
+    assert!(
+        !auto.is_empty() || !manual.is_empty(),
+        "{spec_ctx}.oracle: expected at least one entry in `automated` or `windows_manual`"
+    );
+}
+
+#[test]
+fn spec_files_conform_to_schema_and_gate_rules() {
+    let root = workspace_root();
+    check_required_spec_files(&root);
 
     let mut seen_ids = BTreeSet::new();
-
     for (expected_phase, rel, doc) in load_phase_files(&root) {
         let top = doc
             .as_object()
@@ -149,98 +255,7 @@ fn spec_files_conform_to_schema_and_gate_rules() {
 
         for (idx, entry) in specs.iter().enumerate() {
             let ctx = format!("{rel}.specs[{idx}]");
-            let obj = entry
-                .as_object()
-                .unwrap_or_else(|| panic!("{ctx}: spec entry must be an object"));
-
-            let id = require_non_empty_trimmed_str(
-                obj.get("id")
-                    .unwrap_or_else(|| panic!("{ctx}: missing `id`")),
-                &format!("{ctx}.id"),
-            );
-            assert!(
-                seen_ids.insert(id.to_owned()),
-                "{ctx}: duplicate spec id `{id}`"
-            );
-
-            let spec_ctx = format!("{rel}:{id}");
-            require_non_empty_trimmed_str(
-                obj.get("name")
-                    .unwrap_or_else(|| panic!("{spec_ctx}: missing `name`")),
-                &format!("{spec_ctx}.name"),
-            );
-            require_non_empty_trimmed_str(
-                obj.get("intent")
-                    .unwrap_or_else(|| panic!("{spec_ctx}: missing `intent`")),
-                &format!("{spec_ctx}.intent"),
-            );
-
-            let spec_phase = obj
-                .get("phase")
-                .and_then(Value::as_u64)
-                .unwrap_or_else(|| panic!("{spec_ctx}: missing integer `phase`"));
-            assert!(
-                (1..=4).contains(&spec_phase) && spec_phase == top_phase,
-                "{spec_ctx}: `phase` ({spec_phase}) must match top-level `phase` ({top_phase}) in 1..=4"
-            );
-
-            let status = require_non_empty_trimmed_str(
-                obj.get("status")
-                    .unwrap_or_else(|| panic!("{spec_ctx}: missing `status`")),
-                &format!("{spec_ctx}.status"),
-            );
-            let approved_by = obj
-                .get("approved_by")
-                .unwrap_or_else(|| panic!("{spec_ctx}: missing `approved_by`"));
-            let date = obj
-                .get("date")
-                .unwrap_or_else(|| panic!("{spec_ctx}: missing `date`"));
-
-            match status {
-                "draft" | "unspec'd" => {
-                    assert!(
-                        approved_by.is_null(),
-                        "{spec_ctx}: status `{status}` requires `approved_by: null`"
-                    );
-                    assert!(
-                        date.is_null(),
-                        "{spec_ctx}: status `{status}` requires `date: null`"
-                    );
-                }
-                "approved" | "cut" | "deferred" => {
-                    require_non_empty_trimmed_str(approved_by, &format!("{spec_ctx}.approved_by"));
-                    let date_str = require_non_empty_trimmed_str(date, &format!("{spec_ctx}.date"));
-                    assert!(
-                        is_valid_iso_date(date_str),
-                        "{spec_ctx}: invalid `date` `{date_str}` (expected YYYY-MM-DD)"
-                    );
-                }
-                other => panic!("{spec_ctx}: invalid status `{other}`"),
-            }
-
-            require_string_array(obj, "invariants", true, &spec_ctx);
-            require_string_array(obj, "non_goals", true, &spec_ctx);
-            require_string_array(obj, "code_owners", true, &spec_ctx);
-            require_string_array(obj, "existing_tests", false, &spec_ctx);
-            require_string_array(obj, "oracle_gaps", false, &spec_ctx);
-            require_string_array(obj, "decision_ids", false, &spec_ctx);
-
-            let oracle = obj
-                .get("oracle")
-                .and_then(Value::as_object)
-                .unwrap_or_else(|| panic!("{spec_ctx}: `oracle` must be an object"));
-            let auto =
-                require_string_array(oracle, "automated", false, &format!("{spec_ctx}.oracle"));
-            let manual = require_string_array(
-                oracle,
-                "windows_manual",
-                false,
-                &format!("{spec_ctx}.oracle"),
-            );
-            assert!(
-                !auto.is_empty() || !manual.is_empty(),
-                "{spec_ctx}.oracle: expected at least one entry in `automated` or `windows_manual`"
-            );
+            validate_spec_entry(entry, &ctx, &rel, top_phase, &mut seen_ids);
         }
     }
 
@@ -351,6 +366,61 @@ fn try_char_literal(src: &str, quote_pos: usize) -> Option<usize> {
     }
 }
 
+fn skip_line_comment(bytes: &[u8], start: usize) -> usize {
+    let mut i = start;
+    while i < bytes.len() && bytes[i] != b'\n' {
+        i += 1;
+    }
+    i
+}
+
+fn skip_block_comment(bytes: &[u8], start: usize) -> usize {
+    let mut i = start;
+    let mut depth = 1usize;
+    while i < bytes.len() && depth > 0 {
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            depth += 1;
+            i += 2;
+        } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+            depth -= 1;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    i
+}
+
+fn skip_lifetime_or_quote(bytes: &[u8], start: usize) -> usize {
+    if bytes.get(start + 1).is_some_and(|c| is_ident_start(*c)) {
+        let mut i = start + 2;
+        while i < bytes.len() && is_ident_continue(bytes[i]) {
+            i += 1;
+        }
+        i
+    } else {
+        start + 1
+    }
+}
+
+fn scan_punct_or_other(bytes: &[u8], i: usize) -> (Tok, usize) {
+    let tok = match bytes[i] {
+        b'#' => Tok::Pound,
+        b'!' => Tok::Bang,
+        b'[' => Tok::LBracket,
+        b']' => Tok::RBracket,
+        b'{' => Tok::LBrace,
+        b'}' => Tok::RBrace,
+        b'(' => Tok::LParen,
+        b')' => Tok::RParen,
+        b';' => Tok::Semi,
+        b':' if bytes.get(i + 1) == Some(&b':') => return (Tok::ColonColon, i + 2),
+        b'.' => Tok::Dot,
+        _ => Tok::Other,
+    };
+    (tok, i + 1)
+}
+
 fn lex_rust_tokens(src: &str) -> Vec<Tok> {
     let bytes = src.as_bytes();
     let mut tokens = Vec::new();
@@ -363,26 +433,11 @@ fn lex_rust_tokens(src: &str) -> Vec<Tok> {
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
+            i = skip_line_comment(bytes, i + 2);
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i += 2;
-            let mut depth = 1usize;
-            while i < bytes.len() && depth > 0 {
-                if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-                    depth += 1;
-                    i += 2;
-                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
+            i = skip_block_comment(bytes, i + 2);
             continue;
         }
         if let Some(end) = try_raw_string(bytes, i) {
@@ -408,22 +463,8 @@ fn lex_rust_tokens(src: &str) -> Vec<Tok> {
             }
         }
         if b == b'\'' {
-            if let Some(end) = try_char_literal(src, i) {
-                tokens.push(Tok::Other);
-                i = end;
-                continue;
-            }
-            // Lifetime like `'a` or `'de`: skip `'` and ident together as Other.
-            if bytes.get(i + 1).is_some_and(|c| is_ident_start(*c)) {
-                i += 2;
-                while i < bytes.len() && is_ident_continue(bytes[i]) {
-                    i += 1;
-                }
-                tokens.push(Tok::Other);
-                continue;
-            }
             tokens.push(Tok::Other);
-            i += 1;
+            i = try_char_literal(src, i).unwrap_or_else(|| skip_lifetime_or_quote(bytes, i));
             continue;
         }
         if b == b'r'
@@ -448,56 +489,9 @@ fn lex_rust_tokens(src: &str) -> Vec<Tok> {
             tokens.push(Tok::Ident(src[start..i].to_owned()));
             continue;
         }
-        match b {
-            b'#' => {
-                tokens.push(Tok::Pound);
-                i += 1;
-            }
-            b'!' => {
-                tokens.push(Tok::Bang);
-                i += 1;
-            }
-            b'[' => {
-                tokens.push(Tok::LBracket);
-                i += 1;
-            }
-            b']' => {
-                tokens.push(Tok::RBracket);
-                i += 1;
-            }
-            b'{' => {
-                tokens.push(Tok::LBrace);
-                i += 1;
-            }
-            b'}' => {
-                tokens.push(Tok::RBrace);
-                i += 1;
-            }
-            b'(' => {
-                tokens.push(Tok::LParen);
-                i += 1;
-            }
-            b')' => {
-                tokens.push(Tok::RParen);
-                i += 1;
-            }
-            b';' => {
-                tokens.push(Tok::Semi);
-                i += 1;
-            }
-            b':' if bytes.get(i + 1) == Some(&b':') => {
-                tokens.push(Tok::ColonColon);
-                i += 2;
-            }
-            b'.' => {
-                tokens.push(Tok::Dot);
-                i += 1;
-            }
-            _ => {
-                tokens.push(Tok::Other);
-                i += 1;
-            }
-        }
+        let (tok, next) = scan_punct_or_other(bytes, i);
+        tokens.push(tok);
+        i = next;
     }
 
     tokens
@@ -1008,6 +1002,53 @@ fn update_toml_nesting(s: &str, depth: &mut usize) {
     }
 }
 
+fn insert_table_dep(deps: &mut BTreeMap<DepKind, BTreeSet<String>>, kind: DepKind, sub: &str) {
+    let name = sub.split('.').next().unwrap_or("").trim().trim_matches('"');
+    if !name.is_empty() {
+        deps.entry(kind).or_default().insert(name.to_owned());
+    }
+}
+
+fn parse_dep_section_header(
+    header: &str,
+    deps: &mut BTreeMap<DepKind, BTreeSet<String>>,
+    target_sections: &mut Vec<String>,
+) -> Option<DepKind> {
+    const KINDS: [(&str, DepKind); 3] = [
+        ("dependencies", DepKind::Normal),
+        ("dev-dependencies", DepKind::Dev),
+        ("build-dependencies", DepKind::Build),
+    ];
+
+    if header.starts_with("target.") {
+        for (section, kind) in KINDS {
+            if header.ends_with(&format!(".{section}")) {
+                target_sections.push(header.to_owned());
+                return Some(kind);
+            }
+        }
+        for (section, kind) in KINDS {
+            if let Some((_, rest)) = header.split_once(&format!(".{section}.")) {
+                insert_table_dep(deps, kind, rest);
+                target_sections.push(header.to_owned());
+                return None;
+            }
+        }
+        return None;
+    }
+
+    for (section, kind) in KINDS {
+        if header == section {
+            return Some(kind);
+        }
+        if let Some(sub) = header.strip_prefix(&format!("{section}.")) {
+            insert_table_dep(deps, kind, sub);
+            return None;
+        }
+    }
+    None
+}
+
 fn parse_cargo_deps(toml: &str) -> (BTreeMap<DepKind, BTreeSet<String>>, Vec<String>) {
     let mut deps: BTreeMap<DepKind, BTreeSet<String>> = BTreeMap::new();
     let mut target_sections = Vec::new();
@@ -1021,94 +1062,7 @@ fn parse_cargo_deps(toml: &str) -> (BTreeMap<DepKind, BTreeSet<String>>, Vec<Str
         }
         if nesting == 0 && clean.starts_with('[') && clean.ends_with(']') {
             let header = clean[1..clean.len() - 1].trim();
-            if header.starts_with("target.") {
-                if header.ends_with(".dependencies") {
-                    current = Some(DepKind::Normal);
-                    target_sections.push(header.to_owned());
-                } else if header.ends_with(".dev-dependencies") {
-                    current = Some(DepKind::Dev);
-                    target_sections.push(header.to_owned());
-                } else if header.ends_with(".build-dependencies") {
-                    current = Some(DepKind::Build);
-                    target_sections.push(header.to_owned());
-                } else if let Some((_, rest)) = header.split_once(".dependencies.") {
-                    let name = rest
-                        .split('.')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .trim_matches('"');
-                    if !name.is_empty() {
-                        deps.entry(DepKind::Normal)
-                            .or_default()
-                            .insert(name.to_owned());
-                    }
-                    target_sections.push(header.to_owned());
-                    current = None;
-                } else if let Some((_, rest)) = header.split_once(".dev-dependencies.") {
-                    let name = rest
-                        .split('.')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .trim_matches('"');
-                    if !name.is_empty() {
-                        deps.entry(DepKind::Dev)
-                            .or_default()
-                            .insert(name.to_owned());
-                    }
-                    target_sections.push(header.to_owned());
-                    current = None;
-                } else if let Some((_, rest)) = header.split_once(".build-dependencies.") {
-                    let name = rest
-                        .split('.')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .trim_matches('"');
-                    if !name.is_empty() {
-                        deps.entry(DepKind::Build)
-                            .or_default()
-                            .insert(name.to_owned());
-                    }
-                    target_sections.push(header.to_owned());
-                    current = None;
-                } else {
-                    current = None;
-                }
-            } else if header == "dependencies" {
-                current = Some(DepKind::Normal);
-            } else if header == "dev-dependencies" {
-                current = Some(DepKind::Dev);
-            } else if header == "build-dependencies" {
-                current = Some(DepKind::Build);
-            } else if let Some(sub) = header.strip_prefix("dependencies.") {
-                let name = sub.split('.').next().unwrap_or("").trim().trim_matches('"');
-                if !name.is_empty() {
-                    deps.entry(DepKind::Normal)
-                        .or_default()
-                        .insert(name.to_owned());
-                }
-                current = None;
-            } else if let Some(sub) = header.strip_prefix("dev-dependencies.") {
-                let name = sub.split('.').next().unwrap_or("").trim().trim_matches('"');
-                if !name.is_empty() {
-                    deps.entry(DepKind::Dev)
-                        .or_default()
-                        .insert(name.to_owned());
-                }
-                current = None;
-            } else if let Some(sub) = header.strip_prefix("build-dependencies.") {
-                let name = sub.split('.').next().unwrap_or("").trim().trim_matches('"');
-                if !name.is_empty() {
-                    deps.entry(DepKind::Build)
-                        .or_default()
-                        .insert(name.to_owned());
-                }
-                current = None;
-            } else {
-                current = None;
-            }
+            current = parse_dep_section_header(header, &mut deps, &mut target_sections);
             continue;
         }
 
@@ -1165,14 +1119,108 @@ fn check_rust_imports_for_disallowed(crate_dir: &Path, disallowed_rs: &[&str]) {
     }
 }
 
-#[test]
-fn architecture_links_and_crate_boundaries_hold() {
-    let root = workspace_root();
+const CRATE_BOUNDARIES: [(&str, &[&str], &[&str]); 3] = [
+    (
+        "crates/dawkly-core",
+        &[
+            "iced",
+            "iced_core",
+            "iced-core",
+            "iced_graphics",
+            "iced-graphics",
+            "iced_runtime",
+            "iced-runtime",
+            "iced_tiny_skia",
+            "iced-tiny-skia",
+            "tray-icon",
+            "tray_icon",
+            "dawkly-frame",
+            "dawkly_frame",
+            "dawkly-audio",
+            "dawkly_audio",
+            "windows",
+            "windows-sys",
+            "windows_sys",
+            "windows-core",
+            "windows_core",
+            "windows-registry",
+            "windows_registry",
+        ],
+        &[
+            "iced",
+            "iced_core",
+            "iced_graphics",
+            "iced_runtime",
+            "iced_tiny_skia",
+            "tray_icon",
+            "dawkly_frame",
+            "dawkly_audio",
+            "windows",
+            "windows_sys",
+            "windows_core",
+            "windows_registry",
+        ],
+    ),
+    (
+        "crates/dawkly-audio",
+        &[
+            "iced",
+            "iced_core",
+            "iced-core",
+            "iced_graphics",
+            "iced-graphics",
+            "iced_runtime",
+            "iced-runtime",
+            "rusqlite",
+            "dawkly-core",
+            "dawkly_core",
+            "dawkly-frame",
+            "dawkly_frame",
+        ],
+        &[
+            "iced",
+            "iced_core",
+            "iced_graphics",
+            "iced_runtime",
+            "rusqlite",
+            "dawkly_core",
+            "dawkly_frame",
+        ],
+    ),
+    (
+        "crates/dawkly-frame",
+        &[
+            "iced",
+            "iced_core",
+            "iced-core",
+            "iced_graphics",
+            "iced-graphics",
+            "iced_runtime",
+            "iced-runtime",
+            "rusqlite",
+            "dawkly-core",
+            "dawkly_core",
+            "dawkly-audio",
+            "dawkly_audio",
+        ],
+        &[
+            "iced",
+            "iced_core",
+            "iced_graphics",
+            "iced_runtime",
+            "rusqlite",
+            "dawkly_core",
+            "dawkly_audio",
+        ],
+    ),
+];
 
-    // 1. Markdown link & heading fragment integrity in ARCHITECTURE.md and DESIGN.md
+fn verify_doc_markdown_links(root: &Path) {
     for doc_rel in ["ARCHITECTURE.md", "DESIGN.md"] {
         let doc_path = root.join(doc_rel);
-        let doc_dir = doc_path.parent().expect("doc parent");
+        let doc_dir = doc_path
+            .parent()
+            .unwrap_or_else(|| panic!("doc parent missing for {}", doc_path.display()));
         let content = read_utf8(&doc_path);
         for target in extract_markdown_links(&content) {
             if target.starts_with("http://") || target.starts_with("https://") {
@@ -1205,105 +1253,10 @@ fn architecture_links_and_crate_boundaries_hold() {
             }
         }
     }
+}
 
-    // 2. Crate dependency & Rust import boundaries
-    let boundaries: [(&str, &[&str], &[&str]); 3] = [
-        (
-            "crates/dawkly-core",
-            &[
-                "iced",
-                "iced_core",
-                "iced-core",
-                "iced_graphics",
-                "iced-graphics",
-                "iced_runtime",
-                "iced-runtime",
-                "iced_tiny_skia",
-                "iced-tiny-skia",
-                "tray-icon",
-                "tray_icon",
-                "dawkly-frame",
-                "dawkly_frame",
-                "dawkly-audio",
-                "dawkly_audio",
-                "windows",
-                "windows-sys",
-                "windows_sys",
-                "windows-core",
-                "windows_core",
-                "windows-registry",
-                "windows_registry",
-            ],
-            &[
-                "iced",
-                "iced_core",
-                "iced_graphics",
-                "iced_runtime",
-                "iced_tiny_skia",
-                "tray_icon",
-                "dawkly_frame",
-                "dawkly_audio",
-                "windows",
-                "windows_sys",
-                "windows_core",
-                "windows_registry",
-            ],
-        ),
-        (
-            "crates/dawkly-audio",
-            &[
-                "iced",
-                "iced_core",
-                "iced-core",
-                "iced_graphics",
-                "iced-graphics",
-                "iced_runtime",
-                "iced-runtime",
-                "rusqlite",
-                "dawkly-core",
-                "dawkly_core",
-                "dawkly-frame",
-                "dawkly_frame",
-            ],
-            &[
-                "iced",
-                "iced_core",
-                "iced_graphics",
-                "iced_runtime",
-                "rusqlite",
-                "dawkly_core",
-                "dawkly_frame",
-            ],
-        ),
-        (
-            "crates/dawkly-frame",
-            &[
-                "iced",
-                "iced_core",
-                "iced-core",
-                "iced_graphics",
-                "iced-graphics",
-                "iced_runtime",
-                "iced-runtime",
-                "rusqlite",
-                "dawkly-core",
-                "dawkly_core",
-                "dawkly-audio",
-                "dawkly_audio",
-            ],
-            &[
-                "iced",
-                "iced_core",
-                "iced_graphics",
-                "iced_runtime",
-                "rusqlite",
-                "dawkly_core",
-                "dawkly_audio",
-            ],
-        ),
-    ];
-
-    for (crate_rel, disallowed_toml, disallowed_rs) in boundaries {
+fn verify_crate_boundaries(root: &Path) {
+    for (crate_rel, disallowed_toml, disallowed_rs) in CRATE_BOUNDARIES {
         let crate_dir = root.join(crate_rel);
         let cargo_toml = read_utf8(&crate_dir.join("Cargo.toml"));
         let (deps, _) = parse_cargo_deps(&cargo_toml);
@@ -1317,8 +1270,9 @@ fn architecture_links_and_crate_boundaries_hold() {
         }
         check_rust_imports_for_disallowed(&crate_dir, disallowed_rs);
     }
+}
 
-    // 3. Root Cargo.toml dependency allowlist
+fn verify_root_cargo_allowlist(root: &Path) {
     let root_toml = read_utf8(&root.join("Cargo.toml"));
     let (root_deps, root_targets) = parse_cargo_deps(&root_toml);
     assert!(
@@ -1369,4 +1323,12 @@ fn architecture_links_and_crate_boundaries_hold() {
             "root Cargo.toml ({kind:?}) contains unapproved dependencies outside baseline allowlist: {extra:?}"
         );
     }
+}
+
+#[test]
+fn architecture_links_and_crate_boundaries_hold() {
+    let root = workspace_root();
+    verify_doc_markdown_links(&root);
+    verify_crate_boundaries(&root);
+    verify_root_cargo_allowlist(&root);
 }

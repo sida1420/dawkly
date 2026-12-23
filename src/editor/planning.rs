@@ -36,13 +36,14 @@ fn break_button(series: &str, compact: bool) -> Element<'static, Message> {
 
 pub fn date(day: i64) -> String {
     DateTime::from_timestamp(day * 86400, 0)
-        .unwrap()
+        .unwrap_or_else(|| panic!("day timestamp out of range: {day}"))
         .format("%Y-%m-%d")
         .to_string()
 }
 
 fn week_label(start: i64) -> String {
-    let first = DateTime::from_timestamp(start * 60, 0).unwrap();
+    let first = DateTime::from_timestamp(start * 60, 0)
+        .unwrap_or_else(|| panic!("week timestamp out of range: {start}"));
     let last = first + chrono::Duration::days(6);
     let format = if first.year() != last.year() {
         "%b %-d, %Y"
@@ -317,7 +318,9 @@ impl App {
         e: &'a Editor,
         footer: &mut Option<iced::widget::Row<'a, Message>>,
     ) -> iced::widget::Column<'a, Message> {
-        let r = e.repeat.as_ref().unwrap();
+        let Some(r) = e.repeat.as_ref() else {
+            return column![];
+        };
         let mut c = column![
             text(&e.name),
             row![

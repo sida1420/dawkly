@@ -53,7 +53,7 @@ impl Previews {
     fn get(&self, index: usize, note: &str, limit: f32, lines: usize) -> (String, Size) {
         let mut entries = self.0.borrow_mut();
         if let Some(entry) = entries.get(&index) {
-            if entry.limit == limit && entry.lines == lines {
+            if entry.limit.to_bits() == limit.to_bits() && entry.lines == lines {
                 return entry.value.clone();
             }
         }
@@ -132,109 +132,20 @@ impl App {
         let mut hits = grid.note_hits.borrow_mut();
         hits.clear();
         let mut top = None;
-        let mut hint = None;
-        if self.editor.is_none() && grid.corner.is_none() && grid.ghosts.is_empty() {
-            if let Some(link) = &grid.hovered_link {
-                hint = Some(tooltip::link_tooltip(link, size));
-            }
-        }
+        let mut hint = self.initial_hint(size);
         let boxes = grid.layout.get(grid, size);
+        let mut ctx = SurfaceOverlayCtx {
+            size,
+            motion,
+            editing,
+            dragging,
+            boxes: &boxes,
+            hits: &mut hits,
+            top: &mut top,
+            hint: &mut hint,
+        };
         for (n, &(index, rect, day)) in boxes.iter().enumerate() {
-            let preview = index >= grid.blocks.len();
-            if preview && !dragging {
-                continue;
-            }
-            let key = Corner(index, day);
-            let active = !dragging && grid.corner == Some(key);
-            let is_edit = editing.is_some() && active;
-            let block = grid.display_block(index);
-            let movement = motion.filter(|_| grid.active_at_clock(index, day));
-            let hot = !dragging && grid.hot == Some(key) && movement.is_none();
-            if hint.is_none()
-                && hot
-                && self.editor.is_none()
-                && grid.corner.is_none()
-                && grid.ghosts.is_empty()
-                && grid.next_today(block.start)
-            {
-                hint = tooltip::next_block_hint(grid, &boxes, rect, block.start, size);
-            }
-            let note = grid.note(block);
-            let reaction = grid.reaction(block);
-            if !active && !hot && note.is_empty() && reaction.is_none() {
-                continue;
-            }
-            if dragging
-                && reaction.is_none()
-                && (note.is_empty() || (grid.icon(block).is_none() && !has_color_glyph(note)))
-            {
-                continue;
-            }
-            let Some(cn) = compact_note(grid, &boxes, n, size, is_edit) else {
-                continue;
-            };
-            let show_note =
-                is_edit || (grid.notes && (hot || active || !note.is_empty()) && cn.r.width >= 19.);
-            let expanded = is_edit || (active && !note.is_empty());
-            let (label, Size { width, height }) = if expanded {
-                let draft = if is_edit {
-                    editing.unwrap().note.text()
-                } else if grid.compact_links {
-                    crate::editor::compact_link_text(note)
-                } else {
-                    note.to_owned()
-                };
-                let size = notes::expanded_size(&draft, is_edit);
-                (draft, size)
-            } else {
-                (cn.label.clone(), cn.compact.size())
-            };
-            let anchor = notes::place(cn.r, cn.free, width, height, size);
-            if let Some(emoji) = reaction {
-                layers = reactions::push_reaction_layer(
-                    grid,
-                    reactions::ReactionLayerArgs {
-                        boxes: &boxes,
-                        n,
-                        size,
-                        rect,
-                        day,
-                        key,
-                        block,
-                        cn: &cn,
-                        anchor,
-                        show_note,
-                        expanded,
-                        dragging,
-                        movement,
-                        emoji,
-                    },
-                    layers,
-                );
-            }
-            if !show_note {
-                continue;
-            }
-            layers = notes::push_note_layer(
-                grid,
-                notes::NoteLayerArgs {
-                    boxes: &boxes,
-                    n,
-                    size,
-                    key,
-                    cn: &cn,
-                    note,
-                    expanded,
-                    label,
-                    anchor,
-                    editing,
-                    active,
-                    dragging,
-                },
-                &mut hits,
-                layers,
-                &mut top,
-            );
+            layers = self.push_surface_card_overlays(n, index, rect, day, &mut ctx, layers);
         }
         if editing.is_some() {
             layers = layers.push(
@@ -252,4 +163,132 @@ impl App {
         }
         layers.into()
     }
+
+    fn initial_hint(&self, size: Size) -> Option<iced::widget::Pin<'_, Message>> {
+        let grid = &self.grid;
+        if self.editor.is_none() && grid.corner.is_none() && grid.ghosts.is_empty() {
+            if let Some(link) = &grid.hovered_link {
+                return Some(tooltip::link_tooltip(link, size));
+            }
+        }
+        None
+    }
+
+    fn push_surface_card_overlays<'a>(
+        &'a self,
+        n: usize,
+        index: usize,
+        rect: Rectangle,
+        day: i64,
+        ctx: &mut SurfaceOverlayCtx<'a, '_>,
+        mut layers: iced::widget::Stack<'a, Message>,
+    ) -> iced::widget::Stack<'a, Message> {
+        let grid = &self.grid;
+        let preview = index >= grid.blocks.len();
+        if preview && !ctx.dragging {
+            return layers;
+        }
+        let key = Corner(index, day);
+        let active = !ctx.dragging && grid.corner == Some(key);
+        let is_edit = ctx.editing.is_some() && active;
+        let block = grid.display_block(index);
+        let movement = ctx.motion.filter(|_| grid.active_at_clock(index, day));
+        let hot = !ctx.dragging && grid.hot == Some(key) && movement.is_none();
+        if ctx.hint.is_none()
+            && hot
+            && self.editor.is_none()
+            && grid.corner.is_none()
+            && grid.ghosts.is_empty()
+            && grid.next_today(block.start)
+        {
+            *ctx.hint = tooltip::next_block_hint(grid, ctx.boxes, rect, block.start, ctx.size);
+        }
+        let note = grid.note(block);
+        let reaction = grid.reaction(block);
+        if !active && !hot && note.is_empty() && reaction.is_none() {
+            return layers;
+        }
+        if ctx.dragging
+            && reaction.is_none()
+            && (note.is_empty() || (grid.icon(block).is_none() && !has_color_glyph(note)))
+        {
+            return layers;
+        }
+        let Some(cn) = compact_note(grid, ctx.boxes, n, ctx.size, is_edit) else {
+            return layers;
+        };
+        let show_note =
+            is_edit || (grid.notes && (hot || active || !note.is_empty()) && cn.r.width >= 19.);
+        let expanded = is_edit || (active && !note.is_empty());
+        let (label, Size { width, height }) = if expanded {
+            let draft = if let Some(editor) = ctx.editing.filter(|_| is_edit) {
+                editor.note.text()
+            } else if grid.compact_links {
+                crate::editor::compact_link_text(note)
+            } else {
+                note.to_owned()
+            };
+            let note_size = notes::expanded_size(&draft, is_edit);
+            (draft, note_size)
+        } else {
+            (cn.label.clone(), cn.compact.size())
+        };
+        let anchor = notes::place(cn.r, cn.free, width, height, ctx.size);
+        if let Some(emoji) = reaction {
+            layers = reactions::push_reaction_layer(
+                grid,
+                reactions::ReactionLayerArgs {
+                    boxes: ctx.boxes,
+                    n,
+                    size: ctx.size,
+                    rect,
+                    day,
+                    key,
+                    block,
+                    cn: &cn,
+                    anchor,
+                    show_note,
+                    expanded,
+                    dragging: ctx.dragging,
+                    movement,
+                    emoji,
+                },
+                layers,
+            );
+        }
+        if !show_note {
+            return layers;
+        }
+        notes::push_note_layer(
+            grid,
+            notes::NoteLayerArgs {
+                boxes: ctx.boxes,
+                n,
+                size: ctx.size,
+                key,
+                cn: &cn,
+                note,
+                expanded,
+                label,
+                anchor,
+                editing: ctx.editing,
+                active,
+                dragging: ctx.dragging,
+            },
+            ctx.hits,
+            layers,
+            ctx.top,
+        )
+    }
+}
+
+struct SurfaceOverlayCtx<'a, 'b> {
+    size: Size,
+    motion: Option<super::wiggle::Motion>,
+    editing: Option<&'a crate::editor::Editor>,
+    dragging: bool,
+    boxes: &'b [(usize, Rectangle, i64)],
+    hits: &'b mut Vec<(Corner, Rectangle)>,
+    top: &'b mut Option<notes::ExpandedOverlay<'a>>,
+    hint: &'b mut Option<iced::widget::Pin<'a, Message>>,
 }

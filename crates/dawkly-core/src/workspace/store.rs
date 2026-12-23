@@ -149,9 +149,13 @@ impl Store {
             Ok(store) => store,
             Err(error) if error.is::<schema::NewerDatabaseVersion>() => return Err(error),
             Err(error) => {
+                use std::io::Write as _;
                 let mut store = Self::open(Connection::open_in_memory()?)?;
                 store.recovering = true;
-                eprintln!("Dawkly retained an unreadable workspace: {error}");
+                drop(writeln!(
+                    std::io::stderr(),
+                    "Dawkly retained an unreadable workspace: {error}"
+                ));
                 store
             }
         };

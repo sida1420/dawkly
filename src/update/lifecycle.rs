@@ -74,12 +74,18 @@ impl App {
             Ok(save) => return save,
             Err(intent) => intent,
         };
+        let store = self
+            .session
+            .store
+            .lock()
+            .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"));
         platform::host::remember(
-            &self.session.store.lock().unwrap(),
+            &store,
             self.handle,
             matches!(intent, CloseIntent::Tray(_)),
             now().div_euclid(DAY),
         );
+        drop(store);
         self.session.save_view(self.grid.saved_view());
         self.cancel();
         if let CloseIntent::Tray(id) = intent {
@@ -103,6 +109,87 @@ impl App {
         }
     }
 
+    fn open_main_window(&mut self) -> Task<Message> {
+        self.grid.now = now();
+        let close = self.dismiss();
+        if let Some(id) = self.main {
+            return close
+                .chain(window::minimize(id, false))
+                .chain(window::gain_focus(id));
+        }
+        let (id, open) = window::open(window::Settings {
+            position: window::Position::Centered,
+            size: Size::new(1150., 760.),
+            icon: window::icon::from_rgba(
+                include_bytes!("../../assets/icon.rgba").to_vec(),
+                32,
+                32,
+            )
+            .ok(),
+            min_size: Some(Size::new(
+                dawkly_frame::MIN_WIDTH as f32,
+                dawkly_frame::MIN_HEIGHT as f32,
+            )),
+            exit_on_close_request: false,
+            ..Default::default()
+        });
+        self.main = Some(id);
+        close.chain(open.then(|id| {
+            window::run(id, move |w| {
+                use iced::window::raw_window_handle::RawWindowHandle;
+                let handle = match w.window_handle().map(|v| v.as_raw()) {
+                    Ok(RawWindowHandle::Win32(raw)) => raw.hwnd.get(),
+                    _ => 0,
+                };
+                Message::Handle(id, handle)
+            })
+        }))
+    }
+
+    fn open_tray_popup(&mut self, p: iced::Point) -> Task<Message> {
+        if self.popup.is_some() {
+            return self.dismiss();
+        }
+        self.grid.now = now();
+        self.popup_height = self.tray_height();
+        let height = self.popup_height;
+        let size = Size::new(platform::TRAY_WIDTH, height);
+        let (position, left) = platform::popup_position(p, size);
+        self.popup_anchor = (p, left);
+        self.overflow = tray::overflow_at(p);
+        let passive = self.overflow.is_some();
+        let (id, open) = window::open(window::Settings {
+            position: window::Position::Specific(position),
+            size,
+            visible: false,
+            decorations: false,
+            resizable: false,
+            level: window::Level::AlwaysOnTop,
+            exit_on_close_request: false,
+            ..Default::default()
+        });
+        self.popup = Some(id);
+        let dark = self.dark();
+        open.then(move |id| {
+            tray::shape(id, height, false, false).chain(tray::show(id, passive, dark))
+        })
+    }
+
+    fn handle_blur(&mut self) {
+        if let Some(origin) = self.gesture.take() {
+            self.grid.rollback(origin, &self.session.data.schedule);
+            self.finish_gesture();
+        }
+        self.grid.hot = None;
+        self.grid.hovered_link = None;
+        if self.editor.is_none() {
+            self.grid.corner = None;
+        }
+        self.shift = false;
+        self.copy_hover = false;
+        self.preview_previous();
+    }
+
     pub(super) fn handle_lifecycle(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::Init => {
@@ -111,12 +198,20 @@ impl App {
                 }
                 self.reload_sounds();
                 let automatic = std::env::args_os().any(|a| a == "--autostart");
-                if platform::host::show(
-                    &self.session.store.lock().unwrap(),
-                    automatic,
-                    self.tray.is_some(),
-                    now().div_euclid(DAY),
-                ) {
+                let show = {
+                    let store = self
+                        .session
+                        .store
+                        .lock()
+                        .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"));
+                    platform::host::show(
+                        &store,
+                        automatic,
+                        self.tray.is_some(),
+                        now().div_euclid(DAY),
+                    )
+                };
+                if show {
                     return self.update(Message::Open);
                 }
             }
@@ -134,11 +229,17 @@ impl App {
             }
             Message::Handle(id, handle) if self.main == Some(id) => {
                 self.handle = handle;
+                // SAFETY: `handle` is the live main HWND just obtained from winit on the UI thread.
                 // Winit owns the client surface. Keep an ordinary caption if subclassing fails.
                 self.integrated =
                     unsafe { dawkly_frame::attach(handle as _, self.toolbar_insets()) };
                 self.sync_caption();
-                platform::host::restore(&self.session.store.lock().unwrap(), handle);
+                let store = self
+                    .session
+                    .store
+                    .lock()
+                    .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"));
+                platform::host::restore(&store, handle);
                 return window::scale_factor(id).map(move |scale| Message::DisplayScale(id, scale));
             }
             Message::DisplayScale(id, _) if self.popup == Some(id) => {
@@ -147,70 +248,8 @@ impl App {
             Message::DisplayScale(id, scale) if self.main == Some(id) => {
                 self.grid.display_scale = scale;
             }
-            Message::Open => {
-                self.grid.now = now();
-                let close = self.dismiss();
-                if let Some(id) = self.main {
-                    return close
-                        .chain(window::minimize(id, false))
-                        .chain(window::gain_focus(id));
-                }
-                let (id, open) = window::open(window::Settings {
-                    position: window::Position::Centered,
-                    size: Size::new(1150., 760.),
-                    icon: window::icon::from_rgba(
-                        include_bytes!("../../assets/icon.rgba").to_vec(),
-                        32,
-                        32,
-                    )
-                    .ok(),
-                    min_size: Some(Size::new(
-                        dawkly_frame::MIN_WIDTH as f32,
-                        dawkly_frame::MIN_HEIGHT as f32,
-                    )),
-                    exit_on_close_request: false,
-                    ..Default::default()
-                });
-                self.main = Some(id);
-                return close.chain(open.then(|id| {
-                    window::run(id, move |w| {
-                        use iced::window::raw_window_handle::RawWindowHandle;
-                        let handle = match w.window_handle().map(|v| v.as_raw()) {
-                            Ok(RawWindowHandle::Win32(raw)) => raw.hwnd.get(),
-                            _ => 0,
-                        };
-                        Message::Handle(id, handle)
-                    })
-                }));
-            }
-            Message::Popup(p) => {
-                if self.popup.is_some() {
-                    return self.dismiss();
-                }
-                self.grid.now = now();
-                self.popup_height = self.tray_height();
-                let height = self.popup_height;
-                let size = Size::new(platform::TRAY_WIDTH, height);
-                let (position, left) = platform::popup_position(p, size);
-                self.popup_anchor = (p, left);
-                self.overflow = tray::overflow_at(p);
-                let passive = self.overflow.is_some();
-                let (id, open) = window::open(window::Settings {
-                    position: window::Position::Specific(position),
-                    size,
-                    visible: false,
-                    decorations: false,
-                    resizable: false,
-                    level: window::Level::AlwaysOnTop,
-                    exit_on_close_request: false,
-                    ..Default::default()
-                });
-                self.popup = Some(id);
-                let dark = self.dark();
-                return open.then(move |id| {
-                    tray::shape(id, height, false, false).chain(tray::show(id, passive, dark))
-                });
-            }
+            Message::Open => return self.open_main_window(),
+            Message::Popup(p) => return self.open_tray_popup(p),
             Message::Focused(id) => {
                 if self.popup == Some(id) {
                     self.overflow = None;
@@ -237,20 +276,7 @@ impl App {
             Message::Blur(id) | Message::Close(id) if self.popup == Some(id) => {
                 return self.dismiss()
             }
-            Message::Blur(_) => {
-                if let Some(origin) = self.gesture.take() {
-                    self.grid.rollback(origin, &self.session.data.schedule);
-                    self.finish_gesture();
-                }
-                self.grid.hot = None;
-                self.grid.hovered_link = None;
-                if self.editor.is_none() {
-                    self.grid.corner = None;
-                }
-                self.shift = false;
-                self.copy_hover = false;
-                self.preview_previous();
-            }
+            Message::Blur(_) => self.handle_blur(),
             _ => {}
         }
         Task::none()

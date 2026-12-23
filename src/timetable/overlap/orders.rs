@@ -44,7 +44,10 @@ impl Cluster<'_> {
         let cards = self.cards;
         let n = cards.len();
         let ids: Vec<_> = (0..n).collect();
-        let initial = cards.iter().take_while(|c| c.top == cards[0].top).count();
+        let initial = cards
+            .iter()
+            .take_while(|c| c.top.to_bits() == cards[0].top.to_bits())
+            .count();
         let clipped = cards[..initial].iter().any(|c| c.clip > 0.35);
         let mut seen = HashSet::new();
         let mut orders = vec![];
@@ -114,7 +117,9 @@ impl Cluster<'_> {
                     }
                     title * 100. + time * 6. + body + t as f64 * 0.01
                 };
-                let t = (0..k).min_by(|&a, &b| cost(a).total_cmp(&cost(b))).unwrap();
+                let t = (0..k)
+                    .min_by(|&a, &b| cost(a).total_cmp(&cost(b)))
+                    .unwrap_or(0);
                 bands[t].push(i);
             }
             for _ in 0..k {

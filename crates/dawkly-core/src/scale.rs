@@ -84,7 +84,7 @@ impl Default for DayScale {
 }
 impl DayScale {
     pub fn for_schedule(schedule: &Schedule, week: i64, ratio: f64) -> Self {
-        if ratio == 1. || !RATIOS.contains(&ratio) {
+        if !RATIOS[1..].contains(&ratio) {
             return Self::default();
         }
         let blocks = schedule.in_range(week - WEEK, week + WEEK);

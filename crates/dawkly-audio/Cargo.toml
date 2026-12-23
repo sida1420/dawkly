@@ -4,6 +4,9 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 rodio = { version = "=0.23.0", default-features = false, features = ["playback", "wav"] }
 

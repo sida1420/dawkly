@@ -10,16 +10,21 @@ fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> DateTime<Local
     Local
         .with_ymd_and_hms(year, month, day, hour, minute, 0)
         .single()
-        .unwrap()
+        .unwrap_or_else(|| {
+            panic!("invalid local datetime {year}-{month:02}-{day:02} {hour:02}:{minute:02}")
+        })
 }
 
 fn temp_store(name: &str) -> (std::path::PathBuf, Store) {
+    let nanos = chrono::Utc::now()
+        .timestamp_nanos_opt()
+        .unwrap_or_else(|| panic!("timestamp out of nanosecond range"));
     let dir = std::env::temp_dir().join(format!(
-        "dawkly-sched-{name}-{}-{}",
+        "dawkly-sched-{name}-{}-{nanos}",
         std::process::id(),
-        chrono::Utc::now().timestamp_nanos_opt().unwrap()
     ));
-    let store = Store::open_directory(dir.clone()).unwrap();
+    let store = Store::open_directory(dir.clone())
+        .unwrap_or_else(|e| panic!("failed to open temp store {}: {e}", dir.display()));
     (dir, store)
 }
 
@@ -32,11 +37,16 @@ impl TimeZone for TestEasternTime {
         Self
     }
     fn offset_from_local_date(&self, date: &NaiveDate) -> MappedLocalTime<Self::Offset> {
-        self.offset_from_local_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
+        let Some(midnight) = date.and_hms_opt(0, 0, 0) else {
+            panic!("invalid midnight for {date}");
+        };
+        self.offset_from_local_datetime(&midnight)
     }
     fn offset_from_local_datetime(&self, wall: &NaiveDateTime) -> MappedLocalTime<Self::Offset> {
         let matching = |hours| {
-            let offset = FixedOffset::west_opt(hours * 3600).unwrap();
+            let Some(offset) = FixedOffset::west_opt(hours * 3600) else {
+                panic!("invalid west offset hours: {hours}");
+            };
             let utc = *wall + chrono::TimeDelta::hours(i64::from(hours));
             (self.offset_from_utc_datetime(&utc) == offset).then_some(offset)
         };
@@ -47,23 +57,26 @@ impl TimeZone for TestEasternTime {
         }
     }
     fn offset_from_utc_date(&self, date: &NaiveDate) -> Self::Offset {
-        self.offset_from_utc_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
+        let Some(midnight) = date.and_hms_opt(0, 0, 0) else {
+            panic!("invalid midnight for {date}");
+        };
+        self.offset_from_utc_datetime(&midnight)
     }
     fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> Self::Offset {
-        let spring = NaiveDate::from_ymd_opt(2026, 3, 8)
-            .unwrap()
-            .and_hms_opt(7, 0, 0)
-            .unwrap();
-        let fall = NaiveDate::from_ymd_opt(2026, 11, 1)
-            .unwrap()
-            .and_hms_opt(6, 0, 0)
-            .unwrap();
-        FixedOffset::west_opt(if (spring..fall).contains(utc) {
+        let Some(spring) = NaiveDate::from_ymd_opt(2026, 3, 8).and_then(|d| d.and_hms_opt(7, 0, 0))
+        else {
+            panic!("invalid spring transition timestamp");
+        };
+        let Some(fall) = NaiveDate::from_ymd_opt(2026, 11, 1).and_then(|d| d.and_hms_opt(6, 0, 0))
+        else {
+            panic!("invalid fall transition timestamp");
+        };
+        let secs = if (spring..fall).contains(utc) {
             4 * 3600
         } else {
             5 * 3600
-        })
-        .unwrap()
+        };
+        FixedOffset::west_opt(secs).unwrap_or_else(|| panic!("invalid west offset seconds: {secs}"))
     }
 }
 
@@ -151,7 +164,7 @@ fn reconcile_grace_expiry_claim_failure_batching_and_sound_rules() {
 
     drop((store, store2, store3, store4, db4));
     for d in [d1, d2, d3, d4] {
-        let _ = std::fs::remove_dir_all(d);
+        drop(std::fs::remove_dir_all(d));
     }
 }
 
@@ -220,6 +233,6 @@ fn planning_lifecycle_prepare_snooze_finish_and_expiry() {
     assert!(finish_plan(&store2, p1.target, false, at(2026, 12, 13, 18, 0)).is_err());
 
     drop((store, store2));
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::remove_dir_all(dir2);
+    drop(std::fs::remove_dir_all(dir));
+    drop(std::fs::remove_dir_all(dir2));
 }

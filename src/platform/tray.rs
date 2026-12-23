@@ -54,71 +54,76 @@ pub fn events() -> impl iced::futures::Stream<Item = Message> {
             ..
         } = event
         {
-            let _ = click_tx.unbounded_send(match button {
+            drop(click_tx.unbounded_send(match button {
                 MouseButton::Left => Message::Open,
                 MouseButton::Right => {
                     Message::Popup(Point::new(position.x as f32, position.y as f32))
                 }
                 _ => return,
-            });
+            }));
         }
     }));
     let taskbar_tx = tx;
-    let _ = std::thread::Builder::new()
-        .name("taskbar-listener".into())
-        .spawn(move || {
-            use std::ptr::{null, null_mut};
-            use windows_sys::{
-                core::w,
-                Win32::{
-                    Foundation::{GetLastError, ERROR_CLASS_ALREADY_EXISTS},
-                    UI::WindowsAndMessaging::*,
-                },
-            };
-            unsafe {
-                let class_name = w!("DawklyTaskbarListener");
-                let wc = WNDCLASSW {
-                    lpfnWndProc: Some(taskbar_proc),
-                    lpszClassName: class_name,
-                    ..Default::default()
+    drop(
+        std::thread::Builder::new()
+            .name("taskbar-listener".into())
+            .spawn(move || {
+                use std::ptr::{null, null_mut};
+                use windows_sys::{
+                    core::w,
+                    Win32::{
+                        Foundation::{GetLastError, ERROR_CLASS_ALREADY_EXISTS},
+                        UI::WindowsAndMessaging::*,
+                    },
                 };
-                if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
-                    return;
+                // SAFETY: `class_name` and `"TaskbarCreated"` are static null-terminated UTF-16
+                // strings; `state` is a valid `Box::into_raw` pointer passed to `lpCreateParams`
+                // and reclaimed on `CreateWindowExW` failure or in `taskbar_proc` on `WM_NCDESTROY`.
+                unsafe {
+                    let class_name = w!("DawklyTaskbarListener");
+                    let wc = WNDCLASSW {
+                        lpfnWndProc: Some(taskbar_proc),
+                        lpszClassName: class_name,
+                        ..Default::default()
+                    };
+                    if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+                        return;
+                    }
+                    let taskbar_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+                    if taskbar_msg == 0 {
+                        return;
+                    }
+                    let state = Box::into_raw(Box::new(TaskbarListener {
+                        msg: taskbar_msg,
+                        tx: taskbar_tx,
+                    }));
+                    // Must be a top-level hidden window (not HWND_MESSAGE) to receive TaskbarCreated broadcasts.
+                    let hwnd = CreateWindowExW(
+                        0,
+                        class_name,
+                        null(),
+                        WS_POPUP,
+                        0,
+                        0,
+                        0,
+                        0,
+                        null_mut(),
+                        null_mut(),
+                        null_mut(),
+                        state.cast(),
+                    );
+                    if hwnd.is_null() {
+                        drop(Box::from_raw(state));
+                        return;
+                    }
+                    let mut msg = MSG::default();
+                    while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
                 }
-                let taskbar_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
-                if taskbar_msg == 0 {
-                    return;
-                }
-                let state = Box::into_raw(Box::new(TaskbarListener {
-                    msg: taskbar_msg,
-                    tx: taskbar_tx,
-                }));
-                // Must be a top-level hidden window (not HWND_MESSAGE) to receive TaskbarCreated broadcasts.
-                let hwnd = CreateWindowExW(
-                    0,
-                    class_name,
-                    null(),
-                    WS_POPUP,
-                    0,
-                    0,
-                    0,
-                    0,
-                    null_mut(),
-                    null_mut(),
-                    null_mut(),
-                    state.cast(),
-                );
-                if hwnd.is_null() {
-                    drop(Box::from_raw(state));
-                    return;
-                }
-                let mut msg = MSG::default();
-                while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
-        });
+            }),
+    );
     rx
 }
 pub fn icon() -> Option<TrayIcon> {
@@ -153,6 +158,8 @@ pub fn shape(id: iced::window::Id, height: f32, expanded: bool, left: bool) -> i
         let hwnd = raw.hwnd.get() as _;
         // All handles are scoped to this window-thread callback. Windows owns
         // the combined region only after SetWindowRgn succeeds.
+        // SAFETY: `raw.hwnd` is the live window `HWND` on the UI thread; GDI region
+        // handles are checked non-null and deleted unless transferred to `SetWindowRgn`.
         unsafe {
             let scale = GetDpiForWindow(hwnd) as f32 / 96.;
             if scale <= 0. {
@@ -204,6 +211,8 @@ pub fn shape(id: iced::window::Id, height: f32, expanded: bool, left: bool) -> i
 // active until the user actually interacts with the popup.
 pub fn overflow_at(p: Point) -> Option<isize> {
     use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::*};
+    // SAFETY: `WindowFromPoint` and `GetAncestor` accept any `POINT`/`HWND`, and
+    // `GetClassNameW` writes into an initialized 96-element `u16` stack buffer.
     unsafe {
         let root = GetAncestor(
             WindowFromPoint(POINT {
@@ -224,6 +233,7 @@ pub fn overflow_at(p: Point) -> Option<isize> {
 }
 
 pub fn overflow_visible(handle: isize) -> bool {
+    // SAFETY: `IsWindowVisible` safely validates any `HWND` argument.
     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(handle as _) != 0 }
 }
 
@@ -240,6 +250,9 @@ pub fn show(id: iced::window::Id, passive: bool, dark: bool) -> iced::Task<Messa
     window::run(id, move |window| {
         if let Ok(RawWindowHandle::Win32(raw)) = window.window_handle().map(|h| h.as_raw()) {
             let hwnd = raw.hwnd.get() as _;
+            // SAFETY: `raw.hwnd` is the live popup window `HWND` on the UI thread;
+            // `DwmSetWindowAttribute` receives a valid `i32` pointer with `size_of::<i32>()`,
+            // and the GDI DC/brush are checked non-null and released/deleted before returning.
             unsafe {
                 // This is a transient tool window. It has no taskbar button or minimized caption.
                 let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
