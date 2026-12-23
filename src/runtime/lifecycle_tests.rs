@@ -4,7 +4,10 @@ use iced::futures::StreamExt;
 #[test]
 fn runtime_start_demo_skips_loop_and_check_handles_recovery_and_play_errors() {
     let dir = std::env::temp_dir().join(crate::session::id());
-    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
     let _guard = rt.enter();
     let demo_session = Session::open_at(dir.clone(), true).unwrap();
     let (_rt_demo, task) = Runtime::start(&demo_session);
@@ -29,11 +32,16 @@ fn runtime_start_demo_skips_loop_and_check_handles_recovery_and_play_errors() {
     runtime.wake(true, Some(Local::now().timestamp() - 1));
     let mut stream = iced_runtime::task::into_stream(task).unwrap();
     let got = rt.block_on(async {
-        tokio::time::timeout(Duration::from_secs(2), stream.next()).await.ok().flatten()
+        tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .ok()
+            .flatten()
     });
     assert!(matches!(
         got,
-        Some(iced_runtime::Action::Output(Message::Runtime(Event::Unmuted)))
+        Some(iced_runtime::Action::Output(Message::Runtime(
+            Event::Unmuted
+        )))
     ));
     drop((runtime, real_session, rec_session));
     let _ = std::fs::remove_dir_all(&rec_dir);

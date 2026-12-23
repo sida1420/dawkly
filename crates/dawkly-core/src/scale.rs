@@ -170,14 +170,8 @@ mod tests {
     }
     #[test]
     fn midnight_wrapping_schedules_keep_active_range_and_inverse() {
-        assert_eq!(
-            active_hours([(22 * 60, 26 * 60)], 0),
-            Some((20, 28))
-        );
-        assert_eq!(
-            active_hours([(23 * 60, 30 * 60)], 0),
-            Some((22, 30))
-        );
+        assert_eq!(active_hours([(22 * 60, 26 * 60)], 0), Some((20, 28)));
+        assert_eq!(active_hours([(23 * 60, 30 * 60)], 0), Some((22, 30)));
         let scale = DayScale::new(Some((20, 28)), 2.);
         for m in 0..=DAY {
             assert!((scale.minute_at(scale.fraction_at(m)) - m as f64).abs() < 1e-8);

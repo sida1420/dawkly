@@ -11,16 +11,41 @@ fn overlap_rules_give_touching_full_width_and_keep_every_card_clickable() {
         ("c3", DAY + 360, DAY + 420),
         ("c4", DAY + 390, DAY + 540),
     ] {
-        s.put(Block::titled(id.into(), id.into(), "#347660".into(), start, end));
+        s.put(Block::titled(
+            id.into(),
+            id.into(),
+            "#347660".into(),
+            start,
+            end,
+        ));
     }
-    s.put(Block::titled("solo".into(), "solo".into(), "#347660".into(), 2 * DAY + 60, 2 * DAY + 120));
+    s.put(Block::titled(
+        "solo".into(),
+        "solo".into(),
+        "#347660".into(),
+        2 * DAY + 60,
+        2 * DAY + 120,
+    ));
     let grid = Grid::new(&s, 0, -1, 15);
     let size = Size::new(755., 720.);
     let boxes = grid.layout.get(&grid, size);
-    let solo_w = boxes.iter().find(|(i, _, _)| grid.blocks[*i].id == "solo").unwrap().1.width;
+    let solo_w = boxes
+        .iter()
+        .find(|(i, _, _)| grid.blocks[*i].id == "solo")
+        .unwrap()
+        .1
+        .width;
     for id in ["touch_a", "touch_b"] {
-        let r = boxes.iter().find(|(i, _, _)| grid.blocks[*i].id == id).unwrap().1;
-        assert!((r.width - solo_w).abs() < 0.01, "{id} width={} vs solo={solo_w}", r.width);
+        let r = boxes
+            .iter()
+            .find(|(i, _, _)| grid.blocks[*i].id == id)
+            .unwrap()
+            .1;
+        assert!(
+            (r.width - solo_w).abs() < 0.01,
+            "{id} width={} vs solo={solo_w}",
+            r.width
+        );
     }
     for &(idx, rect, _) in boxes.iter() {
         let hit_found = (0..5).any(|kx| {
@@ -29,10 +54,15 @@ fn overlap_rules_give_touching_full_width_and_keep_every_card_clickable() {
                     rect.x + rect.width * (kx as f32 + 0.5) / 5.,
                     rect.y + rect.height * (ky as f32 + 0.5) / 5.,
                 );
-                grid.hit(Rectangle::with_size(size), p).is_some_and(|(h, _, _)| h == idx)
+                grid.hit(Rectangle::with_size(size), p)
+                    .is_some_and(|(h, _, _)| h == idx)
             })
         });
-        assert!(hit_found, "card {} ({rect:?}) has no clickable hit", grid.blocks[idx].id);
+        assert!(
+            hit_found,
+            "card {} ({rect:?}) has no clickable hit",
+            grid.blocks[idx].id
+        );
     }
     let mut rev = Schedule::default();
     for b in s.blocks.iter().rev().cloned() {
@@ -42,7 +72,11 @@ fn overlap_rules_give_touching_full_width_and_keep_every_card_clickable() {
     let rev_boxes = rev_grid.layout.get(&rev_grid, size);
     for (idx, rect, _) in boxes.iter() {
         let id = &grid.blocks[*idx].id;
-        let rev_rect = rev_boxes.iter().find(|(i, _, _)| &rev_grid.blocks[*i].id == id).unwrap().1;
+        let rev_rect = rev_boxes
+            .iter()
+            .find(|(i, _, _)| &rev_grid.blocks[*i].id == id)
+            .unwrap()
+            .1;
         assert!((rect.x - rev_rect.x).abs() < 0.01 && (rect.y - rev_rect.y).abs() < 0.01);
     }
 }
@@ -102,7 +136,13 @@ fn midnight_active_range_scales_and_paints_zero_hour_proportionally() {
     use iced_core::renderer::Headless;
     use iced_graphics::geometry::Renderer as _;
     let mut s = Schedule::default();
-    s.put(Block::titled("night".into(), "Night".into(), "#347660".into(), 22 * 60, 26 * 60));
+    s.put(Block::titled(
+        "night".into(),
+        "Night".into(),
+        "#347660".into(),
+        22 * 60,
+        26 * 60,
+    ));
     let mut grid = Grid::new(&s, 0, -1, 15);
     grid.scale = DayScale::for_schedule(&s, 0, 2.);
     assert!(grid.scale.fraction_at(120) > 2. / 24.);

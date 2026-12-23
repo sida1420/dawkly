@@ -185,8 +185,8 @@ impl App {
             (err.to_owned(), single.max(line_h))
         } else {
             let cuts: Vec<_> = err.grapheme_indices(true).map(|(i, _)| i).collect();
-            let n = cuts
-                .partition_point(|&i| measure(&format!("{}…", &err[..i])) <= 2. * line_h + 1.);
+            let n =
+                cuts.partition_point(|&i| measure(&format!("{}…", &err[..i])) <= 2. * line_h + 1.);
             let clipped = format!("{}…", err[..cuts[n.saturating_sub(1)]].trim_end());
             let h = measure(&clipped).min(2. * line_h);
             (clipped, h.max(line_h))

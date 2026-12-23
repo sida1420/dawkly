@@ -36,6 +36,9 @@
         "src/timetable/layout.rs",
         "src/timetable/viewport.rs",
         "src/timetable/paint.rs",
+        "src/timetable/paint/grid.rs",
+        "src/timetable/paint/cards.rs",
+        "src/timetable/paint/overlays.rs",
         "src/timetable/overlap.rs",
         "src/timetable/overlap/glyphs.rs",
         "src/timetable/overlap/model.rs",
@@ -100,12 +103,18 @@
       "phase": 3,
       "code_owners": [
         "src/timetable.rs",
+        "src/timetable/gesture.rs",
         "src/timetable/edges.rs",
         "src/timetable/paint.rs",
+        "src/timetable/paint/overlays.rs",
         "src/editor/picker.rs",
+        "src/editor/dialogs.rs",
         "src/actions.rs",
         "src/update.rs",
-        "src/keys.rs"
+        "src/update/timetable.rs",
+        "src/update/editors.rs",
+        "src/keys.rs",
+        "src/keys/navigation.rs"
       ],
       "existing_tests": [
         "dawkly::workflows::editing::slot_uses_saved_duration_but_drag_keeps_range_and_selection",
@@ -160,10 +169,15 @@
       "phase": 3,
       "code_owners": [
         "src/timetable.rs",
+        "src/timetable/gesture.rs",
         "src/timetable/edges.rs",
         "src/timetable/layout.rs",
         "src/timetable/paint.rs",
+        "src/timetable/paint/cards.rs",
+        "src/timetable/paint/overlays.rs",
         "src/update.rs",
+        "src/update/timetable.rs",
+        "src/update/lifecycle.rs",
         "src/actions.rs"
       ],
       "existing_tests": [
@@ -224,7 +238,12 @@
       "code_owners": [
         "src/actions.rs",
         "src/update.rs",
+        "src/update/editors.rs",
+        "src/update/persistence.rs",
         "src/editor.rs",
+        "src/editor/menu.rs",
+        "src/editor/dialogs.rs",
+        "src/editor/forms.rs",
         "src/editor/color.rs",
         "src/editor/datetime.rs",
         "src/editor/picker.rs",
@@ -289,9 +308,13 @@
       "phase": 3,
       "code_owners": [
         "src/keys.rs",
+        "src/keys/navigation.rs",
         "src/update.rs",
+        "src/update/lifecycle.rs",
+        "src/update/editors.rs",
         "src/editor/popup.rs",
         "src/text_menu.rs",
+        "src/text_menu/win32.rs",
         "src/view.rs"
       ],
       "existing_tests": [
@@ -340,6 +363,11 @@
       "phase": 3,
       "code_owners": [
         "src/editor/settings.rs",
+        "src/editor/settings/appearance.rs",
+        "src/editor/settings/timetable.rs",
+        "src/editor/settings/activities.rs",
+        "src/editor/settings/reminders.rs",
+        "src/editor/settings/system.rs",
         "src/editor/picker.rs",
         "src/editor/color.rs",
         "src/activity_icon.rs",
@@ -396,11 +424,18 @@
       "phase": 3,
       "code_owners": [
         "src/timetable/corner.rs",
+        "src/timetable/corner/notes.rs",
+        "src/timetable/corner/reactions.rs",
+        "src/timetable/corner/tooltip.rs",
         "src/timetable/corner/clip.rs",
         "src/timetable/wiggle.rs",
         "src/timetable/paint.rs",
+        "src/timetable/paint/cards.rs",
+        "src/timetable/paint/overlays.rs",
         "src/activity_icon.rs",
-        "src/update.rs"
+        "src/update.rs",
+        "src/update/timetable.rs",
+        "src/update/editors.rs"
       ],
       "existing_tests": [
         "dawkly::timetable::tests::notes::compact_note_hit_regions_exclude_foreground_cards",
@@ -470,9 +505,17 @@
         "src/platform/links.rs",
         "src/platform/links/file.rs",
         "src/timetable/paint.rs",
+        "src/timetable/paint/links.rs",
+        "src/timetable/paint/cards.rs",
+        "src/timetable/corner/notes.rs",
+        "src/timetable/corner/tooltip.rs",
         "src/timetable.rs",
         "src/editor.rs",
-        "src/update.rs"
+        "src/editor/menu.rs",
+        "src/editor/forms.rs",
+        "src/update.rs",
+        "src/update/persistence.rs",
+        "src/update/timetable.rs"
       ],
       "existing_tests": [
         "dawkly::platform::links::web_links_reject_credentials_and_invalid_schemes",
@@ -527,8 +570,12 @@
       "code_owners": [
         "src/editor/planning.rs",
         "src/editor.rs",
+        "src/editor/dialogs.rs",
+        "src/editor/forms.rs",
         "src/actions.rs",
         "src/update.rs",
+        "src/update/timetable.rs",
+        "src/update/editors.rs",
         "src/keys.rs"
       ],
       "existing_tests": [

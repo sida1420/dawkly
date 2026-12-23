@@ -106,9 +106,7 @@ impl Session {
     }
     pub fn load_view(&self) -> Option<(f32, i64)> {
         let store = self.store.lock().ok()?;
-        store
-            .timeline()
-            .map(|v| (v.zoom, v.minute.round() as i64))
+        store.timeline().map(|v| (v.zoom, v.minute.round() as i64))
     }
     pub fn save_view(&self, (zoom, minute): (f32, i64)) {
         if self.demo {

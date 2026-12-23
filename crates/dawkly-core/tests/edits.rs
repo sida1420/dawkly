@@ -25,7 +25,10 @@ fn clock_edits_preserve_whole_days_and_minutes() {
         edit_clock_range((0, 30), "24:00", "09:00"),
         Some((DAY, DAY + 540))
     );
-    assert_eq!(edit_clock_range((0, 30), "09:00", "24:00"), Some((540, DAY)));
+    assert_eq!(
+        edit_clock_range((0, 30), "09:00", "24:00"),
+        Some((540, DAY))
+    );
     assert_eq!(edit_clock_range((0, 30), "24:00", "24:00"), None);
     assert_eq!(edit_clock_range((0, 30), "24:01", "09:00"), None);
     assert_eq!(edit_clock_range((0, 30), "9:3", "09:00"), None);
@@ -80,7 +83,10 @@ fn activity_removal_and_duration_scopes() {
     s.save_activity(duplicate).unwrap();
     assert_eq!(s.activities.len(), 1);
     assert_eq!(s.blocks.len(), 3);
-    assert!(s.blocks.iter().all(|b| b.standalone() && b.profile.title.as_deref() == Some("Study")));
+    assert!(s
+        .blocks
+        .iter()
+        .all(|b| b.standalone() && b.profile.title.as_deref() == Some("Study")));
     assert_eq!(s.suggestions("study", &Default::default()).options.len(), 2);
 }
 #[test]

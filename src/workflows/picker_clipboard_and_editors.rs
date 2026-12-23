@@ -28,7 +28,9 @@ fn picker_oneoff_duration_clipboard_and_activity_deletion_follow_rules() {
 
         // 2. Duration precedence: explicit default -> last_duration -> 60; drag updates last_duration only (#2).
         let act_id = a.session.data.schedule.activities[0].id.clone();
-        a.session.data.schedule.activities[0].profile.default_duration = None;
+        a.session.data.schedule.activities[0]
+            .profile
+            .default_duration = None;
         a.session.data.schedule.activities[0].profile.last_duration = Some(50);
         let free_slot = a.grid.week + 6 * dawkly_core::calendar::DAY + 60;
         send(a, Message::Slot(free_slot, false));
@@ -36,14 +38,45 @@ fn picker_oneoff_duration_clipboard_and_activity_deletion_follow_rules() {
         send(a, Message::Choose(act_id.clone()));
         let b = &a.grid.blocks[a.grid.selected[0]];
         assert_eq!(b.end - b.start, 50);
-        a.session.data.schedule.activities[0].profile.default_duration = Some(40);
-        send(a, Message::Drop(timetable::DropPlan::Create(free_slot + 120, free_slot + 195)));
+        a.session.data.schedule.activities[0]
+            .profile
+            .default_duration = Some(40);
+        send(
+            a,
+            Message::Drop(timetable::DropPlan::Create(
+                free_slot + 120,
+                free_slot + 195,
+            )),
+        );
         send(a, Message::Choose(act_id.clone()));
-        assert_eq!(a.session.data.schedule.activity(&act_id).unwrap().profile.last_duration, Some(75));
-        assert_eq!(a.session.data.schedule.activity(&act_id).unwrap().profile.default_duration, Some(40));
+        assert_eq!(
+            a.session
+                .data
+                .schedule
+                .activity(&act_id)
+                .unwrap()
+                .profile
+                .last_duration,
+            Some(75)
+        );
+        assert_eq!(
+            a.session
+                .data
+                .schedule
+                .activity(&act_id)
+                .unwrap()
+                .profile
+                .default_duration,
+            Some(40)
+        );
 
         // 3. Multi-block Ctrl+C / Ctrl+V preserves relative offsets (#19), plus Panel::Slot "Paste block here".
-        let act_idx = a.grid.blocks.iter().position(|b| b.activity_id == act_id).unwrap();
+        let act_idx = a
+            .grid
+            .blocks
+            .iter()
+            .position(|b| b.activity_id == act_id)
+            .unwrap();
         let other_idx = (act_idx + 1) % a.grid.blocks.len();
         send(a, Message::Group(vec![act_idx, other_idx]));
         let (s0, s1) = (a.grid.blocks[act_idx].start, a.grid.blocks[other_idx].start);
@@ -51,7 +84,10 @@ fn picker_oneoff_duration_clipboard_and_activity_deletion_follow_rules() {
         assert_eq!(a.clipboard.len(), 2);
         let paste_at = a.grid.week + 2 * dawkly_core::calendar::DAY + 480;
         send(a, Message::Slot(paste_at, true));
-        assert!(a.menu_targets(Panel::Slot).iter().any(|(l, ..)| *l == "Paste block here"));
+        assert!(a
+            .menu_targets(Panel::Slot)
+            .iter()
+            .any(|(l, ..)| *l == "Paste block here"));
         send(a, Message::Paste);
         assert_eq!(a.grid.selected.len(), 2);
         let p0 = &a.grid.blocks[a.grid.selected[0]];
@@ -86,7 +122,10 @@ fn picker_oneoff_duration_clipboard_and_activity_deletion_follow_rules() {
             let _ = a.pick_file(op);
             assert!(a.error.is_some() && !a.session.pending);
         }
-        drop(std::mem::replace(&mut a.session, Session::open_at(std::env::temp_dir().join(session::id()), true).unwrap()));
+        drop(std::mem::replace(
+            &mut a.session,
+            Session::open_at(std::env::temp_dir().join(session::id()), true).unwrap(),
+        ));
         let _ = std::fs::remove_dir_all(rec_dir);
     });
 }
@@ -128,8 +167,22 @@ fn editors_stats_shortcuts_compact_links_theme_and_captured_escape() {
         let ov_slot = a.grid.week + 5 * dawkly_core::calendar::DAY + 60;
         let act_ov = a.session.data.schedule.activities[0].clone();
         let mut ws_ov = a.session.data.clone();
-        ws_ov.schedule.put(dawkly_core::workspace::Block::for_activity("ov1".into(), &act_ov, ov_slot, ov_slot + 120));
-        ws_ov.schedule.put(dawkly_core::workspace::Block::for_activity("ov2".into(), &act_ov, ov_slot + 60, ov_slot + 180));
+        ws_ov
+            .schedule
+            .put(dawkly_core::workspace::Block::for_activity(
+                "ov1".into(),
+                &act_ov,
+                ov_slot,
+                ov_slot + 120,
+            ));
+        ws_ov
+            .schedule
+            .put(dawkly_core::workspace::Block::for_activity(
+                "ov2".into(),
+                &act_ov,
+                ov_slot + 60,
+                ov_slot + 180,
+            ));
         a.session.data = ws_ov;
         a.grid.refresh(&a.session.data.schedule);
         let render_stats = |app: &App| {
@@ -145,7 +198,9 @@ fn editors_stats_shortcuts_compact_links_theme_and_captured_escape() {
             ui.draw(
                 &mut renderer,
                 &theme,
-                &iced_core::renderer::Style { text_color: theme.palette().text },
+                &iced_core::renderer::Style {
+                    text_color: theme.palette().text,
+                },
                 mouse::Cursor::Unavailable,
             );
             renderer.screenshot(Size::new(640, 460), 1., iced::Color::BLACK)
@@ -153,7 +208,10 @@ fn editors_stats_shortcuts_compact_links_theme_and_captured_escape() {
         send(a, Message::Panel(Panel::Stats));
         let stats_gross = render_stats(a);
         send(a, Message::Cancel);
-        send(a, Message::Preference(Preference::Set("deduplicatePlannedTime", true.into())));
+        send(
+            a,
+            Message::Preference(Preference::Set("deduplicatePlannedTime", true.into())),
+        );
         send(a, Message::Panel(Panel::Stats));
         let stats_net = render_stats(a);
         send(a, Message::Cancel);
@@ -165,10 +223,19 @@ fn editors_stats_shortcuts_compact_links_theme_and_captured_escape() {
         send(a, Message::Panel(Panel::Repeat));
         send(a, Message::Field(editor::Field::RepeatDays("1".into())));
         send(a, Message::Save);
-        assert!(a.session.data.schedule.repeats_in(a.grid.week, a.grid.week + 2 * WEEK).iter().any(|b| b.end - b.start >= dawkly_core::calendar::DAY));
+        assert!(a
+            .session
+            .data
+            .schedule
+            .repeats_in(a.grid.week, a.grid.week + 2 * WEEK)
+            .iter()
+            .any(|b| b.end - b.start >= dawkly_core::calendar::DAY));
         send(a, Message::History(false));
         send(a, Message::Panel(Panel::Repeat));
-        send(a, Message::Field(editor::Field::RepeatDays("99999999999999999".into())));
+        send(
+            a,
+            Message::Field(editor::Field::RepeatDays("99999999999999999".into())),
+        );
         let _ = a.update(Message::Save);
         assert!(a.editor.is_some());
         send(a, Message::Cancel);
@@ -176,26 +243,58 @@ fn editors_stats_shortcuts_compact_links_theme_and_captured_escape() {
         // 2c. Sound rename/delete UI (#10) & clipboard sound scrub regression on SoundDelete.
         let mut wav = b"RIFF\xc4\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\xa0\x00\x00\x00".to_vec();
         wav.resize(204, 0);
-        let custom1 = a.session.store.lock().unwrap().import_sound("Tone1".into(), wav.clone()).unwrap();
-        let custom2 = a.session.store.lock().unwrap().import_sound("Tone2".into(), wav).unwrap();
+        let custom1 = a
+            .session
+            .store
+            .lock()
+            .unwrap()
+            .import_sound("Tone1".into(), wav.clone())
+            .unwrap();
+        let custom2 = a
+            .session
+            .store
+            .lock()
+            .unwrap()
+            .import_sound("Tone2".into(), wav)
+            .unwrap();
         a.reload_sounds();
         send(a, Message::Panel(Panel::Alerts));
         send(a, Message::Field(editor::Field::Sound(custom1.clone())));
         send(a, Message::Save);
         send(a, Message::Copy);
-        assert_eq!(a.clipboard[0].profile.alerts.as_ref().unwrap().sound, custom1);
+        assert_eq!(
+            a.clipboard[0].profile.alerts.as_ref().unwrap().sound,
+            custom1
+        );
         send(a, Message::Panel(Panel::Settings));
-        send(a, Message::SoundRenameStart(Some((custom2.clone(), "Tone2".into()))));
+        send(
+            a,
+            Message::SoundRenameStart(Some((custom2.clone(), "Tone2".into()))),
+        );
         send(a, Message::SoundRenameInput("RenamedTone".into()));
         send(a, Message::SoundRenameCommit);
-        assert!(a.sounds.iter().any(|s| s.id == custom2 && s.name == "RenamedTone"));
+        assert!(a
+            .sounds
+            .iter()
+            .any(|s| s.id == custom2 && s.name == "RenamedTone"));
         send(a, Message::SoundDelete(custom1));
-        assert_eq!(a.clipboard[0].profile.alerts.as_ref().unwrap().sound, "default");
+        assert_eq!(
+            a.clipboard[0].profile.alerts.as_ref().unwrap().sound,
+            "default"
+        );
         send(a, Message::Cancel);
         let paste_sound_at = a.grid.week + 4 * dawkly_core::calendar::DAY + 180;
         send(a, Message::Slot(paste_sound_at, false));
         send(a, Message::Paste);
-        assert_eq!(a.grid.blocks[a.grid.selected[0]].profile.alerts.as_ref().unwrap().sound, "default");
+        assert_eq!(
+            a.grid.blocks[a.grid.selected[0]]
+                .profile
+                .alerts
+                .as_ref()
+                .unwrap()
+                .sound,
+            "default"
+        );
         send(a, Message::History(false));
 
         // 3. Export validation & PreviewWeek.
@@ -235,7 +334,9 @@ fn editors_stats_shortcuts_compact_links_theme_and_captured_escape() {
             let mut out = Vec::new();
             let _ = ui.update(
                 &[
-                    Event::Mouse(mouse::Event::CursorMoved { position: Point::new(80., 50.) }),
+                    Event::Mouse(mouse::Event::CursorMoved {
+                        position: Point::new(80., 50.),
+                    }),
                     Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
                     Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
                     Event::Keyboard(keyboard::Event::KeyPressed {

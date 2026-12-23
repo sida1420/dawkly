@@ -34,6 +34,9 @@
       "phase": 1,
       "code_owners": [
         "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/workspace/schema.rs",
+        "crates/dawkly-core/src/workspace/validate.rs",
+        "crates/dawkly-core/src/workspace/store.rs",
         "crates/dawkly-core/src/workspace/recurrence.rs",
         "crates/dawkly-core/src/workspace/choices.rs",
         "crates/dawkly-core/src/activity.rs"
@@ -84,9 +87,12 @@
       "code_owners": [
         "crates/dawkly-core/src/view_state.rs",
         "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/workspace/schema.rs",
+        "crates/dawkly-core/src/workspace/store.rs",
         "crates/dawkly-core/src/workspace/backup.rs",
         "src/session.rs",
         "src/main.rs",
+        "src/lib.rs",
         "src/files.rs",
         "src/runtime.rs",
         "src/platform/host.rs"
@@ -134,6 +140,9 @@
       "code_owners": [
         "src/session.rs",
         "src/update.rs",
+        "src/update/lifecycle.rs",
+        "src/update/persistence.rs",
+        "src/update/editors.rs",
         "src/actions.rs"
       ],
       "existing_tests": [
@@ -177,7 +186,9 @@
         "src/session.rs",
         "src/editor/picker.rs",
         "src/keys.rs",
-        "src/update.rs"
+        "src/update.rs",
+        "src/update/editors.rs",
+        "src/update/persistence.rs"
       ],
       "existing_tests": [
         "dawkly-core::history::tests::history_preserves_preferences_and_stops_at_restore",
@@ -230,9 +241,14 @@
       "phase": 1,
       "code_owners": [
         "crates/dawkly-core/src/workspace/backup.rs",
+        "crates/dawkly-core/src/workspace/schema.rs",
+        "crates/dawkly-core/src/workspace/validate.rs",
+        "crates/dawkly-core/src/workspace/store.rs",
         "src/files.rs",
         "src/actions.rs",
         "src/update.rs",
+        "src/update/persistence.rs",
+        "src/update/lifecycle.rs",
         "src/platform/dialog.rs"
       ],
       "existing_tests": [
@@ -377,6 +393,10 @@
       "phase": 1,
       "code_owners": [
         "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/workspace/schema.rs",
+        "crates/dawkly-core/src/workspace/validate.rs",
+        "crates/dawkly-core/src/workspace/sounds.rs",
+        "crates/dawkly-core/src/workspace/store.rs",
         "crates/dawkly-core/src/view_state.rs",
         "src/session.rs",
         "src/files.rs"

@@ -2,8 +2,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use super::{
-    valid_sound_format, validate_preferences, validate_schedule, Activity, Block, Result,
-    Schedule, Workspace,
+    valid_sound_format, validate_preferences, validate_schedule, Activity, Block, Result, Schedule,
+    Workspace,
 };
 
 #[derive(Debug)]

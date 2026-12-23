@@ -20,8 +20,8 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             GetWindowRect, IsIconic, IsZoomed, PostMessageW, SetWindowPos, HTTOP, HTTOPLEFT,
             HTTOPRIGHT, MINMAXINFO, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME,
-            SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_NOZORDER, WM_CLOSE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_GETMINMAXINFO,
+            SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            WM_CLOSE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_GETMINMAXINFO,
             WM_GETTITLEBARINFOEX, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
             WM_NCMOUSELEAVE, WM_SHOWWINDOW, WM_SIZE,
         },
@@ -284,7 +284,14 @@ pub unsafe fn announce(root: HWND, text: &str) {
     }
 }
 
-fn in_caption_drag_strip(x: i32, y: i32, right: i32, height_px: i32, left_inset_px: i32, right_inset_px: i32) -> bool {
+fn in_caption_drag_strip(
+    x: i32,
+    y: i32,
+    right: i32,
+    height_px: i32,
+    left_inset_px: i32,
+    right_inset_px: i32,
+) -> bool {
     (0..right).contains(&x)
         && (0..height_px).contains(&y)
         && (left_inset_px..right - right_inset_px).contains(&x)

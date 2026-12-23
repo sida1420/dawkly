@@ -35,7 +35,13 @@ fn clock_minutes_week_start_and_planned_time_boundaries() {
     let blocks = [
         Block::titled("s1".into(), "One".into(), "#111111".into(), -60, 120),
         Block::titled("s2".into(), "Two".into(), "#222222".into(), 60, 180),
-        Block::titled("s3".into(), "Out".into(), "#333333".into(), 7 * DAY - 30, 7 * DAY + 30),
+        Block::titled(
+            "s3".into(),
+            "Out".into(),
+            "#333333".into(),
+            7 * DAY - 30,
+            7 * DAY + 30,
+        ),
     ];
     let (gross, g_total) = planned_time_with_options(&blocks, 0, false);
     let (net, n_total) = planned_time_with_options(&blocks, 0, true);
@@ -52,8 +58,13 @@ fn history_evicts_past_50_and_clears_redo_on_new_edit() {
     let mut h = History::default();
     for i in 0..55 {
         let mut next = w.clone();
-        next.schedule
-            .put(Block::titled(format!("b{i}"), "T".into(), "#123456".into(), 60, 120));
+        next.schedule.put(Block::titled(
+            format!("b{i}"),
+            "T".into(),
+            "#123456".into(),
+            60,
+            120,
+        ));
         h.accept(&mut w, Change::Edit, next, None);
     }
     let mut steps = 0;
@@ -111,7 +122,12 @@ fn range_import_validation_and_analyze_edge_cases() {
         })
         .unwrap();
     assert_eq!(plan.schedule.activities.len(), 3);
-    let work = plan.schedule.blocks.iter().find(|b| b.activity_id == "act").unwrap();
+    let work = plan
+        .schedule
+        .blocks
+        .iter()
+        .find(|b| b.activity_id == "act")
+        .unwrap();
     assert_eq!(work.profile.description_override, Some(true));
     assert_eq!(work.profile.description.as_deref(), Some("Custom"));
 
@@ -145,8 +161,19 @@ fn range_import_validation_and_analyze_edge_cases() {
 
     let mut mixed = Schedule::default();
     mixed.activities.push(active.clone());
-    mixed.put(Block::for_activity("l1".into(), &active, 10 * DAY + 540, 10 * DAY + 600));
-    mixed.put(Block::titled("s1".into(), "Work".into(), "#369".into(), 11 * DAY + 540, 11 * DAY + 600));
+    mixed.put(Block::for_activity(
+        "l1".into(),
+        &active,
+        10 * DAY + 540,
+        10 * DAY + 600,
+    ));
+    mixed.put(Block::titled(
+        "s1".into(),
+        "Work".into(),
+        "#369".into(),
+        11 * DAY + 540,
+        11 * DAY + 600,
+    ));
     assert!(mixed.analyze(11 * DAY + 700).is_empty());
 }
 
@@ -158,7 +185,10 @@ fn recurrence_validation_sparse_lookahead_and_day_scale_ratios() {
         chrono::Utc::now().timestamp_nanos_opt().unwrap()
     ));
     let mut store = Store::open_directory(dir.clone()).unwrap();
-    let epoch = Local.with_ymd_and_hms(1970, 1, 1, 0, 0, 0).single().unwrap();
+    let epoch = Local
+        .with_ymd_and_hms(1970, 1, 1, 0, 0, 0)
+        .single()
+        .unwrap();
     let a = Activity {
         id: "a".into(),
         name: "Study".into(),
@@ -168,7 +198,8 @@ fn recurrence_validation_sparse_lookahead_and_day_scale_ratios() {
     let tpl = json!({"id":"b","activityId":"a","start":540,"end":600,"color":"#123456"});
     let valid_period = json!({"unit":"days","interval":1,"weekdays":[],"anchorDay":0,"fromDay":0,"minute":540,"duration":DAY});
     let commit = |store: &mut Store, sched: serde_json::Value| {
-        let ws: Workspace = serde_json::from_value(json!({"schedule": sched, "preferences": {}})).unwrap();
+        let ws: Workspace =
+            serde_json::from_value(json!({"schedule": sched, "preferences": {}})).unwrap();
         store.commit_edit(ws, epoch)
     };
 
@@ -197,18 +228,36 @@ fn recurrence_validation_sparse_lookahead_and_day_scale_ratios() {
     .unwrap();
     let tray = sparse.tray_repeats(0);
     assert_eq!(tray.len(), 2);
-    assert_eq!((tray[0].start, tray[1].start), (500 * DAY + 540, 540 * DAY + 540));
+    assert_eq!(
+        (tray[0].start, tray[1].start),
+        (500 * DAY + 540, 540 * DAY + 540)
+    );
 
     let seed = Block::for_activity("seed".into(), &a, 10 * DAY + 600, 10 * DAY + 660);
     let mut sc = Schedule::default();
     sc.activities.push(a.clone());
     sc.put(seed.clone());
-    let settings = RepeatSettings { unit: Unit::Days, interval: 1, weekdays: vec![], minute: 540, duration: 60, until_day: None };
-    let plan = sc.plan_repeat(&seed, settings, 0, 10 * DAY + 570, false).unwrap();
+    let settings = RepeatSettings {
+        unit: Unit::Days,
+        interval: 1,
+        weekdays: vec![],
+        minute: 540,
+        duration: 60,
+        until_day: None,
+    };
+    let plan = sc
+        .plan_repeat(&seed, settings, 0, 10 * DAY + 570, false)
+        .unwrap();
     assert_eq!(plan.starts[0], 11 * DAY + 540);
     sc.save_repeat(plan, || "r2".into());
     assert_eq!(sc.repeats_in(12 * DAY, 13 * DAY).len(), 1);
 
-    assert!((DayScale::for_schedule(&sparse, 500 * DAY, 3.).fraction_at(540) - 540. / 1440.).abs() < 1e-9);
-    assert!((DayScale::for_schedule(&sparse, 500 * DAY, 2.).fraction_at(540) - 540. / 1440.).abs() > 1e-3);
+    assert!(
+        (DayScale::for_schedule(&sparse, 500 * DAY, 3.).fraction_at(540) - 540. / 1440.).abs()
+            < 1e-9
+    );
+    assert!(
+        (DayScale::for_schedule(&sparse, 500 * DAY, 2.).fraction_at(540) - 540. / 1440.).abs()
+            > 1e-3
+    );
 }

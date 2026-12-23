@@ -103,7 +103,9 @@ fn show_and_placement_guards_respect_mode_recovery_and_bounds() {
     assert!(show(&store, false, true, day));
     assert!(show(&store, true, false, day));
     assert!(show(&store, true, true, day));
-    store.set_metadata("window-intent", &json!({"day": day, "tray": true})).unwrap();
+    store
+        .set_metadata("window-intent", &json!({"day": day, "tray": true}))
+        .unwrap();
     assert!(!show(&store, true, true, day));
     assert!(show(&store, true, true, day + 1));
     store.workspace.preferences["startupMode"] = json!("open");
@@ -112,7 +114,12 @@ fn show_and_placement_guards_respect_mode_recovery_and_bounds() {
     assert!(!show(&store, true, true, day + 1));
 
     // >32768 bounds rejected safely without calling ShowWindow.
-    store.set_metadata("window-placement", &json!({"normal": [0, 0, 40000, 800], "maximized": false})).unwrap();
+    store
+        .set_metadata(
+            "window-placement",
+            &json!({"normal": [0, 0, 40000, 800], "maximized": false}),
+        )
+        .unwrap();
     restore(&store, 0);
     remember(&store, 0, true, day);
     drop(store);

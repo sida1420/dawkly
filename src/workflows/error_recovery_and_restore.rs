@@ -28,15 +28,17 @@ fn error_paths_deferred_close_and_restore_preserve_state() {
         assert_eq!(a.session.data, before);
         assert_eq!(a.session.scores, scores_before);
         assert!(!a.session.available(false, false));
-        a.session.data.preferences.as_object_mut().unwrap().remove("unknown");
+        a.session
+            .data
+            .preferences
+            .as_object_mut()
+            .unwrap()
+            .remove("unknown");
         send(a, Message::Delete);
         assert_eq!(a.grid.blocks.len(), grid_before - 1);
 
         // 2. FileDone(Ok(Cancel)) and FileDone(Err) abort pending closing (#20 / DEC-WIN-01).
-        for result in [
-            Ok(files::Outcome::Cancel),
-            Err("picker failed".into()),
-        ] {
+        for result in [Ok(files::Outcome::Cancel), Err("picker failed".into())] {
             a.closing = Some(CloseIntent::Quit);
             let _ = a.update(Message::FileDone(result));
             assert!(a.closing.is_none());
@@ -67,12 +69,18 @@ fn error_paths_deferred_close_and_restore_preserve_state() {
 
         // 4. Settings Cancel with modified planningTime auto-saves (#14) and stays open on validation error.
         send(a, Message::Panel(Panel::Settings));
-        send(a, Message::Field(editor::Field::PlanningTime("07:15".into())));
+        send(
+            a,
+            Message::Field(editor::Field::PlanningTime("07:15".into())),
+        );
         send(a, Message::Cancel);
         assert!(a.editor.is_none());
         assert_eq!(a.session.data.preferences["planningTime"], "07:15");
         send(a, Message::Panel(Panel::Settings));
-        send(a, Message::Field(editor::Field::PlanningTime("99:99".into())));
+        send(
+            a,
+            Message::Field(editor::Field::PlanningTime("99:99".into())),
+        );
         let _ = a.update(Message::Cancel);
         assert!(a.editor.is_some() && a.error.is_some());
         a.cancel();
@@ -81,7 +89,10 @@ fn error_paths_deferred_close_and_restore_preserve_state() {
         send(a, key(Named::Home));
         let target_id = a.grid.blocks[a.grid.selected[0]].id.clone();
         send(a, Message::Key(Key::Character("n".into()), Modifiers::CTRL));
-        send(a, Message::Edit(text_editor::Action::Edit(text_editor::Edit::Insert('Z'))));
+        send(
+            a,
+            Message::Edit(text_editor::Action::Edit(text_editor::Edit::Insert('Z'))),
+        );
         let close_task = a.update(Message::Close(main));
         if let Some(mut stream) = into_stream(close_task) {
             while let Some(action) = tokio::runtime::Handle::current().block_on(stream.next()) {
@@ -91,7 +102,16 @@ fn error_paths_deferred_close_and_restore_preserve_state() {
             }
         }
         assert_eq!(
-            a.session.data.schedule.blocks.iter().find(|b| b.id == target_id).unwrap().profile.note.as_deref(),
+            a.session
+                .data
+                .schedule
+                .blocks
+                .iter()
+                .find(|b| b.id == target_id)
+                .unwrap()
+                .profile
+                .note
+                .as_deref(),
             Some("Z")
         );
         assert!(!a.session.folder.exists());

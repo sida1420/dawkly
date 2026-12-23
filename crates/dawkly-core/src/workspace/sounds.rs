@@ -57,7 +57,10 @@ impl Store {
         }
         let name = validate_sound_name(name)?;
         let tx = self.db.transaction()?;
-        let rows = tx.execute("UPDATE sounds SET name = ?1 WHERE id = ?2", params![name, id])?;
+        let rows = tx.execute(
+            "UPDATE sounds SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )?;
         if rows == 0 {
             return Err("That custom sound no longer exists.".into());
         }

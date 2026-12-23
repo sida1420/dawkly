@@ -137,12 +137,7 @@ mod tests {
         s.activities.push(a.clone());
         for &d in days {
             let start = d * DAY + AT;
-            s.put(Block::for_activity(
-                format!("b{d}"),
-                &a,
-                start,
-                start + 45,
-            ));
+            s.put(Block::for_activity(format!("b{d}"), &a, start, start + 45));
         }
         s
     }

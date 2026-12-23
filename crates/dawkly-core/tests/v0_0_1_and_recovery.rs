@@ -57,7 +57,10 @@ fn wav_with(samples: usize) -> Vec<u8> {
 
 #[test]
 fn v0_0_1_database_and_archive_fixtures_round_trip() {
-    let dir = Scratch::from_sql("v001", include_str!("../../../tests/fixtures/schedule/v0.0.1.sql"));
+    let dir = Scratch::from_sql(
+        "v001",
+        include_str!("../../../tests/fixtures/schedule/v0.0.1.sql"),
+    );
     assert_eq!(
         dir.db()
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
@@ -68,13 +71,16 @@ fn v0_0_1_database_and_archive_fixtures_round_trip() {
     assert_eq!(store.workspace.schedule.activities.len(), 1);
     assert_eq!(store.workspace.schedule.blocks.len(), 2);
     assert!(store.workspace.schedule.blocks[1].standalone());
-    assert!(!store.workspace.schedule.tray_repeats(40_000 * 1440).is_empty());
+    assert!(!store
+        .workspace
+        .schedule
+        .tray_repeats(40_000 * 1440)
+        .is_empty());
     assert_eq!(store.list_sounds().unwrap()[0].id, "custom:1");
     let snap = Archive::snapshot(&store).unwrap();
-    let fixture = Archive::read(
-        include_str!("../../../tests/fixtures/schedule/v0.0.1.dawkly").as_bytes(),
-    )
-    .unwrap();
+    let fixture =
+        Archive::read(include_str!("../../../tests/fixtures/schedule/v0.0.1.dawkly").as_bytes())
+            .unwrap();
     assert_eq!(
         serde_json::to_value(&snap).unwrap(),
         serde_json::to_value(&fixture).unwrap()
@@ -88,17 +94,26 @@ fn v0_0_1_database_and_archive_fixtures_round_trip() {
 
 #[test]
 fn recovering_active_workspace_pointers_and_commit_validation_hold() {
-    for bad in ["bad.sqlite3", "../escape.sqlite3", "timetable-recovered-missing.sqlite3"] {
+    for bad in [
+        "bad.sqlite3",
+        "../escape.sqlite3",
+        "timetable-recovered-missing.sqlite3",
+    ] {
         let dir = Scratch::from_sql("ptr", "");
         fs::write(dir.0.join("active-workspace"), bad).unwrap();
         let mut store = Store::open_directory(dir.0.clone()).unwrap();
         assert!(store.is_recovering(), "{bad}");
-        assert!(store.commit_edit(store.workspace.clone(), Local::now()).is_err());
+        assert!(store
+            .commit_edit(store.workspace.clone(), Local::now())
+            .is_err());
         assert!(store.import_sound("Tone".into(), vec![]).is_err());
         assert!(store.rename_sound(1, "Tone".into()).is_err());
         assert!(store.delete_sound(1).is_err());
     }
-    let dir = Scratch::from_sql("commit-val", include_str!("../../../tests/fixtures/schedule/legacy-v1.sql"));
+    let dir = Scratch::from_sql(
+        "commit-val",
+        include_str!("../../../tests/fixtures/schedule/legacy-v1.sql"),
+    );
     let mut store = dir.open();
     let before = store.workspace.clone();
     let mut bad_prefs = before.clone();
@@ -114,7 +129,8 @@ fn recovering_active_workspace_pointers_and_commit_validation_hold() {
     bad_name.schedule.activities[0].name = "   ".into();
     assert!(store.commit_edit(bad_name, Local::now()).is_err());
     let mut standalone_repeat = before.clone();
-    let mut tpl = dawkly_core::workspace::Block::titled("s".into(), "S".into(), "#112233".into(), 60, 120);
+    let mut tpl =
+        dawkly_core::workspace::Block::titled("s".into(), "S".into(), "#112233".into(), 60, 120);
     tpl.profile.series_id = None;
     let mut r = serde_json::to_value(&standalone_repeat.schedule).unwrap();
     r["series"] = json!([{
@@ -127,8 +143,13 @@ fn recovering_active_workspace_pointers_and_commit_validation_hold() {
 
     // user_version > 2 propagates newer-version error out of open_directory without entering recovery.
     let newer = Scratch::from_sql("newer-ver", "");
-    newer.db().execute_batch("PRAGMA user_version = 3;").unwrap();
-    let err = Store::open_directory(newer.0.clone()).err().expect("user_version 3 should fail");
+    newer
+        .db()
+        .execute_batch("PRAGMA user_version = 3;")
+        .unwrap();
+    let err = Store::open_directory(newer.0.clone())
+        .err()
+        .expect("user_version 3 should fail");
     assert!(err.to_string().to_lowercase().contains("newer"));
 }
 
@@ -137,16 +158,24 @@ fn sound_validation_reconcile_ticks_and_receipt_pruning() {
     let dir = Scratch::from_sql("sound-wav", "");
     let mut store = dir.open();
     assert!(store.sound(999).is_err());
-    assert!(store.import_sound("bad".into(), b"not riff".to_vec()).is_err());
-    assert!(store.import_sound("corrupt".into(), b"RIFF\x24\x00\x00\x00WAVEfmt ".to_vec()).is_err());
-    assert!(store.import_sound("huge".into(), vec![0; 5 * 1024 * 1024 + 1]).is_err());
+    assert!(store
+        .import_sound("bad".into(), b"not riff".to_vec())
+        .is_err());
+    assert!(store
+        .import_sound("corrupt".into(), b"RIFF\x24\x00\x00\x00WAVEfmt ".to_vec())
+        .is_err());
+    assert!(store
+        .import_sound("huge".into(), vec![0; 5 * 1024 * 1024 + 1])
+        .is_err());
     assert!(store.import_sound("zero".into(), wav_with(0)).is_err());
     assert!(store.import_sound("long".into(), wav_with(80_001)).is_err());
     assert!(store.import_sound("   ".into(), wav_with(800)).is_err());
     assert!(store.import_sound("x".repeat(81), wav_with(800)).is_err());
 
     // Valid import, rename (valid/blank/missing), delete scrubbing prefs/blocks, Archive round-trip, release_files.
-    let id_str = store.import_sound("  Chime  ".into(), wav_with(800)).unwrap();
+    let id_str = store
+        .import_sound("  Chime  ".into(), wav_with(800))
+        .unwrap();
     assert_eq!(store.list_sounds().unwrap()[0].name, "Chime");
     assert!(store.rename_sound(1, "   ".into()).is_err());
     assert!(store.rename_sound(99, "Ghost".into()).is_err());
@@ -156,10 +185,19 @@ fn sound_validation_reconcile_ticks_and_receipt_pruning() {
     sws.preferences = json!({"reminderDefaults":{"start":{"mode":"sound","sound":id_str}}});
     store.commit_edit(sws, Local::now()).unwrap();
     let snap_bytes = serde_json::to_vec(&Archive::snapshot(&store).unwrap()).unwrap();
-    assert_eq!(Archive::read(snap_bytes.as_slice()).unwrap().preview(std::path::Path::new("snap.dawkly")).sounds, 1);
+    assert_eq!(
+        Archive::read(snap_bytes.as_slice())
+            .unwrap()
+            .preview(std::path::Path::new("snap.dawkly"))
+            .sounds,
+        1
+    );
     let scrubbed = store.delete_sound(1).unwrap();
     assert!(store.list_sounds().unwrap().is_empty());
-    assert_eq!(scrubbed.preferences["reminderDefaults"]["start"]["sound"], WINDOWS_DEFAULT);
+    assert_eq!(
+        scrubbed.preferences["reminderDefaults"]["start"]["sound"],
+        WINDOWS_DEFAULT
+    );
 
     // 30-day receipt pruning.
     store.claim(&["old".into()], 100).unwrap();
@@ -184,7 +222,13 @@ fn sound_validation_reconcile_ticks_and_receipt_pruning() {
     }))
     .unwrap();
     store
-        .commit_edit(ws, Local.with_ymd_and_hms(1970, 1, 1, 0, 0, 0).single().unwrap())
+        .commit_edit(
+            ws,
+            Local
+                .with_ymd_and_hms(1970, 1, 1, 0, 0, 0)
+                .single()
+                .unwrap(),
+        )
         .unwrap();
     store.reconcile_history(10 * 1440 + 120).unwrap();
     assert_eq!(store.workspace.schedule.blocks.len(), 1);
@@ -238,12 +282,18 @@ fn automatic_backup_guards_retention_and_validation_bounds() {
         ("reminderVolume", json!(101)),
         ("advanceMinutes", json!(0)),
         ("hiddenBlockActions", json!(["bogus"])),
-        ("reminderDefaults", json!({"start":{"mode":"bogus","sound":WINDOWS_DEFAULT}})),
+        (
+            "reminderDefaults",
+            json!({"start":{"mode":"bogus","sound":WINDOWS_DEFAULT}}),
+        ),
         ("unknownKey", json!(true)),
     ] {
         let mut ws = store3.workspace.clone();
         ws.preferences = json!({k: v});
-        assert!(store3.commit_edit(ws.clone(), now).is_err(), "commit_edit {k}");
+        assert!(
+            store3.commit_edit(ws.clone(), now).is_err(),
+            "commit_edit {k}"
+        );
         let raw_arch = json!({
             "format": "dawkly-backup",
             "version": 1,
@@ -252,6 +302,9 @@ fn automatic_backup_guards_retention_and_validation_bounds() {
             "sounds": []
         })
         .to_string();
-        assert!(Archive::read(raw_arch.as_bytes()).is_err(), "Archive::read {k}");
+        assert!(
+            Archive::read(raw_arch.as_bytes()).is_err(),
+            "Archive::read {k}"
+        );
     }
 }

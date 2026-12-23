@@ -35,9 +35,12 @@
       "code_owners": [
         "crates/dawkly-frame/src/lib.rs",
         "crates/dawkly-frame/src/caption.rs",
+        "crates/dawkly-frame/src/caption/paint.rs",
         "crates/dawkly-frame/src/caption/accessibility.rs",
         "src/main.rs",
+        "src/lib.rs",
         "src/update.rs",
+        "src/update/lifecycle.rs",
         "src/view.rs"
       ],
       "existing_tests": [
@@ -80,7 +83,8 @@
       "code_owners": [
         "crates/dawkly-frame/src/placement.rs",
         "src/platform/host.rs",
-        "src/update.rs"
+        "src/update.rs",
+        "src/update/lifecycle.rs"
       ],
       "existing_tests": [
         "dawkly-frame::placement::rejects_caption_sized_bounds_but_accepts_negative_monitor_coordinates",
@@ -126,7 +130,10 @@
       },
       "phase": 4,
       "code_owners": [
+        "src/lib.rs",
         "src/update.rs",
+        "src/update/lifecycle.rs",
+        "src/update/persistence.rs",
         "src/platform.rs",
         "src/platform/host.rs",
         "crates/dawkly-frame/src/lib.rs",
@@ -180,6 +187,9 @@
         "src/platform.rs",
         "src/tray_menu.rs",
         "src/update.rs",
+        "src/update/lifecycle.rs",
+        "src/update/runtime.rs",
+        "src/update/persistence.rs",
         "src/style.rs"
       ],
       "existing_tests": [
@@ -230,7 +240,9 @@
         "src/platform/host.rs",
         "crates/dawkly-core/src/view_state.rs",
         "src/main.rs",
-        "src/update.rs"
+        "src/lib.rs",
+        "src/update.rs",
+        "src/update/lifecycle.rs"
       ],
       "existing_tests": [
         "dawkly::session::tests::exclusive_workspace_and_restart",
@@ -274,8 +286,12 @@
         "src/platform/host.rs",
         "src/platform/startup.rs",
         "src/editor/settings.rs",
+        "src/editor/settings/system.rs",
         "src/update.rs",
-        "src/main.rs"
+        "src/update/lifecycle.rs",
+        "src/update/runtime.rs",
+        "src/main.rs",
+        "src/lib.rs"
       ],
       "existing_tests": [
         "dawkly::platform::startup::startup_approval_detects_windows_enabled_and_disabled_states",
@@ -320,7 +336,8 @@
         "src/files.rs",
         "src/platform/links.rs",
         "src/platform/links/file.rs",
-        "src/update.rs"
+        "src/update.rs",
+        "src/update/persistence.rs"
       ],
       "existing_tests": [
         "dawkly::platform::links::web_links_reject_credentials_and_invalid_schemes",
@@ -367,6 +384,8 @@
         "src/platform/notification.rs",
         "src/runtime.rs",
         "src/update.rs",
+        "src/update/runtime.rs",
+        "src/update/lifecycle.rs",
         "packaging/windows/installer.nsi"
       ],
       "existing_tests": [
@@ -449,8 +468,10 @@
       "phase": 4,
       "code_owners": [
         "src/update.rs",
+        "src/update/lifecycle.rs",
         "src/timetable.rs",
         "src/timetable/tests.rs",
+        "src/timetable/tests/benchmark.rs",
         "tests/acceptance/observe.ps1",
         "tests/acceptance/reopen.ps1",
         "tests/acceptance/startup.ps1",

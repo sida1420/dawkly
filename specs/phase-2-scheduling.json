@@ -131,6 +131,8 @@
         "crates/dawkly-core/src/workspace/recurrence.rs",
         "crates/dawkly-core/src/workspace/recurrence/edit.rs",
         "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/workspace/validate.rs",
+        "crates/dawkly-core/src/workspace/store.rs",
         "crates/dawkly-core/src/range.rs",
         "src/editor/planning.rs"
       ],
@@ -181,6 +183,8 @@
       "phase": 2,
       "code_owners": [
         "crates/dawkly-core/src/workspace/recurrence/analyze.rs",
+        "crates/dawkly-core/src/workspace/recurrence/analyze/patterns.rs",
+        "crates/dawkly-core/src/workspace/recurrence/analyze/breaks.rs",
         "src/editor/planning.rs"
       ],
       "existing_tests": [
@@ -233,7 +237,11 @@
       "phase": 2,
       "code_owners": [
         "crates/dawkly-core/src/scheduler.rs",
+        "crates/dawkly-core/src/scheduler/alerts.rs",
         "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/workspace/schema.rs",
+        "crates/dawkly-core/src/workspace/validate.rs",
+        "crates/dawkly-core/src/workspace/store.rs",
         "crates/dawkly-core/src/workspace/backup.rs"
       ],
       "existing_tests": [
@@ -286,6 +294,9 @@
       "code_owners": [
         "src/runtime.rs",
         "src/update.rs",
+        "src/update/runtime.rs",
+        "src/update/persistence.rs",
+        "src/update/lifecycle.rs",
         "src/tray_menu.rs",
         "src/session.rs"
       ],
@@ -333,7 +344,9 @@
         "src/platform/notification.rs",
         "crates/dawkly-audio/src/lib.rs",
         "src/runtime.rs",
-        "crates/dawkly-core/src/workspace.rs"
+        "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/workspace/sounds.rs",
+        "crates/dawkly-core/src/workspace/validate.rs"
       ],
       "existing_tests": [
         "dawkly::platform::notification::reminder_text_stays_literal_and_respects_sound_choice",
@@ -376,8 +389,11 @@
       "phase": 2,
       "code_owners": [
         "crates/dawkly-core/src/scheduler.rs",
+        "crates/dawkly-core/src/scheduler/planning.rs",
         "src/runtime.rs",
         "src/update.rs",
+        "src/update/runtime.rs",
+        "src/update/timetable.rs",
         "src/view.rs",
         "src/editor/planning.rs"
       ],

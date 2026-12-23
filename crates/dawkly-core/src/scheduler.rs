@@ -153,7 +153,8 @@ pub fn reconcile(store: &mut Store, now: DateTime<Local>, muted: bool) -> Reconc
         }
     };
 
-    let planning = planning::prepare_planning(store, now, &config, muted).map_err(|e| e.to_string());
+    let planning =
+        planning::prepare_planning(store, now, &config, muted).map_err(|e| e.to_string());
     if config.notifications && !muted {
         deliveries = alerts::deliver(due, claimed, timestamp, config.reminder_volume);
     }

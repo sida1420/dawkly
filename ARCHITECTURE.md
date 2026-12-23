@@ -1,17 +1,17 @@
 # Dawkly architecture
 
-Dawkly runs as a Rust desktop application on Windows. A [background process](src/main.rs) owns the application session and can outlive its windows. [Session](src/session.rs) opens the local SQLite workspace under `%LOCALAPPDATA%\Dawkly` by default. Demo sessions use temporary storage and skip the reminder loop.
+Dawkly runs as a Rust desktop application on Windows. A [background process](src/lib.rs) (launched via [main](src/main.rs)) owns the application session and can outlive its windows. [Session](src/session.rs) opens the local SQLite workspace under `%LOCALAPPDATA%\Dawkly` by default. Demo sessions use temporary storage and skip the reminder loop.
 
 ## Code map
 
 | To change | Start here | Owns | Verify with |
 | --- | --- | --- | --- |
-| Input and editing | [Update](src/update.rs), [actions](src/actions.rs), [editors](src/editor/) | Message routing, selection, drafts and commands | [Workflow tests](src/workflows.rs) |
-| Timetable | [Grid](src/timetable.rs), [layout](src/timetable/layout.rs), [overlap](src/timetable/overlap.rs) | Time coordinates, card placement, hit testing and previews | [Grid tests](src/timetable/tests.rs) and a dense sample week |
-| Schedule and storage | [Workspace](crates/dawkly-core/src/workspace.rs), [recurrence](crates/dawkly-core/src/workspace/recurrence.rs), [backup](crates/dawkly-core/src/workspace/backup.rs) | Persistent data, repeat rules and restore validation | [Backup tests](crates/dawkly-core/src/workspace/backup/tests.rs) and [fixed fixtures](tests/fixtures/schedule/) |
+| Input and editing | [App](src/lib.rs), [update](src/update.rs) ([handlers](src/update/)), [actions](src/actions.rs), [keys](src/keys.rs) ([navigation](src/keys/navigation.rs)), [editors](src/editor.rs) ([panels & settings](src/editor/)), [text menu](src/text_menu.rs) | Message routing, keyboard navigation, selection, drafts, panels, settings and commands | [Workflow tests](src/workflows.rs) ([suite](src/workflows/)) |
+| Timetable | [Grid](src/timetable.rs), [gesture](src/timetable/gesture.rs), [layout](src/timetable/layout.rs), [paint](src/timetable/paint.rs) ([layers](src/timetable/paint/)), [corner](src/timetable/corner.rs) ([overlays](src/timetable/corner/)), [overlap](src/timetable/overlap.rs) | Time coordinates, drag/resize gestures, card placement, hit testing, notes, painting and previews | [Grid tests](src/timetable/tests.rs) ([cases](src/timetable/tests/)) and a dense sample week |
+| Schedule and storage | [Workspace](crates/dawkly-core/src/workspace.rs) ([storage modules](crates/dawkly-core/src/workspace/)), [recurrence](crates/dawkly-core/src/workspace/recurrence.rs) ([analyze](crates/dawkly-core/src/workspace/recurrence/analyze.rs)), [backup](crates/dawkly-core/src/workspace/backup.rs) | Persistent SQLite data, validation, custom sounds, repeat rules and restore validation | [Backup tests](crates/dawkly-core/src/workspace/backup/tests.rs), [core tests](crates/dawkly-core/tests/) and [fixed fixtures](tests/fixtures/schedule/) |
 | Undo and redo | [Session](src/session.rs), [history](crates/dawkly-core/src/history.rs) | Write ordering, history entries and undo scope | History tests and library undo workflows |
-| Reminders | [Scheduler](crates/dawkly-core/src/scheduler.rs), [runtime](src/runtime.rs), [audio](crates/dawkly-audio/) | Due events, wakeups and delivery | Scheduler tests and installed tray-only delivery |
-| Window and tray | [Windows integration](src/platform/), [tray menu](src/tray_menu.rs), [frame](crates/dawkly-frame/) | Startup, single instance, tray actions and accessible window controls | Caption, startup and reopen scripts |
+| Reminders | [Scheduler](crates/dawkly-core/src/scheduler.rs) ([alerts & planning](crates/dawkly-core/src/scheduler/)), [runtime](src/runtime.rs), [audio](crates/dawkly-audio/) | Due events, weekly planning prompts, wakeups and delivery | Scheduler tests and installed tray-only delivery |
+| Window and tray | [View](src/view.rs), [Windows integration](src/platform/), [tray menu](src/tray_menu.rs), [frame](crates/dawkly-frame/src/lib.rs) & [caption](crates/dawkly-frame/src/caption.rs) ([paint](crates/dawkly-frame/src/caption/paint.rs)) | Window shell, startup, single instance, tray actions and accessible window controls | Caption, startup and reopen scripts |
 | Distribution | [Assets](assets/), [build script](build.rs), [Windows packaging](packaging/windows/) | Bundled resources and per-user installer | Install, upgrade and uninstall on Windows |
 
 See [build and test commands](README.md#checks) and [Windows acceptance checks](tests/acceptance/README.md) for the procedures.

@@ -23,7 +23,10 @@ fn compact_links_wrap_placeholders_match_hits_and_underline_titles() {
     let mut file_hit = None;
     for y in (card.y as usize + 20)..(card.y as usize + 120) {
         for x in (card.x as usize + 5)..(card.x as usize + card.width as usize - 5) {
-            if let Some(hit) = grid.paint_cache.link_hit_at(0, Point::new(x as f32, y as f32)) {
+            if let Some(hit) = grid
+                .paint_cache
+                .link_hit_at(0, Point::new(x as f32, y as f32))
+            {
                 if hit.raw == "http://127.0.0.1:8080" {
                     web_hit = Some(hit);
                 } else if hit.raw == r"C:\Docs\report.pdf" {
@@ -47,7 +50,9 @@ fn compact_links_wrap_placeholders_match_hits_and_underline_titles() {
             mouse::Cursor::Available(hover_pt),
         )
         .and_then(|a| a.into_inner().0);
-    assert!(matches!(hover_msg, Some(Message::LinkHover(Some(h))) if h.raw == "http://127.0.0.1:8080"));
+    assert!(
+        matches!(hover_msg, Some(Message::LinkHover(Some(h))) if h.raw == "http://127.0.0.1:8080")
+    );
     grid.hovered_link = Some(web_hit.clone());
     // WheelScrolled when viewport is clamped clears hovered_link cleanly.
     let wheel_msg = grid
@@ -62,15 +67,34 @@ fn compact_links_wrap_placeholders_match_hits_and_underline_titles() {
         .and_then(|a| a.into_inner().0);
     assert!(matches!(wheel_msg, Some(Message::LinkHover(None))));
     assert_eq!(file_hit.raw, r"C:\Docs\report.pdf");
-    assert!(crate::editor::linked_text(raw_desc, None, Color::WHITE, 14, iced::widget::text::LineHeight::default(), false).is_some());
-    assert!(crate::editor::linked_text(raw_desc, None, Color::WHITE, 14, iced::widget::text::LineHeight::default(), true).is_some());
+    assert!(crate::editor::linked_text(
+        raw_desc,
+        None,
+        Color::WHITE,
+        14,
+        iced::widget::text::LineHeight::default(),
+        false
+    )
+    .is_some());
+    assert!(crate::editor::linked_text(
+        raw_desc,
+        None,
+        Color::WHITE,
+        14,
+        iced::widget::text::LineHeight::default(),
+        true
+    )
+    .is_some());
 
     let img = renderer.screenshot(Size::new(755, 720), 1., Color::BLACK);
     let underline_y = (card.y + 4. + 14.).round() as usize;
     let bright = (card.x as usize + 7..card.x as usize + 35)
         .filter(|x| img[(underline_y * 755 + x) * 4] > 180)
         .count();
-    assert!(bright >= 15, "expected title underline pixels, got {bright}");
+    assert!(
+        bright >= 15,
+        "expected title underline pixels, got {bright}"
+    );
 }
 
 #[test]
@@ -124,12 +148,16 @@ fn expanded_hover_note_link_click_dispatches_message_link() {
             &mut messages,
         );
         assert!(
-            messages.iter().any(|m| matches!(m, Message::Link(u) if u.as_str() == "https://example.org/note")),
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Link(u) if u.as_str() == "https://example.org/note")),
             "expected Message::Link from expanded hover note, count={}",
             messages.len()
         );
         assert!(
-            !messages.iter().any(|m| matches!(m, Message::CornerEdit(..))),
+            !messages
+                .iter()
+                .any(|m| matches!(m, Message::CornerEdit(..))),
             "link click must not also emit CornerEdit, count={}",
             messages.len()
         );

@@ -269,11 +269,17 @@ fn explicit_ipv4_web_urls_are_allowed_while_bare_ipv4_stays_rejected() {
         assert!(validate_web_url(&url).is_ok(), "{url}");
     }
     assert_eq!(
-        links("127.0.0.1:8080 192.168.0.1/path http://me:pw@127.0.0.1:8080 http://999.999.999.999/")
-            .count(),
+        links(
+            "127.0.0.1:8080 192.168.0.1/path http://me:pw@127.0.0.1:8080 http://999.999.999.999/"
+        )
+        .count(),
         0
     );
     assert!(validate_web_url(&Url::parse("http://me:pw@127.0.0.1:8080").unwrap()).is_err());
     assert!(open(0, &Url::parse("ftp://example.org/").unwrap()).is_err());
-    assert!(open(0, &Url::parse("file:///C:/nonexistent-dawkly-test-path-99999.txt").unwrap()).is_err());
+    assert!(open(
+        0,
+        &Url::parse("file:///C:/nonexistent-dawkly-test-path-99999.txt").unwrap()
+    )
+    .is_err());
 }

@@ -29,7 +29,9 @@ fn dark_and_light_text_menu_colors_and_commands_work() {
     assert_ne!(colorref(dark.text), colorref(light.text));
 
     let entries = menu_entries(true, false);
-    assert!(entries[0].enabled && !entries[2].enabled && entries[4].separator && entries[5].enabled);
+    assert!(
+        entries[0].enabled && !entries[2].enabled && entries[4].separator && entries[5].enabled
+    );
     assert_ne!(item_flags(&entries[4]) & MF_SEPARATOR, 0);
     assert_eq!(item_flags(&entries[0]) & MF_SEPARATOR, 0);
 
@@ -78,5 +80,8 @@ fn dark_and_light_text_menu_colors_and_commands_work() {
         &mut msgs,
     );
     assert_eq!(clip.standard, "hello");
-    assert_eq!(clip.writes, vec![(clipboard::Kind::Standard, "hello".into())]);
+    assert_eq!(
+        clip.writes,
+        vec![(clipboard::Kind::Standard, "hello".into())]
+    );
 }

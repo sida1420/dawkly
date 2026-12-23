@@ -9,8 +9,18 @@ fn frame_tray_idle_timers_midnight_mute_planning_and_version_align() {
             Win32::{Foundation::*, UI::WindowsAndMessaging::*},
         };
         let hwnd = CreateWindowExW(
-            0, w!("STATIC"), std::ptr::null_mut(), WS_OVERLAPPEDWINDOW,
-            100, 100, 800, 600, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(),
+            0,
+            w!("STATIC"),
+            std::ptr::null_mut(),
+            WS_OVERLAPPEDWINDOW,
+            100,
+            100,
+            800,
+            600,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
         );
         assert!(!hwnd.is_null());
         assert!(dawkly_frame::attach(hwnd, (252, 108)));
@@ -20,17 +30,47 @@ fn frame_tray_idle_timers_midnight_mute_planning_and_version_align() {
         let mut wr = RECT::default();
         GetWindowRect(hwnd, &mut wr);
         let lp = |x: i32, y: i32| ((y as isize) << 16) | ((x as u16) as isize);
-        assert_eq!(SendMessageW(hwnd, WM_NCHITTEST, 0, lp(wr.left + 200, wr.top + 1)) as u32, HTTOP);
-        assert_eq!(SendMessageW(hwnd, WM_NCHITTEST, 0, lp(wr.left + 2, wr.top + 1)) as u32, HTTOPLEFT);
-        assert_eq!(SendMessageW(hwnd, WM_NCHITTEST, 0, lp(wr.right - 2, wr.top + 1)) as u32, HTTOPRIGHT);
+        assert_eq!(
+            SendMessageW(hwnd, WM_NCHITTEST, 0, lp(wr.left + 200, wr.top + 1)) as u32,
+            HTTOP
+        );
+        assert_eq!(
+            SendMessageW(hwnd, WM_NCHITTEST, 0, lp(wr.left + 2, wr.top + 1)) as u32,
+            HTTOPLEFT
+        );
+        assert_eq!(
+            SendMessageW(hwnd, WM_NCHITTEST, 0, lp(wr.right - 2, wr.top + 1)) as u32,
+            HTTOPRIGHT
+        );
         let mut mmi = MINMAXINFO::default();
-        SendMessageW(hwnd, WM_GETMINMAXINFO, 0, (&mut mmi as *mut MINMAXINFO) as LPARAM);
-        assert!(mmi.ptMinTrackSize.x >= dawkly_frame::MIN_WIDTH && mmi.ptMinTrackSize.y >= dawkly_frame::MIN_HEIGHT);
-        let mut rc = RECT { left: 0, top: 0, right: 800, bottom: 600 };
+        SendMessageW(
+            hwnd,
+            WM_GETMINMAXINFO,
+            0,
+            (&mut mmi as *mut MINMAXINFO) as LPARAM,
+        );
+        assert!(
+            mmi.ptMinTrackSize.x >= dawkly_frame::MIN_WIDTH
+                && mmi.ptMinTrackSize.y >= dawkly_frame::MIN_HEIGHT
+        );
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: 800,
+            bottom: 600,
+        };
         SendMessageW(hwnd, WM_NCCALCSIZE, 0, (&mut rc as *mut RECT) as LPARAM);
         assert!(rc.left > 0 && rc.right < 800 && rc.bottom < 600);
-        let mut tbi = TITLEBARINFOEX { cbSize: std::mem::size_of::<TITLEBARINFOEX>() as u32, ..Default::default() };
-        SendMessageW(hwnd, WM_GETTITLEBARINFOEX, 0, (&mut tbi as *mut TITLEBARINFOEX) as LPARAM);
+        let mut tbi = TITLEBARINFOEX {
+            cbSize: std::mem::size_of::<TITLEBARINFOEX>() as u32,
+            ..Default::default()
+        };
+        SendMessageW(
+            hwnd,
+            WM_GETTITLEBARINFOEX,
+            0,
+            (&mut tbi as *mut TITLEBARINFOEX) as LPARAM,
+        );
         let (norm, max) = dawkly_frame::placement::capture(hwnd).unwrap();
         assert!(!max && dawkly_frame::placement::restore(hwnd, norm, SW_HIDE).unwrap());
         assert_ne!(DestroyWindow(hwnd), 0);
@@ -87,7 +127,12 @@ fn frame_tray_idle_timers_midnight_mute_planning_and_version_align() {
             minute: 480.0,
             active_range: 1.0,
         };
-        a.session.store.lock().unwrap().sync_view(Some(&view), None).unwrap();
+        a.session
+            .store
+            .lock()
+            .unwrap()
+            .sync_view(Some(&view), None)
+            .unwrap();
         assert_eq!(a.session.load_view(), Some((2.0, 480)));
     });
 
@@ -103,5 +148,7 @@ fn frame_tray_idle_timers_midnight_mute_planning_and_version_align() {
     let nsi = std::fs::read_to_string(root.join("packaging/windows/installer.nsi")).unwrap();
     assert!(toml.contains("version = \"0.0.1\""));
     assert!(rc.contains("FILEVERSION 0,0,1,0") && rc.contains("PRODUCTVERSION 0,0,1,0"));
-    assert!(nsi.contains("!define VERSION \"0.0.1\"") && nsi.contains("!define VI_VERSION \"0.0.1.0\""));
+    assert!(
+        nsi.contains("!define VERSION \"0.0.1\"") && nsi.contains("!define VI_VERSION \"0.0.1.0\"")
+    );
 }

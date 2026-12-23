@@ -115,7 +115,10 @@ pub fn system_theme_events() -> impl iced::futures::Stream<Item = crate::Message
                 let light = apps_use_light_theme();
                 if light != current {
                     current = light;
-                    if tx.unbounded_send(crate::Message::SystemTheme(light)).is_err() {
+                    if tx
+                        .unbounded_send(crate::Message::SystemTheme(light))
+                        .is_err()
+                    {
                         break;
                     }
                 }

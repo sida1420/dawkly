@@ -32,7 +32,10 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
     ]);
     let empty = s.suggestions("", &Default::default());
     assert!(empty.default.is_none());
-    assert!(empty.options.iter().all(|c| !matches!(c, Choice::OneOff(_) | Choice::Create(_))));
+    assert!(empty
+        .options
+        .iter()
+        .all(|c| !matches!(c, Choice::OneOff(_) | Choice::Create(_))));
 
     let none = s.suggestions("zzzz", &Default::default());
     assert_eq!(none.default, Some(0));
@@ -43,7 +46,17 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
 
     let tiered = s.suggestions("study", &Default::default());
     let names: Vec<_> = tiered.options.iter().map(Choice::name).collect();
-    assert_eq!(names, ["Study", "Study Break", "Deep Study", "Midstudy", "study", "Stdy"]);
+    assert_eq!(
+        names,
+        [
+            "Study",
+            "Study Break",
+            "Deep Study",
+            "Midstudy",
+            "study",
+            "Stdy"
+        ]
+    );
     assert!(matches!(tiered.options[4], Choice::OneOff(_)));
     let exact_arch = s.suggestions("old study", &Default::default());
     assert!(matches!(exact_arch.options.first(), Some(Choice::Restore(a)) if a.id == "a6"));
@@ -78,8 +91,14 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
     rs.remove_saved_activity("x", now);
     assert!(rs.activity("x").is_none());
     assert!(rs.repeats_in(11 * DAY, 15 * DAY).is_empty());
-    assert!(rs.repeats_in(10 * DAY, 11 * DAY).iter().all(|b| b.standalone()));
-    assert!(rs.blocks.iter().all(|b| b.standalone() && b.profile.title.as_deref() == Some("Read")));
+    assert!(rs
+        .repeats_in(10 * DAY, 11 * DAY)
+        .iter()
+        .all(|b| b.standalone()));
+    assert!(rs
+        .blocks
+        .iter()
+        .all(|b| b.standalone() && b.profile.title.as_deref() == Some("Read")));
 
     // 4. History::scrub_sound rewrites undo and redo snapshots.
     let mut w = Workspace {
@@ -95,36 +114,79 @@ fn activity_suggestions_durations_scrub_sound_and_analyze_windows() {
             ..Default::default()
         });
         s.put(b);
-        Workspace { schedule: s, preferences: json!({}) }
+        Workspace {
+            schedule: s,
+            preferences: json!({}),
+        }
     };
     h.accept(&mut w, Change::Edit, mk_ws("b1"), None);
     h.accept(&mut w, Change::Edit, mk_ws("b2"), None);
-    let undo_t = Workspace { schedule: h.target(Change::Undo).unwrap().clone(), preferences: json!({}) };
+    let undo_t = Workspace {
+        schedule: h.target(Change::Undo).unwrap().clone(),
+        preferences: json!({}),
+    };
     h.accept(&mut w, Change::Undo, undo_t, None);
     h.scrub_sound("custom:7");
-    assert_eq!(h.target(Change::Redo).unwrap().blocks[0].profile.alerts.as_ref().unwrap().sound, "default");
+    assert_eq!(
+        h.target(Change::Redo).unwrap().blocks[0]
+            .profile
+            .alerts
+            .as_ref()
+            .unwrap()
+            .sound,
+        "default"
+    );
     h.accept(&mut w, Change::Edit, mk_ws("b3"), None);
     h.scrub_sound("custom:7");
-    assert_eq!(h.target(Change::Undo).unwrap().blocks[0].profile.alerts.as_ref().unwrap().sound, "default");
+    assert_eq!(
+        h.target(Change::Undo).unwrap().blocks[0]
+            .profile
+            .alerts
+            .as_ref()
+            .unwrap()
+            .sound,
+        "default"
+    );
 
     // 5. analyze_week rejects standalone patterns and enforces 21-day lookback & week+7 lookahead.
     let mut sa = Schedule::default();
     for d in [1, 2, 3] {
-        sa.put(Block::titled(format!("s{d}"), "Solo".into(), "#347660".into(), d * DAY + 540, d * DAY + 600));
+        sa.put(Block::titled(
+            format!("s{d}"),
+            "Solo".into(),
+            "#347660".into(),
+            d * DAY + 540,
+            d * DAY + 600,
+        ));
     }
     assert!(sa.analyze_week(3 * DAY + 700, 1, 0).is_empty());
 
     let mut win = Schedule::default();
     win.activities.push(a.clone());
-    win.put(Block::for_activity("old".into(), &a, 0 * DAY + 540, 0 * DAY + 600));
-    win.put(Block::for_activity("cur".into(), &a, 22 * DAY + 540, 22 * DAY + 600));
+    win.put(Block::for_activity("old".into(), &a, 540, 600));
+    win.put(Block::for_activity(
+        "cur".into(),
+        &a,
+        22 * DAY + 540,
+        22 * DAY + 600,
+    ));
     // old is >21d before now=22*DAY -> outside 21d window.
     assert!(win.analyze_week(22 * DAY + 700, 1, 21 * DAY).is_empty());
     // Both inside [now - 21d, week + 7d) when gap is 7d.
     let mut win2 = Schedule::default();
     win2.activities.push(a);
-    win2.put(Block::for_activity("p1".into(), &win2.activities[0], 10 * DAY + 540, 10 * DAY + 600));
-    win2.put(Block::for_activity("p2".into(), &win2.activities[0], 17 * DAY + 540, 17 * DAY + 600));
+    win2.put(Block::for_activity(
+        "p1".into(),
+        &win2.activities[0],
+        10 * DAY + 540,
+        10 * DAY + 600,
+    ));
+    win2.put(Block::for_activity(
+        "p2".into(),
+        &win2.activities[0],
+        17 * DAY + 540,
+        17 * DAY + 600,
+    ));
     assert_eq!(win2.analyze_week(10 * DAY + 700, 1, 14 * DAY).len(), 1);
     assert!(win2.analyze_week(10 * DAY + 700, 1, 0).is_empty());
 }

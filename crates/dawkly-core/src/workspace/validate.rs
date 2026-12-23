@@ -59,10 +59,15 @@ pub(super) fn validate_preferences(
             "activeRange" => value
                 .as_f64()
                 .is_some_and(|value| [1.0, 1.25, 1.5, 1.75, 2.0].contains(&value)),
-            "blockTimes" | "blockIcons" | "blockNotes" | "blockReactions" | "dimPastBlocks"
-            | "notifications" | "wiggle" | "deduplicatePlannedTime" | "compactLinks" => {
-                value.is_boolean()
-            }
+            "blockTimes"
+            | "blockIcons"
+            | "blockNotes"
+            | "blockReactions"
+            | "dimPastBlocks"
+            | "notifications"
+            | "wiggle"
+            | "deduplicatePlannedTime"
+            | "compactLinks" => value.is_boolean(),
             "descriptionDisplay" => contains(&["none", "block", "menu"], value),
             "planningTime" => value
                 .as_str()
