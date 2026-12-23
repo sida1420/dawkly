@@ -1,16 +1,18 @@
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
+mod alerts;
+mod planning;
 
-use crate::calendar::DAY;
+use std::time::Duration;
+
 use crate::{
     workspace::{AlertMode, Store, Workspace},
     WINDOWS_DEFAULT,
 };
-use chrono::{DateTime, Datelike, Days, Local, NaiveDateTime, NaiveTime, Offset, TimeZone, Utc};
-use serde::{Deserialize, Serialize};
-const GRACE: i64 = 120;
+use chrono::{DateTime, Local, NaiveDateTime, Offset, TimeZone};
+use serde::Deserialize;
+
+pub use alerts::{newly_past, Delivery};
+pub use planning::{finish_plan, Prompt};
+
 const RECHECK: u64 = 30;
 
 #[derive(Deserialize)]
@@ -86,44 +88,12 @@ fn settings(workspace: &Workspace) -> Settings {
     serde_json::from_value(workspace.preferences.clone()).unwrap_or_default()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
-    Start,
-    End,
-    Before,
-}
-
-impl Kind {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Start => "Starting",
-            Self::End => "Finished",
-            Self::Before => "Coming up",
-        }
-    }
-}
-
-struct Occurrence {
-    key: String,
-    deadline: i64,
-    useful_until: i64,
-    kind: Kind,
-    popup: bool,
-    sound: Option<String>,
-    name: String,
-}
-
 pub fn local_day(now: DateTime<Local>) -> i64 {
     now.naive_local().and_utc().timestamp().div_euclid(86400)
 }
 
 pub fn local_minute(now: DateTime<Local>) -> i64 {
     now.naive_local().and_utc().timestamp().div_euclid(60)
-}
-
-// Calendar minutes intentionally store the local wall clock as a naive date/time.
-fn nominal(minute: i64) -> Option<NaiveDateTime> {
-    DateTime::<Utc>::from_timestamp(minute.checked_mul(60)?, 0).map(|instant| instant.naive_utc())
 }
 
 pub fn resolve_wall<T: TimeZone>(zone: &T, wall: NaiveDateTime) -> Option<i64> {
@@ -146,199 +116,6 @@ pub fn resolve_wall<T: TimeZone>(zone: &T, wall: NaiveDateTime) -> Option<i64> {
     at(wall + chrono::TimeDelta::seconds(i64::from(gap))).map(|instant| instant.timestamp())
 }
 
-fn occurrences(
-    workspace: &Workspace,
-    clock: DateTime<Local>,
-    settings: &Settings,
-) -> Vec<Occurrence> {
-    let minutes = local_minute(clock);
-    let names: HashMap<_, _> = workspace
-        .schedule
-        .activities
-        .iter()
-        .map(|activity| (activity.id.as_str(), activity.name.as_str()))
-        .collect();
-    let mut result = Vec::new();
-    let lead = i64::from(settings.advance_minutes.clamp(1, 120));
-    let generated = workspace
-        .schedule
-        .repeats_in(minutes - 2 * DAY - 1, minutes + 2 * DAY + 1);
-    for block in workspace.schedule.blocks.iter().chain(&generated) {
-        if block.end < minutes - 2 * DAY || block.start > minutes + 2 * DAY {
-            continue;
-        }
-        let (Some(start), Some(end), Some(name)) = (
-            nominal(block.start).and_then(|time| resolve_wall(&Local, time)),
-            nominal(block.end).and_then(|time| resolve_wall(&Local, time)),
-            block
-                .profile
-                .title
-                .as_deref()
-                .or_else(|| names.get(block.activity_id.as_str()).copied()),
-        ) else {
-            continue;
-        };
-        if end <= start {
-            continue;
-        }
-        let alerts = block.alerts();
-        for (kind, deadline, useful_until, boundary, advance, mode, defaults) in [
-            (
-                Kind::Start,
-                start,
-                end,
-                block.start,
-                0,
-                alerts.map(|a| &a.start),
-                &settings.reminder_defaults.start,
-            ),
-            (
-                Kind::End,
-                end,
-                end + GRACE + 1,
-                block.end,
-                0,
-                alerts.map(|a| &a.end),
-                &settings.reminder_defaults.end,
-            ),
-            (
-                Kind::Before,
-                start - lead * 60,
-                start,
-                block.start,
-                lead,
-                alerts.map(|a| &a.before),
-                &settings.reminder_defaults.before,
-            ),
-        ] {
-            let mode = match mode {
-                None | Some(AlertMode::Default) => &defaults.mode,
-                Some(mode) => mode,
-            };
-            let sound = alerts
-                .map(|alert| alert.sound.as_str())
-                .filter(|sound| *sound != "default")
-                .unwrap_or(&defaults.sound);
-            let popup = matches!(mode, AlertMode::Popup | AlertMode::Both);
-            let sound = (matches!(mode, AlertMode::Sound | AlertMode::Both) && sound != "silent")
-                .then(|| sound.to_string());
-            if !popup && sound.is_none() {
-                continue;
-            }
-            result.push(Occurrence {
-                key: format!(
-                    "{}:{kind_id}:{boundary}:{advance}",
-                    block.id,
-                    kind_id = kind as u8
-                ),
-                deadline,
-                useful_until,
-                kind,
-                popup,
-                sound,
-                name: name.to_string(),
-            });
-        }
-    }
-    result
-}
-
-pub fn newly_past(before: &Workspace, after: &Workspace, clock: DateTime<Local>) -> Vec<String> {
-    let before = occurrences(before, clock, &settings(before));
-    let keys: HashSet<_> = before.iter().map(|event| event.key.as_str()).collect();
-    occurrences(after, clock, &settings(after))
-        .into_iter()
-        .filter(|event| event.deadline <= clock.timestamp() && !keys.contains(event.key.as_str()))
-        .map(|event| event.key)
-        .collect()
-}
-
-#[derive(Clone, Serialize)]
-pub struct Prompt {
-    pub target: i64,
-    pub can_snooze: bool,
-    pub open: bool,
-}
-
-#[derive(Default, Deserialize, Serialize)]
-struct PlanningState {
-    announced: bool,
-    handled: bool,
-    snooze_until: Option<i64>,
-}
-
-fn planning_occurrence(now: DateTime<Local>, settings: &Settings) -> Option<(i64, i64)> {
-    let today = now.date_naive();
-    let time = NaiveTime::parse_from_str(&settings.planning_time, "%H:%M").ok()?;
-    let weekday = i64::from(today.weekday().num_days_from_sunday());
-    let lag = (weekday - settings.planning_day.clamp(0, 6)).rem_euclid(7);
-    let mut trigger = today.checked_sub_days(Days::new(lag as u64))?;
-    if resolve_wall(&Local, trigger.and_time(time))? > now.timestamp() {
-        trigger = trigger.checked_sub_days(Days::new(7))?;
-    }
-    let trigger_day = trigger
-        .and_hms_opt(0, 0, 0)?
-        .and_utc()
-        .timestamp()
-        .div_euclid(86400);
-    let week_start = trigger_day - (trigger_day + 4 - settings.first_day.clamp(0, 6)).rem_euclid(7);
-    let target = week_start + 7;
-    (local_day(now) < target + 7).then_some((target, resolve_wall(&Local, trigger.and_time(time))?))
-}
-
-fn planning_key(target: i64) -> String {
-    format!("planning:{target}")
-}
-
-fn prepare_planning(
-    store: &Store,
-    now: DateTime<Local>,
-    settings: &Settings,
-    muted: bool,
-) -> Result<(Option<Prompt>, bool), Box<dyn std::error::Error>> {
-    if muted || settings.planning_action == PlanningAction::Off {
-        return Ok((None, false));
-    }
-    let Some((target, triggered_at)) = planning_occurrence(now, settings) else {
-        return Ok((None, false));
-    };
-    if store
-        .metadata::<i64>("workspace-created")?
-        .is_some_and(|created| triggered_at < created)
-    {
-        return Ok((None, false));
-    }
-    let key = planning_key(target);
-    let mut state = store.metadata::<PlanningState>(&key)?.unwrap_or_default();
-    if state.handled
-        || state
-            .snooze_until
-            .is_some_and(|time| time > now.timestamp())
-    {
-        return Ok((None, false));
-    }
-    let deliver = !state.announced;
-    if deliver {
-        state.announced = true;
-        store.set_metadata(&key, &state)?;
-    }
-    Ok((
-        Some(Prompt {
-            target,
-            can_snooze: state.snooze_until.is_none(),
-            open: deliver && settings.planning_action == PlanningAction::Open,
-        }),
-        deliver,
-    ))
-}
-
-pub struct Delivery {
-    pub popup: Option<String>,
-    pub toast_sound: bool,
-    pub sound: Option<String>,
-    pub volume: u8,
-    pub count: usize,
-}
 pub struct Reconciliation {
     pub wait: Duration,
     pub deliveries: Vec<Delivery>,
@@ -351,7 +128,7 @@ pub fn reconcile(store: &mut Store, now: DateTime<Local>, muted: bool) -> Reconc
     let mut receipt_error = None;
     let mut deliveries = Vec::new();
     let config = settings(&store.workspace);
-    let mut events = occurrences(&store.workspace, now, &config);
+    let mut events = alerts::occurrences(&store.workspace, now, &config);
     events.sort_by_key(|event| (event.deadline, event.kind));
     let wait = events
         .iter()
@@ -361,7 +138,7 @@ pub fn reconcile(store: &mut Store, now: DateTime<Local>, muted: bool) -> Reconc
         });
     let due: Vec<_> = events
         .into_iter()
-        .filter(|event| event.deadline <= timestamp && event.deadline >= timestamp - GRACE)
+        .filter(|event| event.deadline <= timestamp && event.deadline >= timestamp - alerts::GRACE)
         .collect();
     let keys: Vec<_> = due.iter().map(|event| event.key.clone()).collect();
     let claimed = if keys.is_empty() {
@@ -376,44 +153,9 @@ pub fn reconcile(store: &mut Store, now: DateTime<Local>, muted: bool) -> Reconc
         }
     };
 
-    let planning = prepare_planning(store, now, &config, muted).map_err(|e| e.to_string());
+    let planning = planning::prepare_planning(store, now, &config, muted).map_err(|e| e.to_string());
     if config.notifications && !muted {
-        let due: Vec<_> = due
-            .into_iter()
-            .zip(claimed)
-            .filter_map(|(event, fresh)| (fresh && timestamp < event.useful_until).then_some(event))
-            .collect();
-        for simultaneous in due.chunk_by(|a, b| a.deadline == b.deadline) {
-            let sound = simultaneous
-                .iter()
-                .filter_map(|event| event.sound.as_deref())
-                .find(|sound| *sound == WINDOWS_DEFAULT || config.reminder_volume > 0);
-            let mut titles = simultaneous
-                .iter()
-                .filter(|event| event.popup)
-                .map(|event| format!("{} · {}", event.kind.label(), event.name));
-            let body: Vec<_> = titles.by_ref().take(3).collect();
-            let toast_plays_sound = !body.is_empty() && sound == Some(WINDOWS_DEFAULT);
-            let popup = if !body.is_empty() {
-                let more = titles.count();
-                let body = if more == 0 {
-                    body.join("\n")
-                } else {
-                    format!("{}\n+{more} more", body.join("\n"))
-                };
-
-                Some(body)
-            } else {
-                None
-            };
-            deliveries.push(Delivery {
-                popup,
-                toast_sound: toast_plays_sound,
-                sound: sound.filter(|_| !toast_plays_sound).map(str::to_owned),
-                volume: config.reminder_volume,
-                count: simultaneous.len(),
-            });
-        }
+        deliveries = alerts::deliver(due, claimed, timestamp, config.reminder_volume);
     }
     Reconciliation {
         wait: Duration::from_secs(wait),
@@ -422,42 +164,13 @@ pub fn reconcile(store: &mut Store, now: DateTime<Local>, muted: bool) -> Reconc
         receipt_error,
     }
 }
-pub fn finish_plan(
-    store: &Store,
-    target: i64,
-    snooze: bool,
-    now: DateTime<Local>,
-) -> Result<(), String> {
-    if !planning_occurrence(now, &settings(&store.workspace))
-        .is_some_and(|occurrence| occurrence.0 == target)
-    {
-        return Err("This planning reminder is no longer current.".into());
-    }
-    let key = planning_key(target);
-    let mut state = store
-        .metadata::<PlanningState>(&key)
-        .map_err(|error| error.to_string())?
-        .filter(|state| state.announced && !state.handled)
-        .ok_or("Planning reminder is unavailable.")?;
-    if snooze {
-        if state.snooze_until.is_some() {
-            return Err("This reminder was already snoozed.".into());
-        }
-        state.snooze_until = Some(now.timestamp() + 3600);
-        state.announced = false;
-    } else {
-        state.handled = true;
-    }
-    store
-        .set_metadata(&key, &state)
-        .map_err(|error| error.to_string())?;
 
-    Ok(())
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alerts::{occurrences, Occurrence};
     use chrono::{FixedOffset, MappedLocalTime, NaiveDate};
+    use planning::planning_occurrence;
     use serde_json::json;
 
     #[derive(Clone)]
