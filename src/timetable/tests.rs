@@ -2724,3 +2724,7 @@ fn marquee_guide_and_handles_leave_no_trails_at_fractional_dpi() {
         }
     }
 }
+
+mod drag_and_resize;
+mod links_and_notes;
+mod overlap_and_zoom;

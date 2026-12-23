@@ -244,6 +244,15 @@ fn preference_row<'a>(
     let help = match label {
         "Snap interval" => "Sets the step size when dragging or resizing blocks.",
         "Active range" => "Makes rows for busier hours taller and rows for quieter hours shorter.",
+        "Compact links" => {
+            "Display links as <web>...<web> or <file>...<file> with the full target on hover."
+        }
+        "Count overlapping blocks separately" => {
+            "When off, overlapping blocks count only once toward Planned time."
+        }
+        "Custom sound volume (%)" => {
+            "Applies only to imported custom WAV sounds. Windows default chimes follow system volume."
+        }
         "Locate now with a mouse wiggle" => {
             "Move the pointer quickly back and forth to highlight the current time."
         }
@@ -391,6 +400,7 @@ impl App {
         match id {
             "default" => "Default",
             "windows-default" => "Windows default",
+            "silent" => "Silent",
             _ => self
                 .sounds
                 .iter()
@@ -424,7 +434,7 @@ impl App {
                 ),
             ));
         }
-        let sounds = ["default", dawkly_core::WINDOWS_DEFAULT]
+        let sounds = ["default", dawkly_core::WINDOWS_DEFAULT, "silent"]
             .into_iter()
             .chain(self.sounds.iter().map(|s| s.id.as_str()))
             .map(|id| (self.sound_name(id).to_owned(), id.to_owned()));
@@ -496,6 +506,10 @@ impl App {
                         .map(|(a, b)| (a.to_owned(), b.to_owned())),
                         |v| set("descriptionDisplay", v),
                     ),
+                ))
+                .push(preference_row(
+                    "Compact links",
+                    switch(self.grid.compact_links).on_toggle(|v| set("compactLinks", v)),
                 ));
                 pair(
                     compact,
@@ -566,6 +580,11 @@ impl App {
                         }),
                         |v| set("activeRange", v),
                     ),
+                ))
+                .push(preference_row(
+                    "Count overlapping blocks separately",
+                    switch(!p["deduplicatePlannedTime"].as_bool().unwrap_or(false))
+                        .on_toggle(|v| set("deduplicatePlannedTime", !v)),
                 ));
 
                 let mouse = column![preference_row(
@@ -608,25 +627,32 @@ impl App {
             Tab::Reminders => self.reminder_settings(e, compact),
             Tab::System => {
                 let startup = if crate::platform::host::installed() {
-                    Some(
-                        column![]
-                            .push(preference_row(
-                                "Start at sign-in",
-                                switch(self.startup).on_toggle(Message::Startup),
-                            ))
-                            .push(preference_row(
-                                "When Dawkly starts",
-                                options(
-                                    "startupMode",
-                                    p["startupMode"].as_str().unwrap_or("smart"),
-                                    &[
-                                        ("Smart daily", "smart"),
-                                        ("Always open", "open"),
-                                        ("Always tray", "tray"),
-                                    ],
-                                ),
-                            )),
-                    )
+                    let mut col = column![].push(preference_row(
+                        "Start at sign-in",
+                        switch(self.startup).on_toggle(Message::Startup),
+                    ));
+                    if self.startup_blocked {
+                        col = col.push(
+                            container(
+                                text("Disabled in Windows Startup Apps (Task Manager). Re-enable Dawkly there to start automatically.")
+                                    .size(12)
+                                    .color(crate::style::colors(self.dark()).danger),
+                            )
+                            .padding([2, 6]),
+                        );
+                    }
+                    Some(col.push(preference_row(
+                        "When Dawkly starts",
+                        options(
+                            "startupMode",
+                            p["startupMode"].as_str().unwrap_or("smart"),
+                            &[
+                                ("Smart daily", "smart"),
+                                ("Always open", "open"),
+                                ("Always tray", "tray"),
+                            ],
+                        ),
+                    )))
                 } else {
                     None
                 };
@@ -710,9 +736,48 @@ impl App {
             };
             if !self.sounds.is_empty() {
                 c = c.push(preference_row(
-                    "Volume (%)",
+                    "Custom sound volume (%)",
                     slider("reminderVolume", 60, 0..=100),
                 ));
+                for sound in &self.sounds {
+                    let editing = e
+                        .sound_rename
+                        .as_ref()
+                        .filter(|(id, _)| id == &sound.id);
+                    let row_content = if let Some((_, draft)) = editing {
+                        row![
+                            crate::text_menu::input(
+                                text_input("Sound name", draft)
+                                    .on_input(Message::SoundRenameInput)
+                                    .on_submit(Message::SoundRenameCommit)
+                            ),
+                            small_button("Save", Message::SoundRenameCommit)
+                                .style(crate::style::primary),
+                            small_button("Cancel", Message::SoundRenameStart(None)),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center)
+                    } else {
+                        row![
+                            text(&sound.name).size(14).width(Length::Fill),
+                            small_button("Play", Message::PreviewSound(sound.id.clone()))
+                                .style(crate::view::action_style),
+                            small_button(
+                                "Rename",
+                                Message::SoundRenameStart(Some((
+                                    sound.id.clone(),
+                                    sound.name.clone(),
+                                ))),
+                            )
+                            .style(crate::view::action_style),
+                            small_button("Delete", Message::SoundDelete(sound.id.clone()))
+                                .style(crate::view::action_style),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center)
+                    };
+                    c = c.push(highlight(container(row_content).padding([4, 6])));
+                }
             }
             for (event, label) in [
                 ("start", "At the start"),
@@ -735,10 +800,11 @@ impl App {
                 );
                 c = c.push(preference_row(label, modes));
                 if matches!(mode, "both" | "sound") {
-                    let sounds = std::iter::once((
-                        "Windows default".into(),
-                        dawkly_core::WINDOWS_DEFAULT.to_owned(),
-                    ))
+                    let sounds = [
+                        ("Windows default".into(), dawkly_core::WINDOWS_DEFAULT.to_owned()),
+                        ("Silent".into(), "silent".to_owned()),
+                    ]
+                    .into_iter()
                     .chain(self.sounds.iter().map(|s| (s.name.clone(), s.id.clone())));
                     let controls = row![]
                         .spacing(5)

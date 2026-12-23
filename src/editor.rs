@@ -8,7 +8,7 @@ pub mod transfer;
 use super::{timetable::clock, view::action, App, Message, COLORS};
 
 use dawkly_core::{
-    calendar::{edit_clock_range, planned_time},
+    calendar::{edit_clock_range, planned_time_with_options},
     workspace::{
         recurrence::{RepeatSettings, Unit},
         Activity, Alerts, Block,
@@ -58,6 +58,7 @@ pub enum Selection {
 #[derive(Clone)]
 pub enum Field {
     Interval(String),
+    RepeatDays(String),
     Until(String),
     Unit(Unit),
     Day(i64),
@@ -107,6 +108,7 @@ pub struct Editor {
     pub repeat_source: Option<Block>,
     pub analysis: Option<Box<Editor>>,
     pub every: String,
+    pub repeat_days: String,
     pub until: String,
     pub days: [bool; 7],
     pub excluded: Vec<String>,
@@ -116,6 +118,8 @@ pub struct Editor {
     pub emoji_category: usize,
     pub emoji_page: usize,
     pub from_settings: bool,
+    pub close_on_save: bool,
+    pub sound_rename: Option<(String, String)>,
     pub planning_time: String,
     pub panel: Panel,
     pub picker: Option<datetime::Picker>,
@@ -159,6 +163,7 @@ impl Editor {
             repeat_source: None,
             analysis: None,
             every: "1".into(),
+            repeat_days: "0".into(),
             until: String::new(),
             days: [true; 7],
             excluded: vec![],
@@ -168,6 +173,8 @@ impl Editor {
             emoji_category: 0,
             emoji_page: 0,
             from_settings: false,
+            close_on_save: false,
+            sound_rename: None,
             planning_time: String::new(),
             range,
             name: String::new(),
@@ -305,43 +312,151 @@ pub(crate) fn plain_text<'a>(
         .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
 }
 
+pub(crate) fn link_placeholder(url: &url::Url) -> &'static str {
+    if url.scheme() == "file" {
+        "<file>...<file>"
+    } else {
+        "<web>...<web>"
+    }
+}
+
+pub(crate) fn format_description_links(
+    desc: &str,
+    compact: bool,
+) -> (String, Vec<(std::ops::Range<usize>, url::Url, &str)>) {
+    if !compact {
+        let links = crate::platform::links::ranges(desc)
+            .map(|(r, url)| (r.clone(), url, &desc[r]))
+            .collect();
+        return (desc.to_owned(), links);
+    }
+    let mut out = String::new();
+    let mut links = Vec::new();
+    let mut cursor = 0;
+    for (range, url) in crate::platform::links::ranges(desc) {
+        out.push_str(&desc[cursor..range.start]);
+        let start = out.len();
+        out.push_str(link_placeholder(&url));
+        links.push((start..out.len(), url, &desc[range.clone()]));
+        cursor = range.end;
+    }
+    out.push_str(&desc[cursor..]);
+    (out, links)
+}
+
+pub(crate) fn compact_link_text(desc: &str) -> String {
+    format_description_links(desc, true).0
+}
+
 pub(crate) fn linked_text<'a>(
     desc: &'a str,
     focus: Option<usize>,
     accent: Color,
     size: u32,
     line: iced::widget::text::LineHeight,
+    compact_links: bool,
 ) -> Option<Element<'a, Message>> {
     use iced::widget::{rich_text, span};
-    let mut spans = Vec::new();
-    let mut cursor = 0;
-    for (i, (range, url)) in crate::platform::links::ranges(desc).enumerate() {
-        if range.start > cursor {
-            spans.push(span(&desc[cursor..range.start]));
-        }
-        cursor = range.end;
-        spans.push(
-            span(&desc[range])
-                .link(url)
-                .underline(true)
-                .color(accent)
-                .background_maybe((focus == Some(i)).then_some(accent.scale_alpha(0.22))),
-        );
-    }
-    if spans.is_empty() {
+    let links: Vec<_> = crate::platform::links::ranges(desc).enumerate().collect();
+    if links.is_empty() {
         return None;
     }
-    if cursor < desc.len() {
-        spans.push(span(&desc[cursor..]));
+    if !compact_links {
+        let mut spans = Vec::new();
+        let mut cursor = 0;
+        for (i, (range, url)) in links {
+            if range.start > cursor {
+                spans.push(span(&desc[cursor..range.start]));
+            }
+            cursor = range.end;
+            spans.push(
+                span(&desc[range])
+                    .link(url)
+                    .underline(true)
+                    .color(accent)
+                    .background_maybe((focus == Some(i)).then_some(accent.scale_alpha(0.22))),
+            );
+        }
+        if cursor < desc.len() {
+            spans.push(span(&desc[cursor..]));
+        }
+        return Some(
+            rich_text(spans)
+                .size(size)
+                .line_height(line)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                .on_link_click(Message::Link)
+                .into(),
+        );
     }
-    Some(
-        rich_text(spans)
+    let mut rows: Vec<Element<'a, Message>> = Vec::new();
+    let mut line_start = 0;
+    let mut link_pos = 0;
+    for raw_line in desc.split('\n') {
+        let line_end = line_start + raw_line.len();
+        let mut row_items: Vec<Element<'a, Message>> = Vec::new();
+        let mut cursor = line_start;
+        let push_plain = |piece: &'a str, out: &mut Vec<Element<'a, Message>>| {
+            for token in piece.split_inclusive(char::is_whitespace) {
+                out.push(
+                    text(token)
+                        .size(size)
+                        .line_height(line)
+                        .shaping(iced::widget::text::Shaping::Advanced)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                        .into(),
+                );
+            }
+        };
+        let mut had_link = false;
+        while link_pos < links.len() && links[link_pos].1 .0.start < line_end {
+            let (i, (ref range, ref url)) = links[link_pos];
+            if range.end <= line_start {
+                link_pos += 1;
+                continue;
+            }
+            had_link = true;
+            if range.start > cursor {
+                push_plain(&desc[cursor..range.start], &mut row_items);
+            }
+            let placeholder = link_placeholder(url);
+            let target_text = &desc[range.clone()];
+            let link_el = rich_text([span(placeholder)
+                .link(url.clone())
+                .underline(true)
+                .color(accent)
+                .background_maybe((focus == Some(i)).then_some(accent.scale_alpha(0.22)))])
             .size(size)
             .line_height(line)
             .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-            .on_link_click(Message::Link)
-            .into(),
-    )
+            .on_link_click(Message::Link);
+            row_items.push(
+                iced::widget::tooltip(
+                    link_el,
+                    container(text(target_text).size(12)).padding([3, 6]),
+                    iced::widget::tooltip::Position::Bottom,
+                )
+                .delay(std::time::Duration::from_millis(200))
+                .gap(4)
+                .padding(0)
+                .snap_within_viewport(true)
+                .style(crate::style::panel)
+                .into(),
+            );
+            cursor = range.end;
+            link_pos += 1;
+        }
+        if !had_link {
+            rows.push(plain_text(if raw_line.is_empty() { " " } else { raw_line }, size, line).into());
+        } else {
+            if cursor < line_end {
+                push_plain(&desc[cursor..line_end], &mut row_items);
+            }
+            rows.push(iced::widget::Row::with_children(row_items).wrap().into());
+        }
+        line_start = line_end + 1;
+    }
+    Some(iced::widget::Column::with_children(rows).into())
 }
 fn menu_preview(desc: &str) -> String {
     use iced_core::text::{Paragraph as _, Shaping, Text, Wrapping};
@@ -397,7 +512,12 @@ impl App {
             "notifications" => Message::Panel(Panel::Alerts),
             "duplicate" => Message::Duplicate,
             "link" => Message::Link(self.first_link()?),
-            "repeat" => Message::Panel(Panel::Repeat),
+            "repeat" => {
+                if self.grid.first_selected().is_some_and(|b| b.standalone()) {
+                    return None;
+                }
+                Message::Panel(Panel::Repeat)
+            }
             "transfer" => Message::Panel(Panel::Transfer),
             "delete" => Message::Delete,
             "reactions" => return None,
@@ -492,7 +612,7 @@ impl App {
         let mut items = Vec::new();
         if panel == Panel::Slot {
             items.push(("Add block here", "", Message::AddHere));
-            if self.clipboard.is_some() {
+            if !self.clipboard.is_empty() {
                 items.push(("Paste block here", "", Message::Paste));
             }
             return items;
@@ -622,10 +742,10 @@ impl App {
                 body = body.push(picker::title_field(e));
                 let suggestions = schedule.suggestions(&e.name, &self.session.scores);
                 let marked = picker::active(e.marked, &suggestions);
-                let new_title = matches!(
-                    suggestions.options.last(),
-                    Some(dawkly_core::activity::Choice::Create(_))
-                );
+                let new_title = suggestions
+                    .options
+                    .iter()
+                    .any(|c| matches!(c, dawkly_core::activity::Choice::Create(_)));
                 if matches!(e.choice, Selection::Typing) {
                     if e.name.trim().is_empty() && !suggestions.options.is_empty() {
                         let label = if self.session.scores.is_empty() {
@@ -699,6 +819,7 @@ impl App {
                             crate::style::colors(self.dark()).accent,
                             13,
                             MENU_LINE,
+                            self.grid.compact_links,
                         )
                         .unwrap_or_else(|| {
                             plain_text(
@@ -771,8 +892,11 @@ impl App {
                 t
             }
             Panel::Stats => {
-                let totals = planned_time(&self.grid.blocks, self.grid.week);
-                let total: i64 = totals.values().sum();
+                let deduplicate = data.preferences["deduplicatePlannedTime"]
+                    .as_bool()
+                    .unwrap_or(false);
+                let (totals, total) =
+                    planned_time_with_options(&self.grid.blocks, self.grid.week, deduplicate);
                 let max = (totals.values().max().copied().unwrap_or(0).max(480) as f32 / 240.)
                     .ceil()
                     * 240.;

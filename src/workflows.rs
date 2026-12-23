@@ -642,7 +642,7 @@ fn inline_activity_creation_is_explicit_in_both_pickers() {
         assert!(!a.grid.blocks[first].standalone());
         send(a, Message::Panel(Panel::Details));
         send(a, Message::Name("After lunch".into()));
-        send(a, Message::HighlightChoice(0));
+        send(a, Message::HighlightChoice(1));
         send(a, Message::ConfirmChoice);
         assert_eq!(a.session.data.schedule.activities.len(), n + 1);
         send(a, Message::Save);
@@ -987,11 +987,6 @@ fn panels_render_and_dismiss_in_compact_and_roomy_windows() {
                     Default::default(),
                     &mut renderer,
                 );
-                // Rasterizing all shadows is expensive without optimizations.
-                // Always lay out every panel and exercise the reported overflow.
-                if cfg!(debug_assertions) && panel != Panel::Help {
-                    continue;
-                }
                 // Widgets default to disabled until their first redraw event.
                 let _ = ui.update(
                     &[iced::Event::Window(iced::window::Event::RedrawRequested(
@@ -1300,16 +1295,22 @@ fn captured_escape_dismisses_a_field_but_preserves_restored_selection() {
 #[test]
 fn analyze_requires_save_and_keeps_planned_blocks_independent() {
     use dawkly_core::calendar::DAY;
-    use dawkly_core::workspace::{Block, Schedule};
+    use dawkly_core::workspace::{Activity, Block, Schedule};
     with_app(|app| {
         let today = now().div_euclid(DAY);
         let mut schedule = Schedule::default();
+        let activity = Activity {
+            id: "act".into(),
+            name: "Practice".into(),
+            color: "#347660".into(),
+            profile: Default::default(),
+        };
+        schedule.activities.push(activity.clone());
         for age in [4, 1, -2] {
             let start = (today - age) * DAY + 540;
-            schedule.put(Block::titled(
+            schedule.put(Block::for_activity(
                 format!("b{age}"),
-                "Practice".into(),
-                "#347660".into(),
+                &activity,
                 start,
                 start + 45,
             ));
@@ -1378,18 +1379,19 @@ fn analyze_requires_save_and_keeps_planned_blocks_independent() {
 fn repeat_preview_matches_visible_changes_without_stacking_old_slots() {
     use dawkly_core::{
         calendar::DAY,
-        workspace::{recurrence::Unit, Block, Schedule},
+        workspace::{recurrence::Unit, Activity, Block, Schedule},
     };
     with_app(|a| {
         let start = (now().div_euclid(DAY) + 1) * DAY + 540;
         let mut s = Schedule::default();
-        let b = Block::titled(
-            "a".into(),
-            "Practice".into(),
-            "#347660".into(),
-            start,
-            start + 60,
-        );
+        let activity = Activity {
+            id: "act".into(),
+            name: "Practice".into(),
+            color: "#347660".into(),
+            profile: Default::default(),
+        };
+        s.activities.push(activity.clone());
+        let b = Block::for_activity("a".into(), &activity, start, start + 60);
         let mut settings = s.repeat_settings(&b);
         settings.unit = Unit::Days;
         settings.weekdays.clear();
@@ -1426,18 +1428,19 @@ fn repeat_preview_matches_visible_changes_without_stacking_old_slots() {
 #[test]
 fn break_hover_previews_only_removed_occurrences() {
     use dawkly_core::calendar::DAY;
-    use dawkly_core::workspace::{recurrence::Unit, Block, Schedule};
+    use dawkly_core::workspace::{recurrence::Unit, Activity, Block, Schedule};
     with_app(|a| {
         let at = now();
         let start = (at.div_euclid(DAY) + 1) * DAY + 540;
         let mut s = Schedule::default();
-        let b = Block::titled(
-            "a".into(),
-            "Daily".into(),
-            "#347660".into(),
-            start,
-            start + 60,
-        );
+        let activity = Activity {
+            id: "act".into(),
+            name: "Daily".into(),
+            color: "#347660".into(),
+            profile: Default::default(),
+        };
+        s.activities.push(activity.clone());
+        let b = Block::for_activity("a".into(), &activity, start, start + 60);
         let mut settings = s.repeat_settings(&b);
         settings.unit = Unit::Days;
         settings.weekdays.clear();
@@ -1544,3 +1547,7 @@ fn menu_keyboard_reaches_bare_links_after_the_preview_cutoff() {
         );
     });
 }
+
+mod error_recovery_and_restore;
+mod frame_tray_and_planning;
+mod picker_clipboard_and_editors;

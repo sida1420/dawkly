@@ -170,3 +170,7 @@ pub fn play(store: &WorkspaceState, sound: &str, volume: u8) -> Result<(), Strin
     let wav = store.lock().unwrap().sound(id).map_err(|e| e.to_string())?;
     dawkly_audio::play_sound(wav, f32::from(volume.min(100)) / 100.).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+#[path = "runtime/lifecycle_tests.rs"]
+mod lifecycle_tests;

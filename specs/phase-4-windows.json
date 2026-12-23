@@ -1,0 +1,474 @@
+{
+  "phase": 4,
+  "area": "Windows lifecycle, frame, tray, startup, installer & desktop telemetry",
+  "specs": [
+    {
+      "id": "WIN-01",
+      "name": "Custom Integrated Title Bar, Caption Controls & Window Accessibility",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Replace the native Windows title bar on the main Iced window with a client-integrated 38-DIP toolbar/caption strip featuring custom-drawn Minimize, Maximize/Restore, and Close buttons (144 DIPs total, 48 DIPs each), draggable empty toolbar space (HTCAPTION), top-edge resizing, DWM theme synchronization, and UI Automation (UIA) exposure for caption controls and keyboard focus changes.",
+      "invariants": [
+        "Minimum window track size is enforced at 640 x 460 DIPs scaled by GetDpiForWindow(root) via WM_GETMINMAXINFO.",
+        "WM_NCCALCSIZE preserves native left/right/bottom resize borders and offsets rect.top when maximized so the toolbar remains inside the visible screen edge.",
+        "When not maximized, the top 4-DIP edge produces HTTOPLEFT/HTTOPRIGHT (within 12 DIPs of corners) or HTTOP via WM_NCHITTEST.",
+        "Caption button hit regions yield HTMINBUTTON, HTMAXBUTTON, and HTCLOSE; the toolbar inset gap yields HTCAPTION; interactive toolbar controls remain HTCLIENT.",
+        "If dawkly_frame::attach fails (integrated == false), the window falls back cleanly to a standard native title bar without reserving the 144-DIP caption spacer.",
+        "Caption theme tracks App::theme() background RGB and dark mode via Frame::set_appearance and DWM attributes; icon font prefers Segoe Fluent Icons (Windows 11) and falls back to Segoe MDL2 Assets (Windows 10) after glyph verification.",
+        "Each caption button has a child BUTTON HWND exposing UIA Button control type, live Name (Minimize, Maximize/Restore, Close), IsKeyboardFocusable = true, and IInvokeProvider::Invoke; dawkly_frame::announce raises Dawkly.Focus when Message::Key changes App::title while UIA clients listen.",
+        "Subclasses and UIA providers disconnect cleanly on WM_NCDESTROY."
+      ],
+      "non_goals": [
+        "Custom caption bars on the transient tray popup window.",
+        "Rendering custom caption glyphs when neither Segoe Fluent Icons nor Segoe MDL2 Assets contains the required glyphs."
+      ],
+      "oracle": {
+        "automated": [
+          "pwsh -File tests/acceptance/caption.ps1 verifies UIA Maximize, Restore, Minimize (WindowVisualState::Minimized), and Close on --demo --no-tray with exit code 0."
+        ],
+        "windows_manual": [
+          "Physical mouse hover/press/drag-off-cancel on Minimize, Maximize/Restore, and Close; HTCAPTION drag and double-click on both Timetable and Settings views; top-edge/corner resize; Windows 11 Snap Layouts hover on Maximize; UIA focus/Narrator announcements on Message::Key; light/dark and DPI scaling independently on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 4,
+      "code_owners": [
+        "crates/dawkly-frame/src/lib.rs",
+        "crates/dawkly-frame/src/caption.rs",
+        "crates/dawkly-frame/src/caption/accessibility.rs",
+        "src/main.rs",
+        "src/update.rs",
+        "src/view.rs"
+      ],
+      "existing_tests": [
+        "tests/acceptance/caption.ps1",
+        "dawkly-frame::tests::caption_drag_strip_respects_dynamic_insets",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align"
+      ],
+      "oracle_gaps": [
+        "Physical caption hover/cancel, Snap Layouts hover, live DWM theme switch, UIA announce, and Windows 10 MDL2 fallback require manual Windows 10/11 verification."
+      ],
+      "decision_ids": []
+    },
+    {
+      "id": "WIN-02",
+      "name": "Window Placement Capture, Multi-Monitor Restoration & Work-Area Clamping",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Persist the main window's normal workspace rectangle and maximized state on deliberate close (request_close) and restore them when the main window opens (Message::Handle), clamping off-screen or disconnected-monitor bounds into the nearest monitor's work area (rcWork).",
+      "invariants": [
+        "capture(hwnd) records WINDOWPLACEMENT.rcNormalPosition and maximized state only when normal bounds meet >= 640 x 460 (usable), preventing degenerate snapshots from overwriting valid placement.",
+        "Negative workspace coordinates from secondary monitors left or above the primary display are accepted as valid normal bounds.",
+        "host::remember and host::restore are no-ops when store.is_recovering() is true or handle == 0.",
+        "host::restore rejects corrupted bounds whose width or height exceeds 32768.",
+        "placement::restore applies SetWindowPlacement (SW_SHOWNORMAL), clamps via clamp_to_work_area using MONITOR_DEFAULTTONEAREST rcWork, and maximizes only after restoring normal bounds when saved maximized is true."
+      ],
+      "non_goals": [
+        "Persisting window placement across --demo runs beyond the disposable temp folder.",
+        "Storing multi-window layouts (only one main timetable window exists)."
+      ],
+      "oracle": {
+        "automated": [
+          "dawkly-frame placement unit test verifies usable() rejects caption-sized bounds and accepts negative secondary-monitor coordinates."
+        ],
+        "windows_manual": [
+          "Move and resize window (normal, maximized, minimized-from-maximized), close to tray and reopen, quit and relaunch, and move to a secondary monitor then disconnect it before relaunching to verify clamp_to_work_area on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 4,
+      "code_owners": [
+        "crates/dawkly-frame/src/placement.rs",
+        "src/platform/host.rs",
+        "src/update.rs"
+      ],
+      "existing_tests": [
+        "dawkly-frame::placement::rejects_caption_sized_bounds_but_accepts_negative_monitor_coordinates",
+        "dawkly::platform::host::show_and_placement_guards_respect_mode_recovery_and_bounds",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align"
+      ],
+      "oracle_gaps": [
+        "Maximized reopen and disconnected-monitor clamping across real desktop monitors require manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-WIN-01"
+      ]
+    },
+    {
+      "id": "WIN-03",
+      "name": "Close-to-Tray vs. Explicit Quit & Pending-Write Shutdown",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Keep the application and reminder loop alive in the system tray when closing the main window normally, while exiting the entire process cleanly on explicit Quit (Tray Quit, Shift+Close, Ctrl+Shift+Q, or Close when --no-tray / tray unavailable), without losing pending edits or flashing a native title bar during teardown.",
+      "invariants": [
+        "Message::Close chooses CloseIntent::Quit iff take_shift_close, platform::shift_down, or tray.is_none(); otherwise CloseIntent::Tray.",
+        "Tray Quit (Message::Quit) and Ctrl+Shift+Q always trigger CloseIntent::Quit.",
+        "If session.pending is true when close/quit is requested, teardown defers in self.closing (Quit cannot be downgraded to Tray); if Panel::Note or Panel::MenuDescription is open, save_editor() runs first and defers close until Message::Saved.",
+        "Failed Message::Saved(_, Err) or Message::FileDone(Err), or clicking Cancel in an open native file picker (FileDone(Ok(Cancel)), DEC-WIN-01), clears self.closing and keeps Dawkly open.",
+        "Before closing or exiting, request_close records window-intent, window-placement, and session.save_view.",
+        "If CloseIntent::Tray fires when tray.rect().is_none(), the window minimizes instead of destroying so the user is not stranded.",
+        "host::hide_before_destroy hides the window while the custom frame is still attached so Windows does not snapshot a native title bar during close; CloseIntent::Tray clears grid render caches and resets main/handle/integrated."
+      ],
+      "non_goals": [
+        "Prompting Unsaved changes for non-note/non-inline-description draft panels.",
+        "Intercepting WM_QUERYENDSESSION / WM_ENDSESSION unless requested via DEC-WIN-01."
+      ],
+      "oracle": {
+        "automated": [
+          "pwsh -File tests/acceptance/caption.ps1 verifies --no-tray UIA Close exits 0.",
+          "pwsh -File tests/acceptance/startup.ps1 verifies normal Close on tray-enabled instance destroys frame while keeping tray_icon_app alive.",
+          "pwsh -File tests/acceptance/reopen.ps1 verifies 30 WM_CLOSE cycles close the frame without exiting."
+        ],
+        "windows_manual": [
+          "Hold and release Quit in tray menu with timetable visible to check for native title-bar flash per tests/acceptance/README.md; test Shift+Close, Ctrl+Shift+Q, Quit halting reminder/audio delivery, close during pending save, and OS sign-out/shutdown behavior on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 4,
+      "code_owners": [
+        "src/update.rs",
+        "src/platform.rs",
+        "src/platform/host.rs",
+        "crates/dawkly-frame/src/lib.rs",
+        "crates/dawkly-frame/src/caption.rs"
+      ],
+      "existing_tests": [
+        "tests/acceptance/caption.ps1",
+        "tests/acceptance/startup.ps1",
+        "tests/acceptance/reopen.ps1",
+        "dawkly::workflows::error_recovery_and_restore::error_paths_deferred_close_and_restore_preserve_state",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align"
+      ],
+      "oracle_gaps": [
+        "Visual native title-bar flash check on tray Quit and OS sign-out behavior require manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-WIN-01"
+      ]
+    },
+    {
+      "id": "WIN-04",
+      "name": "System Tray Icon, Status Menu, Mute Submenu & Overflow Behavior",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Provide a Windows notification-area icon (Dawkly) that left-clicks to open/focus the main timetable window and right-clicks to display a DPI-aware, rounded, always-on-top tray menu showing the current/next scheduled block, notification mute/resume controls, Open timetable, and Quit.",
+      "invariants": [
+        "Tray icon initializes on Message::Init with assets/icon.rgba (32x32) and tooltip \"Dawkly\" unless --no-tray is passed, and recreates the icon on Explorer TaskbarCreated broadcast (owner review #26).",
+        "Left button up emits Message::Open; Right button up emits Message::Popup(physical_point) (toggling closed if already open).",
+        "Popup coordinates convert physical pixels to logical coordinates via MonitorFromPoint and GetDpiForMonitor, clamp inside rcWork, and flip the mute flyout left when right-side room is insufficient.",
+        "Popup uses WS_POPUP | WS_EX_TOOLWINDOW and DPI-scaled SetWindowRgn rounded/combined regions.",
+        "When right-clicked inside Explorer's hidden-icons overflow window (TopLevelWindowForOverflowXamlIsland on Win 11, NotifyIconOverflowWindow on Win 10), popup opens passively and polls every 80ms (CheckOverflow) to auto-dismiss if Explorer overflow closes.",
+        "status() selects smallest (start, end) running block and earliest start > t next block (counting running and together); dynamic popup height updates on Message::Tick (30s) while open; TrayLink opens first link; Mute wakes runtime immediately; tray_key drives both main menu and mute flyout; popup dismisses on Blur or Close."
+      ],
+      "non_goals": [
+        "Showing toast notifications while muted.",
+        "Multi-item overflow scrolling inside the tray status list."
+      ],
+      "oracle": {
+        "automated": [
+          "Unit and workflow tests verifying tray_menu::status counting/sorting, tray mute submenu keyboard navigation, and Quit visibility with or without status.",
+          "pwsh -File tests/acceptance/reopen.ps1 verifies 30 callback opens on tray_icon_app HWND."
+        ],
+        "windows_manual": [
+          "Physical left-click and right-click on tray icon (both pinned taskbar and Explorer overflow panel) on Windows 10 and Windows 11; test Mute submenu, Resume, TrayLink, Open timetable, Quit, DPI scaling (100%/125%/150%), taskbar edges, and keyboard navigation."
+        ]
+      },
+      "phase": 4,
+      "code_owners": [
+        "src/platform/tray.rs",
+        "src/platform.rs",
+        "src/tray_menu.rs",
+        "src/update.rs",
+        "src/style.rs"
+      ],
+      "existing_tests": [
+        "dawkly::tray_menu::status_counts_only_matching_starts_and_dates",
+        "dawkly::workflows::tray_mute_duration_is_a_dismissible_child",
+        "dawkly::workflows::tray_keeps_quit_visible_with_or_without_status",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align",
+        "dawkly::platform::popup_position_clamps_and_flips_left_near_right_edge",
+        "tests/acceptance/reopen.ps1"
+      ],
+      "oracle_gaps": [
+        "Physical tray icon clicks (pinned and overflow), Explorer TaskbarCreated restart, and SetWindowRgn rendering require manual Windows 10/11 verification."
+      ],
+      "decision_ids": []
+    },
+    {
+      "id": "WIN-05",
+      "name": "Single-Instance Activation, Workspace Locking & Legacy Guard",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Enforce one owning process per workspace directory using a named Windows event and exclusive file lock, signal an existing owner to open/focus its window on manual second launch, suppress activation on duplicate --autostart launches, and block accidental opening of the legacy pre-Iced workspace.",
+      "invariants": [
+        "Workspace folder resolves to %LOCALAPPDATA%\\Dawkly by default, --workspace-dir <path> when given, or a unique temp directory for --demo / --dense (cleaned up on clean Quit per owner review #29).",
+        "Obsolete legacy Tauri workspace guard (%APPDATA%\\com.dawly.timetable) is removed per owner review #7.",
+        "Named auto-reset event Local\\Dawkly-<hash(canonicalized lowercase folder)> prevents a second process from owning the same workspace.",
+        "When the event already exists, --autostart exits 0 without signaling; any other launch calls SetEvent and exits 0, triggering the owner's activation thread to emit Message::Open (opening from tray or unminimizing and focusing).",
+        "Primary instance holds an exclusive file lock on dawkly.lock for its entire lifetime.",
+        "Fatal Session::open() errors display a native MessageBoxW (startup_error) and exit with status 1."
+      ],
+      "non_goals": [
+        "Blocking distinct isolated workspaces (--demo or separate --workspace-dir) from running concurrently.",
+        "Auto-migrating data from %APPDATA%\\com.dawly.timetable on startup."
+      ],
+      "oracle": {
+        "automated": [
+          "Unit tests for exclusive workspace locking in session.rs and view_state.rs.",
+          "pwsh -File tests/acceptance/startup.ps1 verifies duplicate --autostart exits 0 silently and manual second launch activates the tray-hidden owner."
+        ],
+        "windows_manual": [
+          "Verify second launch unminimizes and focuses an already-open or minimized window, verify MessageBoxW error on locked workspace, and verify behavior independently on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 4,
+      "code_owners": [
+        "src/session.rs",
+        "src/platform/instance.rs",
+        "src/platform/host.rs",
+        "crates/dawkly-core/src/view_state.rs",
+        "src/main.rs",
+        "src/update.rs"
+      ],
+      "existing_tests": [
+        "dawkly::session::tests::exclusive_workspace_and_restart",
+        "dawkly-core::view_state::tests::view_and_choice_history_persist_and_invalid_data_is_rejected",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align",
+        "tests/acceptance/startup.ps1"
+      ],
+      "oracle_gaps": [
+        "Live second-launch unminimize/focus and Windows 10 validation require manual Windows 10/11 verification."
+      ],
+      "decision_ids": []
+    },
+    {
+      "id": "WIN-06",
+      "name": "Installed Sign-In Registration & Automatic Startup Visibility",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Allow only an installed copy of Dawkly to register or unregister \"<exe>\" --autostart in HKCU\\...\\Run, respect Windows Startup Apps approval state, and decide on --autostart whether to open the timetable window or stay hidden in the tray.",
+      "invariants": [
+        "host::installed() returns true iff none of --workspace-dir, --demo, --dense are passed AND uninstall.exe exists beside current_exe().",
+        "Settings -> System displays Startup controls only when host::installed() is true; non-installed copies never modify HKCU\\...\\Run.",
+        "startup::registration reads/writes HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\Dawkly and checks Explorer\\StartupApproved\\Run\\Dawkly without overwriting Windows' approval state, explaining the disabled state in UI instead of silently snapping the toggle back (owner review #27).",
+        "host::show opens the main window at startup whenever !automatic, !tray, store.is_recovering(), startupMode == \"open\", or (in \"smart\" mode) window-intent is absent, tray != true, or window-intent.day != today.",
+        "In default \"smart\" mode, --autostart stays in the tray iff the previous deliberate close on the same local day went to the tray, and opens the window on a new day or after Quit."
+      ],
+      "non_goals": [
+        "Installing system-wide (HKLM) startup entries or requiring admin elevation.",
+        "Allowing --demo, --dense, or --workspace-dir launches to modify user startup registration."
+      ],
+      "oracle": {
+        "automated": [
+          "pwsh -File tests/acceptance/startup.ps1 verifies same-day --autostart staying in tray after close-to-tray, manual activation, and --autostart --no-tray opening the window."
+        ],
+        "windows_manual": [
+          "On isolated Windows 10 and Windows 11 accounts with Dawkly-Setup.exe installed, toggle Start at sign-in ON/OFF in Settings -> System, verify HKCU Run entry, sign out and back in for smart (same-day vs. next-day), open, and tray modes, and test Startup Apps disabled state."
+        ]
+      },
+      "phase": 4,
+      "code_owners": [
+        "src/platform/host.rs",
+        "src/platform/startup.rs",
+        "src/editor/settings.rs",
+        "src/update.rs",
+        "src/main.rs"
+      ],
+      "existing_tests": [
+        "dawkly::platform::startup::startup_approval_detects_windows_enabled_and_disabled_states",
+        "dawkly::platform::host::show_and_placement_guards_respect_mode_recovery_and_bounds",
+        "tests/acceptance/startup.ps1"
+      ],
+      "oracle_gaps": [
+        "Installed sign-out/sign-in behavior across smart, open, tray, and Windows Startup Apps disabled states requires manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-WIN-01"
+      ]
+    },
+    {
+      "id": "WIN-07",
+      "name": "Native File Dialogs, Explorer Reveal & Safe Link Opening",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Open native Windows Open/Save file pickers owned by the main window for backups, date-range exports/imports, and WAV sounds; open the workspace folder in Windows Explorer; and parse and open HTTP(S) URLs and absolute local/UNC file paths safely via ShellExecuteW.",
+      "invariants": [
+        "dialog::choose requires a non-zero owner HWND and invokes GetSaveFileNameW (with OFN_OVERWRITEPROMPT) or GetOpenFileNameW (with OFN_FILEMUSTEXIST), using OFN_NOCHANGEDIR.",
+        "links::ranges / links::open accept only http, https (with host or explicit IPv4 literal per owner review #28, no credentials), and file URLs decoded to valid absolute disk or UNC paths (rejecting relative paths, device prefixes, alternate data streams, control chars, trailing dots/spaces, and other schemes).",
+        "Opening a UNC network share or an executable/non-document file prompts a native MessageBoxW (MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) before probing remote metadata or calling ShellExecuteW.",
+        "Message::Folder spawns explorer.exe on session.folder."
+      ],
+      "non_goals": [
+        "Opening relative file paths or URLs with embedded credentials.",
+        "Bundling an in-app web browser or custom file manager."
+      ],
+      "oracle": {
+        "automated": [
+          "Unit tests in src/platform/links.rs and src/platform/links/file.rs verify URL, bare domain, and Windows drive/UNC path parsing and rejection rules."
+        ],
+        "windows_manual": [
+          "Exercise Backup Export/Restore, Range Export/Import, Import WAV native dialogs (including Cancel and overwrite prompt), Settings -> Open folder, and clicking https://, document, .exe/script warning, and UNC share warning links on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 4,
+      "code_owners": [
+        "src/platform/dialog.rs",
+        "src/files.rs",
+        "src/platform/links.rs",
+        "src/platform/links/file.rs",
+        "src/update.rs"
+      ],
+      "existing_tests": [
+        "dawkly::platform::links::web_links_reject_credentials_and_invalid_schemes",
+        "dawkly::platform::links::bare_domains_keep_original_ranges_and_only_infer_https_for_web_addresses",
+        "dawkly::platform::links::file_and_web_links_preserve_order_and_spelling",
+        "dawkly::platform::links::filenames_do_not_turn_into_websites",
+        "dawkly::platform::links::explicit_ipv4_web_urls_are_allowed_while_bare_ipv4_stays_rejected",
+        "dawkly::platform::links::file::absolute_only_and_round_trip"
+      ],
+      "oracle_gaps": [
+        "GetOpenFileNameW/GetSaveFileNameW, ShellExecuteW launching, MessageBoxW UNC/executable prompts, and explorer.exe folder open require manual Windows 10/11 verification."
+      ],
+      "decision_ids": []
+    },
+    {
+      "id": "WIN-08",
+      "name": "Windows Toast Notification Delivery, Activation & Test Hook",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Deliver reminder and weekly-planning toast notifications through the Windows Action Center (com.dawkly.desktop AUMID) even when the timetable window is closed to the tray, activate and focus the app when a toast is clicked, and coordinate toast sound vs. custom WAV playback.",
+      "invariants": [
+        "Toast XML inserts body text literally via DOM SetInnerText (preventing XML injection from block titles or emoji).",
+        "Toast audio uses ms-winsoundevent:Notification.Reminder when sound == true and <audio silent=\"true\"/> when sound == false.",
+        "Notifications dispatch via ToastNotificationManager::CreateToastNotifierWithId(\"com.dawkly.desktop\").",
+        "Clicking a toast triggers ToastNotification::Activated, emitting runtime::Event::Activate(target) to open/focus the main window or open PlanWeek for active planning prompts.",
+        "Reminder loop runs independently of self.main while closed to tray and halts on Quit."
+      ],
+      "non_goals": [
+        "Running the reminder/auto-backup loop in --demo or --dense sessions.",
+        "Guaranteeing toast display when uninstalled (missing AUMID registration) or when Windows Focus Assist suppresses notifications.",
+        "Retaining development-only --test-reminder / DAWKLY_LOG CLI hooks per the 2026-12-22 owner decision (scheduled for cleanup in engineering backlog)."
+      ],
+      "oracle": {
+        "automated": [
+          "Unit test notification::reminder_text_stays_literal_and_respects_sound_choice verifies literal XML text escaping, sound attributes, and ToastNotification creation."
+        ],
+        "windows_manual": [
+          "On isolated installed Windows 10 and Windows 11 accounts with notifications enabled, verify tray-only reminder toast delivery, toast click activation reopening the window, mute suppression, custom WAV vs. default chime, and sleep/resume wake delivery per tests/acceptance/README.md."
+        ]
+      },
+      "phase": 4,
+      "code_owners": [
+        "src/platform/notification.rs",
+        "src/runtime.rs",
+        "src/update.rs",
+        "packaging/windows/installer.nsi"
+      ],
+      "existing_tests": [
+        "dawkly::platform::notification::reminder_text_stays_literal_and_respects_sound_choice"
+      ],
+      "oracle_gaps": [
+        "Installed Action Center Show(&toast), tray-only delivery, Activated click callback, and sleep/resume wakeups require manual Windows 10/11 verification."
+      ],
+      "decision_ids": []
+    },
+    {
+      "id": "WIN-09",
+      "name": "Windows Executable Resources, Manifest & Per-User NSIS Installer",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Package dawkly.exe with embedded icon, manifest (asInvoker, Common-Controls v6), and version metadata, and deliver a per-user NSIS installer (Dawkly-Setup.exe) supporting clean install, safe in-place upgrade without overwriting a running binary or user data, and clean uninstall.",
+      "invariants": [
+        "build.rs embeds assets/icon.ico, packaging/windows/app.manifest (asInvoker, Common-Controls 6.0.0.0), and VERSIONINFO from packaging/windows/app.rc.",
+        "Installer runs per-user (RequestExecutionLevel user) into $LOCALAPPDATA\\Programs\\Dawkly.",
+        "Both install/upgrade (.onInit) and uninstall (un.onInit) run RequireClosed using exclusive CreateFileW on $INSTDIR\\dawkly.exe and abort with exit code 1 if running (including tray-only).",
+        "Install writes dawkly.exe, emoji-LICENSE.txt, flags-LICENSE.txt, uninstall.exe, Start Menu shortcut, HKCU AppUserModelId\\com.dawkly.desktop, and HKCU Uninstall registration.",
+        "Uninstall removes only Dawkly-owned shortcuts, Run\\Dawkly (if exact match), AppUserModelId, Uninstall entry, installed files, and $INSTDIR while preserving %LOCALAPPDATA%\\Dawkly user data."
+      ],
+      "non_goals": [
+        "Elevating to administrator (HKLM / Program Files) or installing machine-wide.",
+        "Force-terminating a running dawkly.exe process during upgrade or uninstall.",
+        "Deleting %LOCALAPPDATA%\\Dawkly user schedules or backups on uninstall."
+      ],
+      "oracle": {
+        "automated": [
+          "cargo build --release --locked exercises build.rs and embed-resource compilation of packaging/windows/app.rc and packaging/windows/app.manifest."
+        ],
+        "windows_manual": [
+          "Build packaging/windows/installer.nsi with makensis and on isolated Windows 10 and Windows 11 accounts verify: fresh install, Start Menu shortcut, and AUMID; RequireClosed abort while running in tray; in-place upgrade from v0.0.1 preserving workspace/sounds/startup setting; clean uninstall removing registry/shortcut/binaries while keeping %LOCALAPPDATA%\\Dawkly; and clean reinstall."
+        ]
+      },
+      "phase": 4,
+      "code_owners": [
+        "build.rs",
+        "Cargo.toml",
+        "packaging/windows/app.manifest",
+        "packaging/windows/app.rc",
+        "packaging/windows/installer.nsi"
+      ],
+      "existing_tests": [
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align"
+      ],
+      "oracle_gaps": [
+        "NSIS installer execution (fresh install, RequireClosed, v0.0.1 upgrade, uninstall, reinstall) requires manual Windows 10/11 verification."
+      ],
+      "decision_ids": []
+    },
+    {
+      "id": "WIN-10",
+      "name": "Desktop Resource Use, Reopen/Drag Latency & Idle Behavior",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Keep the tray-resident and open-window application lightweight in memory, idle CPU, reopen latency, and drag frame rendering, with reproducible telemetry scripts for release comparison on Windows 10 and 11.",
+      "invariants": [
+        "When both self.main and self.popup are None (tray-only idle), App::subscription registers only tray::events (no 30s Tick, 16ms CueFrame, or 80ms CheckOverflow timers).",
+        "Closing to tray drops the main window and calls self.grid.clear_render_data() so cached canvas/pixmap state is not retained while hidden.",
+        "tests/acceptance/observe.ps1, tests/acceptance/startup.ps1, tests/acceptance/reopen.ps1, and drag_render_cost run serially without concurrent builds and report rounded measurements with units, conditions, and binary SHA-256.",
+        "Published memory, CPU, and latency numbers are descriptive/best-effort observations with units and conditions (not hard numeric release gates per 2026-12-22/23 owner decisions); still verify no runaway idle CPU, zero network traffic, and zero idle repaints (DEC-WIN-02)."
+      ],
+      "non_goals": [
+        "Treating README.md memory observations (<40 MB open / <30 MB tray) as hard pass/fail release limits."
+      ],
+      "oracle": {
+        "automated": [
+          "pwsh -File tests/acceptance/reopen.ps1 reports initial color ms, p50/p90/max reopen and Home/End latency, and PrivateWS/PrivateCommit across 30 close/reopen cycles.",
+          "pwsh -File tests/acceptance/startup.ps1 invokes tests/acceptance/observe.ps1 and reports rounded PrivateWS, PrivateBytes, and average machine CPU %.",
+          "cargo test --release --locked drag_render_cost -- --ignored --test-threads=1 --nocapture reports headless drag/creation frame p50/p90 timings and repaint %."
+        ],
+        "windows_manual": [
+          "Run 10-minute (-IdleSeconds 600) idle observation, 30-cycle reopen, and serial drag_render_cost independently on Windows 10 and Windows 11 on both --demo and fixed non-demo schedules, plus no-network and no-idle-repaint checks if approved via DEC-WIN-02."
+        ]
+      },
+      "phase": 4,
+      "code_owners": [
+        "src/update.rs",
+        "src/timetable.rs",
+        "src/timetable/tests.rs",
+        "tests/acceptance/observe.ps1",
+        "tests/acceptance/reopen.ps1",
+        "tests/acceptance/startup.ps1",
+        "tests/acceptance/windows.ps1"
+      ],
+      "existing_tests": [
+        "tests/acceptance/reopen.ps1",
+        "tests/acceptance/startup.ps1",
+        "tests/acceptance/observe.ps1",
+        "dawkly::timetable::tests::drag_render_cost",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align"
+      ],
+      "oracle_gaps": [
+        "Desktop 600s idle, 30-cycle reopen, no-network/no-idle-repaint, and Windows 10 vs. Windows 11 telemetry require manual acceptance runs."
+      ],
+      "decision_ids": [
+        "DEC-WIN-02"
+      ]
+    }
+  ]
+}

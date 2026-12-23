@@ -1,5 +1,7 @@
 //! Infer repeat schedules from independent blocks, including explicit plans, in local wall time.
 use super::{Block, RepeatRule, Schedule, Unit, DAY};
+#[cfg(test)]
+use crate::workspace::Activity;
 use crate::activity::name_key;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -238,7 +240,10 @@ impl Schedule {
         }
         let mut slots: BTreeMap<_, Vec<&Block>> = BTreeMap::new();
         for b in self.blocks.iter().filter(|b| {
-            b.start >= now - WINDOW * DAY && b.start < until && b.profile.series_id.is_none()
+            !b.standalone()
+                && b.start >= now - WINDOW * DAY
+                && b.start < until
+                && b.profile.series_id.is_none()
         }) {
             slots
                 .entry((identity(b), b.start.rem_euclid(DAY)))
@@ -285,14 +290,24 @@ mod tests {
     use super::*;
     const AT: i64 = 540;
 
+    fn activity(id: &str, name: &str) -> Activity {
+        Activity {
+            id: id.into(),
+            name: name.into(),
+            color: "#347660".into(),
+            profile: Default::default(),
+        }
+    }
+
     fn history(days: &[i64]) -> Schedule {
         let mut s = Schedule::default();
+        let a = activity("p", "Practice");
+        s.activities.push(a.clone());
         for &d in days {
             let start = d * DAY + AT;
-            s.put(Block::titled(
+            s.put(Block::for_activity(
                 format!("b{d}"),
-                "Practice".into(),
-                "#347660".into(),
+                &a,
                 start,
                 start + 45,
             ));
@@ -394,7 +409,9 @@ mod tests {
             assert!(history(days).analyze(now).is_empty(), "{days:?}");
         }
         let mut s = history(&[19, 20, 21]);
-        s.blocks[0].profile.title = Some("Study".into());
+        let other = activity("other", "Study");
+        s.activities.push(other.clone());
+        s.blocks[0].activity_id = other.id;
         s.blocks[1].start += 15;
         let mut copy = s.blocks[2].clone();
         copy.id = "duplicate".into();
@@ -407,15 +424,21 @@ mod tests {
 fn planned_three_days_continue_after_the_last_manual_block() {
     let now = 5 * DAY + 503;
     let mut s = Schedule::default();
+    let routine = Activity {
+        id: "r".into(),
+        name: "Routine".into(),
+        color: "#347660".into(),
+        profile: Default::default(),
+    };
+    s.activities.push(routine.clone());
     for (i, (day, minute)) in [(5, 105), (5, 840), (6, 105), (6, 840), (7, 840), (8, 810)]
         .into_iter()
         .enumerate()
     {
         let start = day * DAY + minute;
-        s.put(Block::titled(
+        s.put(Block::for_activity(
             format!("b{i}"),
-            "Routine".into(),
-            "#347660".into(),
+            &routine,
             start,
             start + 405,
         ));
@@ -456,13 +479,14 @@ fn break_needs_both_latest_scheduled_slots_moved() {
         (Unit::Weeks, 2, vec![1]),
     ] {
         let mut schedule = Schedule::default();
-        let b = Block::titled(
-            "a".into(),
-            "Study".into(),
-            "#347660".into(),
-            4 * DAY + 540,
-            4 * DAY + 600,
-        );
+        let study = Activity {
+            id: "s".into(),
+            name: "Study".into(),
+            color: "#347660".into(),
+            profile: Default::default(),
+        };
+        schedule.activities.push(study.clone());
+        let b = Block::for_activity("a".into(), &study, 4 * DAY + 540, 4 * DAY + 600);
         let mut r = schedule.repeat_settings(&b);
         r.unit = unit;
         r.interval = interval;
@@ -496,14 +520,15 @@ fn analyze_planned_consecutive_moves_before_they_elapse() {
     let now = 5 * DAY + 583;
     for (minute, shifts) in [(105, vec![-75, 90]), (840, vec![-15, 150, 90])] {
         let mut s = Schedule::default();
+        let routine = Activity {
+            id: "r".into(),
+            name: "Routine".into(),
+            color: "#b4632e".into(),
+            profile: Default::default(),
+        };
+        s.activities.push(routine.clone());
         let start = 7 * DAY + minute;
-        let b = Block::titled(
-            "a".into(),
-            "Routine".into(),
-            "#b4632e".into(),
-            start,
-            start + 405,
-        );
+        let b = Block::for_activity("a".into(), &routine, start, start + 405);
         let mut settings = s.repeat_settings(&b);
         settings.unit = Unit::Days;
         settings.weekdays.clear();

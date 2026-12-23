@@ -18,7 +18,7 @@ pub fn listen(folder: &Path) -> std::io::Result<Option<Task<Message>>> {
         .to_string_lossy()
         .to_lowercase()
         .hash(&mut key);
-    let name: Vec<_> = format!(r"Local\DawklyIced-{:x}", key.finish())
+    let name: Vec<_> = format!(r"Local\Dawkly-{:x}", key.finish())
         .encode_utf16()
         .chain([0])
         .collect();

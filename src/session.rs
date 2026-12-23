@@ -30,10 +30,10 @@ pub struct Session {
     pub store: Arc<WorkspaceState>,
     pub data: Workspace,
     pub folder: PathBuf,
-    _lock: File,
+    _lock: Option<File>,
     pub pending: bool,
     pub demo: bool,
-    history: History,
+    pub(crate) history: History,
     pub scores: std::collections::HashMap<String, f64>,
     pub choice: Option<String>,
     choices: Vec<ChoiceSample>,
@@ -54,25 +54,12 @@ impl Session {
             }
         }
         let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Missing LOCALAPPDATA")?)
-            .join("Dawkly-Iced");
+            .join("Dawkly");
         let folder = if demo {
             std::env::temp_dir().join(id())
         } else {
             folder.unwrap_or(root)
         };
-        if let Some(legacy) = std::env::var_os("APPDATA").and_then(|p| {
-            PathBuf::from(p)
-                .join("com.dawly.timetable")
-                .canonicalize()
-                .ok()
-        }) {
-            if folder.canonicalize().is_ok_and(|p| {
-                p.to_string_lossy()
-                    .eq_ignore_ascii_case(&legacy.to_string_lossy())
-            }) {
-                return Err("This workspace belongs to an older Dawkly installation. Restore a backup into the current workspace instead.".into());
-            }
-        }
         std::fs::create_dir_all(&folder)?;
         let Some(activation) = crate::platform::instance::listen(&folder)? else {
             std::process::exit(0)
@@ -108,7 +95,7 @@ impl Session {
             store: Arc::new(Mutex::new(store)),
             data,
             folder,
-            _lock: lock,
+            _lock: Some(lock),
             pending: false,
             demo,
             history: History::default(),
@@ -122,7 +109,6 @@ impl Session {
         store
             .timeline()
             .map(|v| (v.zoom, v.minute.round() as i64))
-            .or_else(|| store.metadata("iced-view").ok().flatten())
     }
     pub fn save_view(&self, (zoom, minute): (f32, i64)) {
         if self.demo {
@@ -212,6 +198,14 @@ impl Session {
             .lock()
             .unwrap()
             .sync_view(None, Some(&self.choices));
+    }
+    pub fn cleanup_demo(&mut self) {
+        if !self.demo {
+            return;
+        }
+        self._lock = None;
+        self.store.lock().unwrap().release_files();
+        let _ = std::fs::remove_dir_all(&self.folder);
     }
 }
 #[cfg(test)]

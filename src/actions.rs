@@ -248,6 +248,7 @@ impl App {
                 }
             }
             Field::Interval(s) => e.every = s,
+            Field::RepeatDays(s) => e.repeat_days = s,
             Field::Until(s) => e.until = s,
             Field::Day(day) => {
                 if let Some(r) = &mut e.repeat {
@@ -510,7 +511,7 @@ impl App {
             Panel::Reset => return self.apply(Message::Preference(Preference::Reset)),
             Panel::CopyWeek => s.blocks.extend(self.grid.ghosts.clone()),
             Panel::Restore => {
-                let Some((_, archive)) = self.archive.take() else {
+                let Some((_, archive)) = self.archive.clone() else {
                     return Task::none();
                 };
                 let store = self.session.store.clone();
@@ -558,16 +559,33 @@ impl App {
                 }
             }
             Message::Paste => {
-                let (Some(block), Some(slot)) = (&self.clipboard, self.grid.slot) else {
+                let Some(slot) = self.grid.slot else {
                     return Task::none();
                 };
-                if !block.standalone() && !s.activities.iter().any(|a| a.id == block.activity_id) {
-                    self.clipboard = None;
+                if self.clipboard.is_empty() {
+                    return Task::none();
+                }
+                if self.clipboard.iter().any(|b| {
+                    !b.standalone() && !s.activities.iter().any(|a| a.id == b.activity_id)
+                }) {
+                    self.clipboard.clear();
                     return self.reject("The copied activity is no longer available.");
                 }
-                let copy = block.independent_copy(id()).shifted(slot - block.start);
-                self.select_after_save = vec![copy.id.clone()];
-                s.blocks.push(copy);
+                let anchor = self.clipboard.iter().map(|b| b.start).min().unwrap();
+                let delta = slot - anchor;
+                let copies: Vec<_> = self
+                    .clipboard
+                    .iter()
+                    .map(|b| b.independent_copy(id()).shifted(delta))
+                    .collect();
+                if copies
+                    .iter()
+                    .any(|b| b.start < -10_000_000 || b.end > 100_000_000)
+                {
+                    return self.reject("That time is out of range.");
+                }
+                self.select_after_save = copies.iter().map(|b| b.id.clone()).collect();
+                s.blocks.extend(copies);
             }
             Message::Duplicate => {
                 for &i in &self.grid.selected {
@@ -580,7 +598,7 @@ impl App {
             Message::Library(key, remove) => {
                 change = Change::Library;
                 if remove {
-                    s.remove_saved_activity(&key);
+                    s.remove_saved_activity(&key, now());
                 } else if let Some(a) = s.activities.iter_mut().find(|a| a.id == key) {
                     a.profile.archived = if a.profile.archived == Some(true) {
                         None

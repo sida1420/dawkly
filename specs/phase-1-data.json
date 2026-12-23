@@ -1,0 +1,399 @@
+{
+  "phase": 1,
+  "area": "Data integrity, storage, history & backups",
+  "specs": [
+    {
+      "id": "DATA-01",
+      "name": "Transactional SQLite Workspace Persistence & Schedule Validation",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Persist all schedule entities (activities, blocks, series, reaction-choices) and preferences atomically into SQLite via Store::commit_edit, materializing elapsed repeat occurrences up to the edit minute and claiming newly-past reminder receipts in the same transaction so memory and disk never diverge on failure.",
+      "invariants": [
+        "PRAGMA foreign_keys = ON is enabled on every opened SQLite connection.",
+        "Every commit_edit validates the incoming Schedule (validate_schedule) and requires preferences to be a JSON object (write_workspace) before committing.",
+        "Schedule validation enforces non-empty unique activity IDs, non-whitespace activity names <= 60 UTF-16 units, block titles <= 60 UTF-16 units, descriptions <= 500 UTF-16 units, valid #RGB/#RRGGBB hex colors, non-empty unique block IDs, valid emoji icons and reactions (single grapheme, no control chars, <= 128 bytes), non-negative reaction_choices.at, valid standalone vs. linked block title/icon rules, bounds within FIRST_MINUTE..=LAST_MINUTE (-10_000_000..=100_000_000) with start < end, and valid repeat rules (validate_repeats; standalone blocks cannot repeat).",
+        "commit_edit materializes elapsed repeat occurrences (materialize_history) and inserts newly_past receipt keys (claim) within the same SQLite transaction as schedule/preferences writes, incrementing backup-revision (mark_changed) when workspace changed.",
+        "On any SQL, validation, or trigger error, the SQLite transaction rolls back and in-memory store.workspace and store.history_through remain identical to the last committed state.",
+        "Background reconcile_history(minute) inserts only newly elapsed repeat blocks without deleting or rewriting unrelated rows and rolls back atomically on interruption.",
+        "Writes (commit_edit, import_sound, sync_view) are rejected while store.is_recovering() is true."
+      ],
+      "non_goals": [
+        "Multi-user or concurrent multi-writer SQLite access across processes."
+      ],
+      "oracle": {
+        "automated": [
+          "Store::commit_edit rejects invalid schedules/preferences and SQL trigger errors, leaving both store.workspace and reopened Store::open rows equal to the prior committed state.",
+          "Simulated interruption mid-reconcile_history leaves zero partial rows and allows clean retry.",
+          "Crash/reopen check after committed edits preserves activities, standalone/linked blocks, repeats, notes, reactions, reaction choices, and preferences."
+        ],
+        "windows_manual": [
+          "None beyond automated SQLite checks (Windows installed workspace behavior is verified under DATA-02 and WIN-05)."
+        ]
+      },
+      "phase": 1,
+      "code_owners": [
+        "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/workspace/recurrence.rs",
+        "crates/dawkly-core/src/workspace/choices.rs",
+        "crates/dawkly-core/src/activity.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::workspace::tests::a_commit_survives_reload_and_invalid_edits_roll_back",
+        "dawkly-core::storage::failed_receipt_insert_rolls_back_data_and_memory",
+        "dawkly-core::storage::standalone_round_trip",
+        "dawkly-core::v0_0_1_and_recovery::recovering_active_workspace_pointers_and_commit_validation_hold",
+        "dawkly-core::workspace::backup::tests::repeat_history_catches_up_once_after_wake_launch_and_archive_restore",
+        "dawkly-core::workspace::backup::tests::catchup_retries_without_rewriting_existing_blocks_or_leaving_partial_rows",
+        "dawkly-core::edits::activity_removal_and_duration_scopes",
+        "dawkly-core::edits::reactions_toggle_and_use_a_bounded_history"
+      ],
+      "oracle_gaps": [],
+      "decision_ids": []
+    },
+    {
+      "id": "DATA-02",
+      "name": "Workspace Exclusive Locking & Corrupted-Database Recovery Mode",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Prevent simultaneous access to the same workspace directory by multiple Dawkly processes and open unreadable or corrupted databases in read-only in-memory recovery mode without destroying the damaged database files on disk.",
+      "invariants": [
+        "view_state::exclusive(dir) acquires an exclusive OS file lock on dawkly.lock; a second open fails before mutating SQLite.",
+        "Obsolete legacy Tauri workspace guard (%APPDATA%\\com.dawly.timetable) is removed per owner review (#7).",
+        "Store::open and Store::open_directory fail startup clearly on databases with user_version > 2 without entering overwrite/recovery mode.",
+        "When Store::open_directory cannot open or validate the active database (or active-workspace pointer is invalid or missing), it opens an empty in-memory store with recovering = true, leaves damaged .sqlite3 and SQLite sidecars untouched on disk, and surfaces a persistent recovery error in the UI.",
+        "While is_recovering() is true, commit_edit, import_sound, sync_view, automatic_backup, FileAction::Backup, FileAction::Export, runtime::check scheduling/catchup, and window placement/intent writes are blocked or skipped.",
+        "Restoring a valid .dawkly backup while recovering writes a new timetable-recovered-*.sqlite3 file, updates active-workspace atomically, clears recovering, and leaves the damaged original intact across subsequent restarts."
+      ],
+      "non_goals": [
+        "Automatic SQLite repair or page-level salvage of corrupted databases.",
+        "Running multiple concurrent instances against the same workspace directory."
+      ],
+      "oracle": {
+        "automated": [
+          "Opening a locked directory fails in view_state::exclusive and Session::open_at.",
+          "Corrupting timetable.sqlite3 or setting an invalid active-workspace enters is_recovering(), blocks writes/backups/exports/view-syncs, preserves damaged bytes on disk, recovers via Archive::restore into timetable-recovered-*.sqlite3, and reopens cleanly on restart.",
+          "Opening a database with user_version > 2 returns an error from Store::open."
+        ],
+        "windows_manual": [
+          "Launching a second Dawkly instance against the active Windows workspace activates the existing window instead of corrupting the database, and unrecoverable startup errors show the native MessageBoxW error dialog on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 1,
+      "code_owners": [
+        "crates/dawkly-core/src/view_state.rs",
+        "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/workspace/backup.rs",
+        "src/session.rs",
+        "src/main.rs",
+        "src/files.rs",
+        "src/runtime.rs",
+        "src/platform/host.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::view_state::tests::view_and_choice_history_persist_and_invalid_data_is_rejected",
+        "dawkly::session::tests::exclusive_workspace_and_restart",
+        "dawkly-core::v0_0_1_and_recovery::recovering_active_workspace_pointers_and_commit_validation_hold",
+        "dawkly-core::workspace::backup::tests::damaged_database_remains_in_place_on_recovery_and_restart",
+        "dawkly::workflows::picker_clipboard_and_editors::picker_oneoff_duration_clipboard_and_activity_deletion_follow_rules"
+      ],
+      "oracle_gaps": [
+        "Windows 10/11 desktop MessageBoxW startup error and live second-instance window activation require manual OS checks."
+      ],
+      "decision_ids": []
+    },
+    {
+      "id": "DATA-03",
+      "name": "Serialized Async Edit Pipeline (Session::commit / Session::accept) & Error Handling",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Keep UI drafts isolated from committed state, serialize at most one asynchronous SQLite commit at a time (Session::pending), and ensure failed writes surface an error, abort deferred window close, leave history, suggestion scores, and schedule unchanged, and allow retry after recovery.",
+      "invariants": [
+        "Session::commit ignores new commit requests while self.pending is true, and App::update drops non-system/edit messages while session.pending is true.",
+        "Unchanged commits (self.data == data for Edit, Preferences, Library) short-circuit with Message::Cancel without touching SQLite or History.",
+        "On Message::Saved(change, Ok(data)), pending clears, Session::data updates, Session::accept advances History and choice scores (persisting choices via sync_view), grid state refreshes, runtime wakes, and any deferred CloseIntent executes.",
+        "On Message::Saved(_, Err(error)), pending and closing clear (no premature close), transient selection/choice/after_description state clears, self.error displays the failure, and Session::data, Store::workspace, History, choices, and scores remain unchanged.",
+        "Subsequent edits and commits succeed normally after the underlying store failure is resolved.",
+        "Message::FileDone(Err(error)) clears pending and closing (no close on failure) and displays self.error."
+      ],
+      "non_goals": [
+        "Queuing multiple concurrent edits while an async SQLite write is in flight.",
+        "Retrying failed disk writes automatically without user action."
+      ],
+      "oracle": {
+        "automated": [
+          "App-level workflow test injecting a rejected write and pending Message::Close during Session::commit verifies self.error.is_some(), self.closing.is_none(), !self.session.pending, unchanged session.data/History/scores, and clean retry after clearing the failure."
+        ],
+        "windows_manual": [
+          "Optional manual check when disk/permissions fail during an edit or close."
+        ]
+      },
+      "phase": 1,
+      "code_owners": [
+        "src/session.rs",
+        "src/update.rs",
+        "src/actions.rs"
+      ],
+      "existing_tests": [
+        "dawkly::workflows::note_cancel_and_commit_preserve_the_reaction_and_support_undo",
+        "dawkly::workflows::error_recovery_and_restore::error_paths_deferred_close_and_restore_preserve_state"
+      ],
+      "oracle_gaps": [],
+      "decision_ids": []
+    },
+    {
+      "id": "DATA-04",
+      "name": "Undo / Redo History, Scoped Library Undo & Picker Choice Learning",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Provide a single linear undo/redo stack (up to 50 steps) shared across timetable and activity-library edits, scoping Settings-page undo/redo strictly to top-of-stack library edits, keeping preferences non-undoable, clearing history on backup restore, and keeping picker suggestion scores synchronized with undo/redo.",
+      "invariants": [
+        "History stores at most 50 undo entries (oldest evicted FIFO on push); any new Change::Edit or Change::Library clears redo.",
+        "Change::Undo and Change::Redo restore the target Schedule while preserving current preferences so intervening Change::Preferences are never reverted.",
+        "History::available(redo, library = true) returns true only when the top undo/redo entry has library == true; library undo never skips over a newer timetable Edit.",
+        "Change::Restore resets History (undo and redo empty) and clears Session::choices and scores.",
+        "When a Change::Edit records an activity picker ChoiceSample, Undo removes that sample from Session::choices and recomputes Session::scores, Redo restores it and recomputes scores, and both persist via sync_view.",
+        "Failed writes never consume, push, or clear History entries or picker scores."
+      ],
+      "non_goals": [
+        "Undoing preferences changes, Reset preferences, window/timeline view changes, or custom WAV sound imports.",
+        "Maintaining independent or branching undo stacks for library vs. timetable."
+      ],
+      "oracle": {
+        "automated": [
+          "Unit and workflow tests verifying 50-entry FIFO eviction, redo clearing on new edit, preferences preservation across Undo/Redo, scoped library undo rules, Restore clearing History/choices, failed write preservation of stack/scores, and picker score tracking across Edit -> Undo -> Redo."
+        ],
+        "windows_manual": [
+          "Verify Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z behavior in timetable and Settings -> Activities on desktop."
+        ]
+      },
+      "phase": 1,
+      "code_owners": [
+        "crates/dawkly-core/src/history.rs",
+        "crates/dawkly-core/src/workspace/choices.rs",
+        "src/session.rs",
+        "src/editor/picker.rs",
+        "src/keys.rs",
+        "src/update.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::history::tests::history_preserves_preferences_and_stops_at_restore",
+        "dawkly-core::workspace::choices::ranking_adapts_to_a_sustained_change",
+        "dawkly-core::recurrence_and_scale::history_evicts_past_50_and_clears_redo_on_new_edit",
+        "dawkly-core::activity_and_history::activity_suggestions_durations_scrub_sound_and_analyze_windows",
+        "dawkly::workflows::library_undo_is_scoped_and_picker_learning_follows_history",
+        "dawkly::workflows::note_cancel_and_commit_preserve_the_reaction_and_support_undo",
+        "dawkly::workflows::exact_minute_picker_and_custom_color_are_independent_changes",
+        "dawkly::workflows::menu_description_is_local_cancelable_and_undoable",
+        "dawkly::workflows::inline_activity_creation_is_explicit_in_both_pickers",
+        "dawkly::workflows::analyze_requires_save_and_keeps_planned_blocks_independent",
+        "dawkly::workflows::previous_week_preview_requires_shift_and_quick_copy_is_undoable",
+        "dawkly::workflows::error_recovery_and_restore::error_paths_deferred_close_and_restore_preserve_state"
+      ],
+      "oracle_gaps": [],
+      "decision_ids": [
+        "DEC-DATA-01"
+      ]
+    },
+    {
+      "id": "DATA-05",
+      "name": "Versioned Backup Archives (.dawkly) Export, Preview, Validation & Atomic Restore",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Export a full self-contained .dawkly JSON snapshot (activities, blocks, series, reaction choices, preferences, and base64-encoded custom WAV sounds) and restore it only after strict validation and creation of a pre-restore recovery snapshot.",
+      "invariants": [
+        "Archive files require the .dawkly extension, format == \"dawkly-backup\", version == 1, and size <= 256 MB (MAX_BYTES) on both read and write.",
+        "Archive::write_file writes atomically via a temporary file, sync_all(), and rename, cleaning up the temp file on failure.",
+        "Archive::read validates JSON structure, format/version, legacy sound replacement, validate_schedule, sound payloads (id > 0, unique, non-empty trimmed name, valid RIFF/WAVE <= 5 MB and 0 < duration <= 10s), valid #RGB / #RRGGBB colors, custom:<id> sound references, and strict validate_preferences before any store mutation.",
+        "Archive::preview summarizes activity, block, and sound counts for confirmation prior to replacement.",
+        "Normal Archive::restore writes a recovery snapshot under Backups/Recovery/ before mutating the DB; if recovery snapshot creation fails, replacement aborts and the active workspace remains unchanged.",
+        "Archive::replace atomically replaces activities, blocks, series, reaction-choices, preferences, and sounds; clears receipts and planning:* metadata; materializes elapsed repeat history; claims past reminder receipts against now; resets workspace-created; and increments backup-revision while preserving non-planning metadata."
+      ],
+      "non_goals": [
+        "Merging a backup archive into an existing workspace.",
+        "Restoring .dawkly archives with version != 1."
+      ],
+      "oracle": {
+        "automated": [
+          "Round-trip snapshot -> write -> read -> restore -> reopen verifies field-level equality across activities, blocks, repeat rules, notes, reactions, reaction choices, preferences, and custom WAV sounds.",
+          "Rejects >256 MB, malformed JSON, wrong extension, unsupported version, missing activity ID, invalid repeat/icon/reaction/color/preference, or dangling custom:<id> sound reference without modifying the active store.",
+          "Simulating an unwritable Backups directory proves replacement aborts without mutating the workspace."
+        ],
+        "windows_manual": [
+          "Native Windows Save/Open dialog backup export -> edit -> restore -> invalid backup rejection check per tests/acceptance/README.md on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 1,
+      "code_owners": [
+        "crates/dawkly-core/src/workspace/backup.rs",
+        "src/files.rs",
+        "src/actions.rs",
+        "src/update.rs",
+        "src/platform/dialog.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::workspace::backup::tests::a_versioned_archive_round_trips_schedule_and_wav",
+        "dawkly-core::workspace::backup::tests::invalid_archive_is_rejected_before_replacement",
+        "dawkly-core::workspace::backup::tests::replacement_requires_a_recovery_copy_and_drops_old_runtime_data",
+        "dawkly-core::workspace::backup::tests::damaged_database_remains_in_place_on_recovery_and_restart",
+        "dawkly-core::workspace::backup::tests::invalid_repeat_and_annotation_data_is_rejected_before_restore",
+        "dawkly-core::v0_0_1_and_recovery::automatic_backup_guards_retention_and_validation_bounds",
+        "dawkly::workflows::error_recovery_and_restore::error_paths_deferred_close_and_restore_preserve_state"
+      ],
+      "oracle_gaps": [
+        "Native Windows Save/Open dialog restore requires manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-DATA-02"
+      ]
+    },
+    {
+      "id": "DATA-06",
+      "name": "Automatic Daily Backups & 7-Day Retention",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Automatically create one .dawkly backup per calendar day when persistent workspace data (backup-revision) has changed since the last automatic backup, retaining the 7 most recent daily files.",
+      "invariants": [
+        "Automatic backups are written atomically to Backups/Automatic/automatic-YYYY-MM-DD.dawkly.",
+        "Automatic backup is skipped when store.is_recovering(), in --demo / --dense mode, when last-automatic-backup matches today's date OR current backup-revision, or when revision == 0 and the workspace is completely empty.",
+        "Automatic backup does not expand future repeat occurrences into persisted blocks.",
+        "last-automatic-backup ({ day, revision }) updates only after the backup file is written atomically.",
+        "Prunes automatic-YYYY-MM-DD.dawkly files in Backups/Automatic/ to retain at most the 7 newest dates (RETAIN = 7), ignoring unrelated entries."
+      ],
+      "non_goals": [
+        "Updating today's automatic backup file multiple times on the same calendar day (pending DEC-DATA-03).",
+        "Pruning manual recovery backups in Backups/Recovery/."
+      ],
+      "oracle": {
+        "automated": [
+          "Verifies skip on empty unrevised workspace, creation on first non-empty workspace (including standalone blocks), idempotency within the same day or unchanged revision, preservation of repeat rules without future expansion, and pruning to 7 newest files across >7 days.",
+          "Verifies skip when store.is_recovering() is true."
+        ],
+        "windows_manual": [
+          "None required beyond automated checks (daemon triggers automatic_backup at startup and every 900s)."
+        ]
+      },
+      "phase": 1,
+      "code_owners": [
+        "crates/dawkly-core/src/workspace/backup.rs",
+        "src/runtime.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::workspace::backup::tests::first_backup_includes_standalone_blocks_without_revision_metadata",
+        "dawkly-core::workspace::backup::tests::automatic_backups_follow_daily_changes_and_keep_seven",
+        "dawkly-core::workspace::backup::tests::automatic_archives_preserve_annotations_and_do_not_expand_future_rules",
+        "dawkly-core::v0_0_1_and_recovery::automatic_backup_guards_retention_and_validation_bounds",
+        "dawkly::runtime::lifecycle_tests::runtime_start_demo_skips_loop_and_check_handles_recovery_and_play_errors"
+      ],
+      "oracle_gaps": [],
+      "decision_ids": [
+        "DEC-DATA-03"
+      ]
+    },
+    {
+      "id": "DATA-07",
+      "name": "Date-Range JSON Exchange (Export & Atomic Import) & Week Copy",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Export resolved occurrences over an inclusive date range [from, through] as a portable .json (Dawkly range v1) file without repeat rules or local IDs, preview and atomically import range files with duplicate suppression and library matching, and copy prior-week occurrences onto a target week.",
+      "invariants": [
+        "Range files require .json extension, UTF-8 text, size <= 256 MB (MAX_BYTES), format == \"Dawkly range\", version == 1, and valid YYYY-MM-DD with from <= through.",
+        "export_range exports materialized and repeat-generated occurrences overlapping [from, through] as concrete entries, omits note unless notes == true and non-empty, and never exports repeat rules, reactions, alerts, or local IDs.",
+        "plan_import validates every entry before mutating (start < end within FIRST_MINUTE..=LAST_MINUTE, overlapping [from, through], non-empty trimmed name <= 60 UTF-16, description <= 500 UTF-16, valid hex color, icon only when standalone == true and valid_icon); any invalid entry aborts the entire import without modifying Schedule or allocating IDs.",
+        "Duplicate suppression on import skips any incoming entry whose (name_key, start, end) collides with an existing block, a repeat occurrence on the incoming day, or an earlier accepted entry in the same file.",
+        "Non-standalone imports reuse an existing non-removed library activity matching name_key or append a new activity and set description_override when the imported description differs from the activity default.",
+        "copy_week shifts selected non-template-unmoved blocks by +1 week, clears notes/reactions/series fields, and skips exact (activity_id, title, start, end) duplicates."
+      ],
+      "non_goals": [
+        "Importing repeat rules, reminder alerts, or emoji reactions via .json range files.",
+        "Overwriting existing blocks on collision during import or copy."
+      ],
+      "oracle": {
+        "automated": [
+          "Parity and core tests verify round-trip export (with and without notes), standalone block preservation, duplicate suppression across blocks/repeats/re-imports, all-or-nothing rejection of malformed files/entries, UTF-8 and 256 MB bounds, extension check, and copy_week skipping unmoved series occurrences.",
+          "App-level workflow test covering FileAction::Import -> preview -> Panel::Import save -> Undo/Redo."
+        ],
+        "windows_manual": [
+          "Native Windows file dialog for Range Export and Import .json files on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 1,
+      "code_owners": [
+        "crates/dawkly-core/src/range.rs",
+        "crates/dawkly-core/src/workspace/backup.rs",
+        "src/files.rs",
+        "src/actions.rs",
+        "src/editor/planning.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::parity::range_roundtrip_and_duplicate_suppression",
+        "dawkly-core::parity::standalone_import_uses_the_validated_title",
+        "dawkly-core::parity::invalid_range_is_rejected_before_ids_or_changes",
+        "dawkly-core::parity::copy_skips_unmoved_series",
+        "dawkly-core::storage::standalone_round_trip",
+        "dawkly-core::workspace::backup::tests::range_files_use_utf8_and_do_not_accept_backup_extensions",
+        "dawkly-core::recurrence_and_scale::range_import_validation_and_analyze_edge_cases",
+        "dawkly::workflows::picker_clipboard_and_editors::picker_oneoff_duration_clipboard_and_activity_deletion_follow_rules"
+      ],
+      "oracle_gaps": [
+        "Native Windows file dialogs for Range Export and Import require manual Windows 10/11 verification."
+      ],
+      "decision_ids": []
+    },
+    {
+      "id": "DATA-08",
+      "name": "v0.0.1 Compatibility, Schema Migration & Auxiliary State (view_state, sounds)",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Maintain full read, write, and upgrade compatibility with v0.0.1 databases (user_version 1 and 2) and .dawkly archives (version 1), normalize legacy built-in sound names, and persist timeline view state, picker choice samples, and custom WAV audio safely.",
+      "invariants": [
+        "Store::open supports user_version 0 (initialized as v1), user_version 1 (upgraded transactionally to user_version 2 nullable blocks.activity_id on the first write containing a standalone block or template), and user_version 2.",
+        "Legacy generated sound names \"Chime\" and \"Soft bell\" in preferences.reminderDefaults, activity alerts, block alerts, and repeat template alerts normalize to \"windows-default\" on Store::open, save_with_receipts, and Archive::read.",
+        "Custom sound imports (import_sound) reject blank/whitespace-only names and accept only valid RIFF/WAVE payloads <= 5 MB with decoded duration > 0s and <= 10.0s, assigning custom:<id>. Users can rename and delete imported custom sounds via UI (owner review #10).",
+        "view_state::Store::sync_view rejects invalid Timeline (zoom outside [1, 1.25, 1.5, 2, 2.5, 3], minute outside 0..=1440, active_range outside scale::RATIOS) and invalid choices (len > 384, empty/whitespace name, > 256 UTF-16 units, or at < 0); Store::choices() filters/sorts/bounds to 384 on read.",
+        "Session::load_view reads dawly.timeline-view.v1."
+      ],
+      "non_goals": [
+        "Direct in-place opening or migration of obsolete pre-Iced Tauri workspaces."
+      ],
+      "oracle": {
+        "automated": [
+          "Opening tests/fixtures/schedule/legacy-v1.sql (user_version = 1), editing, round-tripping through .dawkly archive, and upgrading to user_version = 2 on first standalone block write without losing rows or annotations.",
+          "Opening frozen v0.0.1 user_version = 2 SQLite and v0.0.1 .dawkly archive fixtures once added per the 2026-12-22 v0.0.1 compatibility decision.",
+          "Replacing \"Chime\" and \"Soft bell\" with \"windows-default\" on DB open and archive read.",
+          "Validating sync_view rejection of invalid zoom/minute/activeRange/choices and validate_wav bounds."
+        ],
+        "windows_manual": [
+          "Upgrading an installed v0.0.1 copy on Windows 10 and Windows 11 preserves existing %LOCALAPPDATA%\\Dawkly data per tests/acceptance/README.md."
+        ]
+      },
+      "phase": 1,
+      "code_owners": [
+        "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/view_state.rs",
+        "src/session.rs",
+        "src/files.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::storage::legacy_workspace_and_backup_round_trip",
+        "dawkly-core::v0_0_1_and_recovery::v0_0_1_database_and_archive_fixtures_round_trip",
+        "dawkly-core::storage::standalone_round_trip",
+        "dawkly-core::v0_0_1_and_recovery::sound_validation_reconcile_ticks_and_receipt_pruning",
+        "dawkly-core::workspace::tests::opening_an_old_workspace_replaces_generated_sounds_only",
+        "dawkly-core::view_state::tests::view_and_choice_history_persist_and_invalid_data_is_rejected",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align"
+      ],
+      "oracle_gaps": [
+        "In-place upgrade of an installed v0.0.1 copy requires manual Windows 10/11 verification."
+      ],
+      "decision_ids": []
+    }
+  ]
+}

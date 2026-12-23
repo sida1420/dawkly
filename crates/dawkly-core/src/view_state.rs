@@ -29,7 +29,7 @@ pub fn exclusive(directory: &Path) -> Result<File> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(directory.join("iced.lock"))?;
+        .open(directory.join("dawkly.lock"))?;
     lock.try_lock()
         .map_err(|_| "This workspace is open in another version of Dawkly.")?;
     Ok(lock)

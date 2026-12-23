@@ -18,13 +18,12 @@ use windows_sys::Win32::{
         HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
         Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GetCursorPos, GetSystemMenu, GetWindowRect, IsIconic, IsZoomed, PostMessageW,
-            SetWindowPos, TrackPopupMenu, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO,
-            NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-            WM_CLOSE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_GETMINMAXINFO,
+            GetWindowRect, IsIconic, IsZoomed, PostMessageW, SetWindowPos, HTTOP, HTTOPLEFT,
+            HTTOPRIGHT, MINMAXINFO, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME,
+            SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, WM_CLOSE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_GETMINMAXINFO,
             WM_GETTITLEBARINFOEX, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
-            WM_NCMOUSELEAVE, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND,
+            WM_NCMOUSELEAVE, WM_SHOWWINDOW, WM_SIZE,
         },
     },
 };
@@ -62,31 +61,14 @@ unsafe fn frame_data(root: HWND) -> Option<usize> {
     (GetWindowSubclass(root, Some(frame_proc), FRAME_ID, &mut data) != 0).then_some(data)
 }
 
+/// Update the draggable toolbar insets in logical units.
+///
 /// # Safety
 /// The caller owns the window on the current UI thread.
-pub unsafe fn show_system_menu(root: HWND) {
-    if !integrated(root) {
-        return;
-    }
-    // Use this HWND’s standard menu, including Windows’ current enabled commands.
-    unsafe {
-        let menu = GetSystemMenu(root, 0);
-        let mut cursor = POINT::default();
-        if menu.is_null() || GetCursorPos(&mut cursor) == 0 {
-            return;
-        }
-
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            cursor.x,
-            cursor.y,
-            0,
-            root,
-            null_mut(),
-        );
-        if command != 0 {
-            PostMessageW(root, WM_SYSCOMMAND, command as WPARAM, 0);
+pub unsafe fn set_insets(root: HWND, insets: (i32, i32)) {
+    if let Some(frame) = unsafe { frame_data(root) } {
+        unsafe {
+            caption::Frame::borrow(frame).insets.set(insets);
         }
     }
 }
@@ -223,19 +205,22 @@ unsafe extern "system" fn frame_proc(
                 y: (lparam >> 16) as i16 as i32,
             };
             let mut rect = RECT::default();
-            if ScreenToClient(root, &mut p) != 0
-                && GetClientRect(root, &mut rect) != 0
-                && (0..rect.right).contains(&p.x)
-                && (0..pixels(root, HEIGHT_DIP)).contains(&p.y)
-            {
-                let (left, right) = caption.insets;
-                return if (pixels(root, left)..rect.right - pixels(root, right + WIDTH_DIP))
-                    .contains(&p.x)
-                {
-                    HTCAPTION as LRESULT
-                } else {
-                    HTCLIENT as LRESULT
-                };
+            if ScreenToClient(root, &mut p) != 0 && GetClientRect(root, &mut rect) != 0 {
+                let (left, right) = caption.insets.get();
+                if (0..rect.right).contains(&p.x) && (0..pixels(root, HEIGHT_DIP)).contains(&p.y) {
+                    return if in_caption_drag_strip(
+                        p.x,
+                        p.y,
+                        rect.right,
+                        pixels(root, HEIGHT_DIP),
+                        pixels(root, left),
+                        pixels(root, right + WIDTH_DIP),
+                    ) {
+                        HTCAPTION as LRESULT
+                    } else {
+                        HTCLIENT as LRESULT
+                    };
+                }
             }
         }
         WM_NCDESTROY => {
@@ -296,5 +281,27 @@ pub unsafe fn announce(root: HWND, text: &str) {
             &BSTR::from(text),
             &BSTR::from("Dawkly.Focus"),
         );
+    }
+}
+
+fn in_caption_drag_strip(x: i32, y: i32, right: i32, height_px: i32, left_inset_px: i32, right_inset_px: i32) -> bool {
+    (0..right).contains(&x)
+        && (0..height_px).contains(&y)
+        && (left_inset_px..right - right_inset_px).contains(&x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_caption_drag_strip;
+
+    #[test]
+    fn caption_drag_strip_respects_dynamic_insets() {
+        // Timetable view insets (252, 108) + 144 caption width => right reserve 252
+        assert!(!in_caption_drag_strip(100, 16, 1000, 38, 252, 252));
+        assert!(in_caption_drag_strip(300, 16, 1000, 38, 252, 252));
+        // Settings view insets (0, 108) + 144 caption width => left 0 is draggable
+        assert!(in_caption_drag_strip(100, 16, 1000, 38, 0, 252));
+        assert!(!in_caption_drag_strip(800, 16, 1000, 38, 0, 252));
+        assert!(!in_caption_drag_strip(100, 40, 1000, 38, 0, 252));
     }
 }

@@ -469,6 +469,32 @@ impl App {
         hits.clear();
         let mut top = None;
         let mut hint = None;
+        if self.editor.is_none() && grid.corner.is_none() && grid.ghosts.is_empty() {
+            if let Some(link) = &grid.hovered_link {
+                const PAD: u16 = 8;
+                const SIZE: u32 = 11;
+                let max_w = (size.width - 8.).max(60.);
+                let bounds = text_bounds(&link.raw, max_w - f32::from(2 * PAD), SIZE, false);
+                let width = (bounds.width.ceil() + f32::from(2 * PAD)).min(max_w);
+                let height = (bounds.height.ceil() + 8.).max(22.);
+                let x = link.area.x.clamp(2., (size.width - width - 2.).max(2.));
+                let y = if link.area.y + link.area.height + 4. + height <= size.height - 2. {
+                    link.area.y + link.area.height + 4.
+                } else {
+                    (link.area.y - height - 4.).max(2.)
+                };
+                let tip = container(
+                    text(link.raw.clone())
+                        .size(SIZE)
+                        .shaping(iced_core::text::Shaping::Advanced)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                )
+                .width(width)
+                .padding([4, PAD])
+                .style(crate::style::panel);
+                hint = Some(pin(tip).x(x).y(y));
+            }
+        }
         let boxes = grid.layout.get(grid, size);
         for (n, &(index, rect, day)) in boxes.iter().enumerate() {
             let preview = index >= grid.blocks.len();
@@ -481,7 +507,8 @@ impl App {
             let block = grid.display_block(index);
             let movement = motion.filter(|_| grid.active_at_clock(index, day));
             let hot = !dragging && grid.hot == Some(key) && movement.is_none();
-            if hot
+            if hint.is_none()
+                && hot
                 && self.editor.is_none()
                 && grid.corner.is_none()
                 && grid.ghosts.is_empty()
@@ -540,6 +567,8 @@ impl App {
             let (label, Size { width, height }) = if expanded {
                 let draft = if is_edit {
                     editing.unwrap().note.text()
+                } else if grid.compact_links {
+                    crate::editor::compact_link_text(note)
                 } else {
                     note.to_owned()
                 };
@@ -706,7 +735,7 @@ impl App {
             } else {
                 let ink = Color::from_rgb8(21, 38, 55);
                 let linked = if expanded {
-                    crate::editor::linked_text(note, None, ink, NOTE_SIZE, LINE)
+                    crate::editor::linked_text(note, None, ink, NOTE_SIZE, LINE, grid.compact_links)
                 } else {
                     None
                 };

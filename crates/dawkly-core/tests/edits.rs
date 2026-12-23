@@ -21,7 +21,13 @@ fn clock_edits_preserve_whole_days_and_minutes() {
         edit_clock_range((0, DAY + 60), "11:45 PM", "12:15AM"),
         Some((1425, 2 * DAY + 15))
     );
-    assert_eq!(edit_clock_range((0, 30), "24:00", "09:00"), None);
+    assert_eq!(
+        edit_clock_range((0, 30), "24:00", "09:00"),
+        Some((DAY, DAY + 540))
+    );
+    assert_eq!(edit_clock_range((0, 30), "09:00", "24:00"), Some((540, DAY)));
+    assert_eq!(edit_clock_range((0, 30), "24:00", "24:00"), None);
+    assert_eq!(edit_clock_range((0, 30), "24:01", "09:00"), None);
     assert_eq!(edit_clock_range((0, 30), "9:3", "09:00"), None);
     assert_eq!(edit_clock_range((0, 30), "12:00 am", "0:00"), None);
 }
@@ -70,11 +76,12 @@ fn activity_removal_and_duration_scopes() {
     duplicate.id = "new".into();
     duplicate.name = " ＳＴＵＤＹ ".into();
     assert!(s.save_activity(duplicate.clone()).is_err());
-    s.remove_saved_activity("a");
+    s.remove_saved_activity("a", 0);
     s.save_activity(duplicate).unwrap();
-    assert_eq!(s.activities.len(), 2);
+    assert_eq!(s.activities.len(), 1);
     assert_eq!(s.blocks.len(), 3);
-    assert_eq!(s.suggestions("study", &Default::default()).options.len(), 1);
+    assert!(s.blocks.iter().all(|b| b.standalone() && b.profile.title.as_deref() == Some("Study")));
+    assert_eq!(s.suggestions("study", &Default::default()).options.len(), 2);
 }
 #[test]
 fn reactions_toggle_and_use_a_bounded_history() {

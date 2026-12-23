@@ -27,6 +27,14 @@ pub fn clock(m: i64) -> String {
     format!("{:02}:{:02}", t / 60, t % 60)
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoveredLink {
+    pub card: usize,
+    pub url: url::Url,
+    pub raw: String,
+    pub area: Rectangle,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum ClickTarget {
     Card(usize, CardPart),
@@ -67,7 +75,9 @@ pub struct Grid {
     note_hits: std::cell::RefCell<Vec<(Corner, Rectangle)>>,
     pub hot: Option<Corner>,
     pub corner: Option<Corner>,
+    pub hovered_link: Option<HoveredLink>,
     descriptions: bool,
+    pub compact_links: bool,
     pub(super) scale: DayScale,
     pub viewport: Viewport,
     pub scale_week: i64,
@@ -195,8 +205,10 @@ impl Grid {
             focus: None,
             hot: None,
             corner: None,
+            hovered_link: None,
             segment: None,
             descriptions: false,
+            compact_links: false,
             scale: DayScale::default(),
             viewport: Viewport::default(),
             scale_week: week,
@@ -255,6 +267,7 @@ impl Grid {
         self.generation += 1;
         self.cue = None;
         self.hot = None;
+        self.hovered_link = None;
         self.slot = None;
         self.focus = None;
         self.corner = None;
@@ -296,6 +309,8 @@ impl Grid {
         );
         self.restore_view(anchor);
         self.descriptions = prefs["descriptionDisplay"] == "block";
+        self.compact_links = prefs["compactLinks"].as_bool().unwrap_or(false);
+        self.hovered_link = None;
         self.wiggle = prefs["wiggle"].as_bool().unwrap_or(false);
         self.twelve = prefs["clock"] == "12";
         self.icons = prefs["blockIcons"].as_bool().unwrap_or(true);
@@ -339,6 +354,7 @@ impl Grid {
         self.preview_kind = kind;
     }
     pub fn drag_preview(&mut self, plan: Option<DropPlan>) {
+        self.hovered_link = None;
         match plan {
             Some(DropPlan::Resize(i, start, end)) => {
                 let mut block = self.blocks[i].clone();
@@ -730,20 +746,22 @@ impl canvas::Program<Message> for Grid {
             Event::Mouse(Mouse::CursorLeft)
                 if self.hot.is_some()
                     || self.corner.is_some()
+                    || self.hovered_link.is_some()
                     || state.hovered_card.take().is_some() =>
             {
                 if self.hot.is_some() || self.corner.is_some() {
                     return Some(Action::publish(Message::Hover(None, None)));
+                }
+                if self.hovered_link.is_some() {
+                    return Some(Action::publish(Message::LinkHover(None)));
                 }
                 return Some(Action::request_redraw());
             }
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.modifiers = *m;
                 if let Some(d) = &mut state.drag {
-                    // Allow push to engage or disengage after crossing the
-                    // drag threshold. Keep a Ctrl-copy latched until drop.
-                    if matches!(d.intent, Some(Transfer::Move | Transfer::Push)) {
-                        d.intent = Some(Transfer::from_modifiers(false, m.alt() && !m.control()));
+                    if d.mode == Mode::Move && d.started() {
+                        d.intent = Some(Transfer::from_modifiers(m.control(), m.alt()));
                     }
                     if d.hit.is_some()
                         && matches!(d.mode, Mode::Start | Mode::End | Mode::Move)
@@ -787,6 +805,9 @@ impl canvas::Program<Message> for Grid {
                 );
                 if view != self.viewport {
                     return publish(Message::View(view));
+                }
+                if self.hovered_link.is_some() {
+                    return publish(Message::LinkHover(None));
                 }
             }
             Event::Mouse(Mouse::ButtonPressed(button @ (Button::Left | Button::Right))) => {
@@ -869,9 +890,25 @@ impl canvas::Program<Message> for Grid {
                             .map(|(i, _, day)| Corner(i, day))
                     });
                     let surface_hot = self.surface_hot(hot);
+                    let link_hover = if self.compact_links && corner.is_none() {
+                        point.and_then(|p| {
+                            self.hit(b, p)
+                                .and_then(|(i, _, _)| self.paint_cache.link_hit_at(i, p))
+                        })
+                    } else {
+                        None
+                    };
+                    if link_hover.is_some() && link_hover != self.hovered_link {
+                        state.hovered_card = hot;
+                        return publish(Message::LinkHover(link_hover));
+                    }
                     if (self.hot, self.corner) != (surface_hot, corner) {
                         state.hovered_card = hot;
                         return publish(Message::Hover(surface_hot, corner));
+                    }
+                    if link_hover != self.hovered_link {
+                        state.hovered_card = hot;
+                        return publish(Message::LinkHover(link_hover));
                     }
                     let card_changed = state.hovered_card != hot;
                     state.hovered_card = hot;
@@ -906,7 +943,7 @@ impl canvas::Program<Message> for Grid {
                         return Some(Action::capture());
                     }
                 }
-                if d.mode == Mode::Move && d.intent.is_none() && d.origin.distance(d.current) > 3. {
+                if d.mode == Mode::Move && d.origin.distance(d.current) > 3. {
                     d.intent = Some(Transfer::from_modifiers(
                         state.modifiers.control(),
                         state.modifiers.alt(),
@@ -933,7 +970,7 @@ impl canvas::Program<Message> for Grid {
                             .position_in(b)
                             .is_some_and(|p| p.distance(ruler.origin) <= 3.)
                         {
-                            return publish(Message::EndRuler(Viewport::default()));
+                            return publish(Message::EndRuler(ruler.initial));
                         }
                         return publish(Message::EndRuler(self.viewport));
                     }
@@ -946,7 +983,7 @@ impl canvas::Program<Message> for Grid {
                 if *button != expected {
                     return None;
                 }
-                let d = state.drag.take()?;
+                let mut d = state.drag.take()?;
                 if d.generation != self.generation || d.week != self.week {
                     return publish(Message::AbortGesture);
                 }
@@ -977,8 +1014,8 @@ impl canvas::Program<Message> for Grid {
                                     return publish(Message::Link(url));
                                 }
                             }
-                            if let Some(url) = self.paint_cache.link_at(i, d.origin) {
-                                return publish(Message::Link(url));
+                            if let Some(hit) = self.paint_cache.link_hit_at(i, d.origin) {
+                                return publish(Message::Link(hit.url));
                             }
                         }
                         let (anchor, action) = if context {
@@ -1012,6 +1049,12 @@ impl canvas::Program<Message> for Grid {
                 if d.mode == Mode::Select {
                     let ids = self.marquee(&d, b.size());
                     return publish(Message::Group(ids));
+                }
+                if d.mode == Mode::Move {
+                    d.intent = Some(Transfer::from_modifiers(
+                        state.modifiers.control(),
+                        state.modifiers.alt(),
+                    ));
                 }
                 if let Some(plan) = self.plan(&d, b.size(), state.modifiers, false, &mut None) {
                     return publish(Message::Drop(plan));

@@ -72,7 +72,12 @@ impl Editor {
         self.every = settings.interval.to_string();
         self.until = settings.until_day.map(date).unwrap_or_default();
         self.start = grid.time(settings.minute);
-        self.end = grid.time((settings.minute + settings.duration).rem_euclid(DAY));
+        let end_minute = (settings.minute + settings.duration).rem_euclid(DAY);
+        let wrap = i64::from(end_minute <= settings.minute);
+        let base = end_minute - settings.minute + wrap * DAY;
+        let extra_days = (settings.duration - base).max(0) / DAY;
+        self.end = grid.time(end_minute);
+        self.repeat_days = extra_days.to_string();
         self.repeat = Some(settings);
         self.repeat_source = Some(b.clone());
     }
@@ -84,15 +89,25 @@ impl Editor {
         } else {
             r.until_day = None;
         }
-        let start = clock_minutes(&self.start)?;
+        let start = clock_minutes(&self.start).filter(|&m| m < DAY)?;
         let end = clock_minutes(&self.end)?;
-        if start != r.minute || end != (r.minute + r.duration).rem_euclid(DAY) {
-            r.minute = start;
-            r.duration = (end - r.minute).rem_euclid(DAY);
-            if r.duration == 0 {
-                return None;
-            }
+        let extra_days: i64 = if self.repeat_days.trim().is_empty() {
+            0
+        } else {
+            self.repeat_days.trim().parse().ok()?
+        };
+        if extra_days < 0 {
+            return None;
         }
+        let wrap = i64::from(end <= start);
+        let duration = extra_days
+            .checked_mul(DAY)?
+            .checked_add((end - start) + wrap * DAY)?;
+        if duration <= 0 {
+            return None;
+        }
+        r.minute = start;
+        r.duration = duration;
         Some(r)
     }
 }
@@ -285,17 +300,32 @@ impl App {
                     }
                     c = c.push(days);
                 }
-                c = c.push(time_fields(e)).push(
-                    row![
-                        pick(
-                            "No end",
-                            e.until.is_empty(),
-                            Message::Field(Field::Until(String::new()))
-                        ),
-                        date_button(&e.until, Target::Until, e.range.0.div_euclid(DAY) + 28)
-                    ]
-                    .spacing(6),
-                );
+                c = c
+                    .push(time_fields(e))
+                    .push(
+                        row![
+                            text("Extra days").size(13),
+                            crate::text_menu::input(
+                                text_input("0", &e.repeat_days)
+                                    .width(56)
+                                    .on_input(|s| Message::Field(Field::RepeatDays(s)))
+                                    .on_submit(Message::Save)
+                            )
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                    )
+                    .push(
+                        row![
+                            pick(
+                                "No end",
+                                e.until.is_empty(),
+                                Message::Field(Field::Until(String::new()))
+                            ),
+                            date_button(&e.until, Target::Until, e.range.0.div_euclid(DAY) + 28)
+                        ]
+                        .spacing(6),
+                    );
                 if self.repeat_plan(e).is_some() {
                     *footer = Some(save_actions());
                 } else {

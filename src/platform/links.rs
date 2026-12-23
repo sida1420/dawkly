@@ -133,10 +133,7 @@ fn words(
         })
 }
 
-pub fn open(handle: isize, url: &Url) -> Result<(), String> {
-    if url.scheme() == "file" {
-        return file::open(handle, url);
-    }
+fn validate_web_url(url: &Url) -> Result<(), String> {
     if !matches!(url.scheme(), "http" | "https")
         || !url.has_host()
         || !url.username().is_empty()
@@ -144,6 +141,14 @@ pub fn open(handle: isize, url: &Url) -> Result<(), String> {
     {
         return Err("Choose a valid HTTP or HTTPS link.".into());
     }
+    Ok(())
+}
+
+pub fn open(handle: isize, url: &Url) -> Result<(), String> {
+    if url.scheme() == "file" {
+        return file::open(handle, url);
+    }
+    validate_web_url(url)?;
     shell_open(handle, url.as_str())
 }
 
@@ -242,4 +247,33 @@ fn filenames_do_not_turn_into_websites() {
         ranges(s).map(|(r, _)| &s[r]).collect::<Vec<_>>(),
         [r"C:\docs\a.txt", "example.org"]
     );
+}
+
+#[test]
+fn explicit_ipv4_web_urls_are_allowed_while_bare_ipv4_stays_rejected() {
+    let desc = "Local http://127.0.0.1:8080 and (https://192.168.0.1/path?a=1#frag).";
+    let found: Vec<_> = ranges(desc)
+        .map(|(r, u)| (&desc[r], u.to_string()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("http://127.0.0.1:8080", "http://127.0.0.1:8080/".to_owned()),
+            (
+                "https://192.168.0.1/path?a=1#frag",
+                "https://192.168.0.1/path?a=1#frag".to_owned()
+            ),
+        ]
+    );
+    for (_, url) in ranges(desc) {
+        assert!(validate_web_url(&url).is_ok(), "{url}");
+    }
+    assert_eq!(
+        links("127.0.0.1:8080 192.168.0.1/path http://me:pw@127.0.0.1:8080 http://999.999.999.999/")
+            .count(),
+        0
+    );
+    assert!(validate_web_url(&Url::parse("http://me:pw@127.0.0.1:8080").unwrap()).is_err());
+    assert!(open(0, &Url::parse("ftp://example.org/").unwrap()).is_err());
+    assert!(open(0, &Url::parse("file:///C:/nonexistent-dawkly-test-path-99999.txt").unwrap()).is_err());
 }

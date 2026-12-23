@@ -28,6 +28,11 @@ impl App {
         let Some(window) = self.main else {
             return Task::none();
         };
+        if !matches!(op, FileAction::Restore) && self.session.store.lock().unwrap().is_recovering()
+        {
+            self.error = Some("Restore your timetable first.".into());
+            return Task::none();
+        }
         self.session.pending = true;
         let owner = self.handle;
         let store = self.session.store.clone();
@@ -51,7 +56,7 @@ impl App {
                         let Some(path) = path? else {
                             return Ok(Outcome::Cancel);
                         };
-                        if matches!(op, FileAction::Backup | FileAction::Export(..))
+                        if !matches!(op, FileAction::Restore)
                             && store.lock().unwrap().is_recovering()
                         {
                             return Err("Restore your timetable first.".into());

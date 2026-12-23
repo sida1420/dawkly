@@ -9,13 +9,14 @@ pub fn name_key(s: &str) -> String {
 pub enum Choice<'a> {
     Select(&'a Activity),
     Restore(&'a Activity),
+    OneOff(String),
     Create(String),
 }
 impl Choice<'_> {
     pub fn name(&self) -> &str {
         match self {
             Self::Select(a) | Self::Restore(a) => &a.name,
-            Self::Create(name) => name,
+            Self::OneOff(name) | Self::Create(name) => name,
         }
     }
 }
@@ -134,7 +135,8 @@ impl Activity {
 }
 impl Schedule {
     pub fn suggestions(&self, query: &str, scores: &HashMap<String, f64>) -> Suggestions<'_> {
-        let q = name_key(query);
+        let trimmed = query.trim();
+        let q = name_key(trimmed);
         let typo = q.chars().count() >= 4;
         let mut matches: Vec<_> = self
             .activities
@@ -155,38 +157,57 @@ impl Schedule {
             })
             .collect();
         matches.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.total_cmp(&a.2)));
-        let exact = matches.first().is_some_and(|a| a.1 == 0);
-        let strong = matches.first().is_none_or(|(a, t, _)| {
-            a.profile.archived != Some(true)
-                && (exact || *t <= 2 && matches.get(1).is_none_or(|b| b.1 != *t))
-        });
-        let mut options: Vec<_> = matches
-            .into_iter()
-            .map(|(a, ..)| {
-                if a.profile.archived == Some(true) {
-                    Choice::Restore(a)
-                } else {
-                    Choice::Select(a)
-                }
-            })
-            .collect();
-        if !q.is_empty() && !exact {
-            options.push(Choice::Create(query.trim().to_owned()));
+        fn choice(a: &Activity) -> Choice<'_> {
+            if a.profile.archived == Some(true) {
+                Choice::Restore(a)
+            } else {
+                Choice::Select(a)
+            }
         }
+        if q.is_empty() {
+            return Suggestions {
+                options: matches.into_iter().map(|(a, ..)| choice(a)).collect(),
+                default: None,
+            };
+        }
+        let exact = matches.first().is_some_and(|a| a.1 == 0);
+        let split = matches.partition_point(|(_, t, _)| *t <= 3);
+        let weak = matches.split_off(split);
+        let mut options: Vec<_> = matches.into_iter().map(|(a, ..)| choice(a)).collect();
+        options.push(Choice::OneOff(trimmed.to_owned()));
+        if !exact {
+            options.push(Choice::Create(trimmed.to_owned()));
+        }
+        options.extend(weak.into_iter().map(|(a, ..)| choice(a)));
         Suggestions {
             options,
-            default: (!q.is_empty() && strong).then_some(0),
+            default: Some(0),
         }
     }
-    pub fn remove_saved_activity(&mut self, id: &str) {
-        let referenced = self.blocks.iter().any(|b| b.activity_id == id) || self.has_template(id);
-        self.activities.retain_mut(|a| {
-            if a.id != id {
-                return true;
+    pub fn remove_saved_activity(&mut self, id: &str, now: i64) {
+        for rule_id in self.series_for_activity(id) {
+            self.break_repeat(&rule_id, now);
+        }
+        let activity = self.activities.iter().find(|a| a.id == id).cloned();
+        for b in &mut self.blocks {
+            if b.activity_id == id {
+                b.activity_id.clear();
+                if b.profile.title.is_none() {
+                    if let Some(ref a) = activity {
+                        b.profile.title = Some(a.name.clone());
+                    }
+                }
+                if b.profile.icon.is_none() {
+                    if let Some(ref a) = activity {
+                        b.profile.icon.clone_from(&a.profile.icon);
+                    }
+                }
+                b.profile.series_id = None;
+                b.profile.original_day = None;
+                b.profile.original_start = None;
             }
-            a.profile.removed_from_library = Some(true);
-            referenced
-        });
+        }
+        self.activities.retain(|a| a.id != id);
     }
     pub fn save_activity(&mut self, mut activity: Activity) -> Result<(), &'static str> {
         activity.name = activity.name.trim().to_string();

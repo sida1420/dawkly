@@ -1,6 +1,6 @@
 //! The mouse and keyboard use the same ordered set of tray actions.
 use crate::{
-    now, platform,
+    platform,
     view::{action_style, symbol},
     App, Message,
 };
@@ -61,7 +61,7 @@ impl App {
         if submenu {
             [
                 ("1 hour", Message::Mute(60)),
-                ("Until tomorrow", Message::Mute(DAY - now().rem_euclid(DAY))),
+                ("Until tomorrow", Message::MuteTomorrow),
                 ("Until resumed", Message::Mute(-1)),
             ]
         } else {
@@ -158,6 +158,42 @@ impl App {
         }
     }
 
+    fn tray_error_banner(&self) -> Option<(String, f32)> {
+        let err = self.error.as_deref()?;
+        use iced_core::text::{Paragraph as _, Shaping, Text, Wrapping};
+        use iced_graphics::text::Paragraph;
+        use unicode_segmentation::UnicodeSegmentation;
+        let width = platform::TRAY_WIDTH - 14.;
+        let line_h = 14.;
+        let measure = |s: &str| {
+            Paragraph::with_text(Text {
+                content: s,
+                bounds: iced::Size::new(width, f32::INFINITY),
+                size: iced::Pixels(11.),
+                font: iced::Font::with_name("Segoe UI"),
+                line_height: iced::widget::text::LineHeight::Absolute(iced::Pixels(line_h)),
+                align_x: Default::default(),
+                align_y: iced::alignment::Vertical::Top,
+                shaping: Shaping::Advanced,
+                wrapping: Wrapping::WordOrGlyph,
+            })
+            .min_bounds()
+            .height
+        };
+        let single = measure(err);
+        let (shown, text_h) = if single <= 2. * line_h + 1. {
+            (err.to_owned(), single.max(line_h))
+        } else {
+            let cuts: Vec<_> = err.grapheme_indices(true).map(|(i, _)| i).collect();
+            let n = cuts
+                .partition_point(|&i| measure(&format!("{}…", &err[..i])) <= 2. * line_h + 1.);
+            let clipped = format!("{}…", err[..cuts[n.saturating_sub(1)]].trim_end());
+            let h = measure(&clipped).min(2. * line_h);
+            (clipped, h.max(line_h))
+        };
+        Some((shown, text_h.ceil() + 6.))
+    }
+
     pub(super) fn tray_height(&self) -> f32 {
         let t = self.grid.now;
         let schedule = &self.session.data.schedule;
@@ -171,6 +207,12 @@ impl App {
             height += 18.;
             if b.start.div_euclid(DAY) != t.div_euclid(DAY) {
                 height += 15.;
+            }
+        }
+        if let Some((_, h)) = self.tray_error_banner() {
+            height += h;
+            if s.current.is_none() && s.next.is_none() {
+                height += 2.;
             }
         }
         height
@@ -262,8 +304,24 @@ impl App {
                 c = c.push(line.push(text(clock).size(12)));
             }
         }
+        if let Some((err, _)) = self.tray_error_banner() {
+            if s.current.is_some() || s.next.is_some() {
+                c = c.push(rule::horizontal(1));
+            }
+            let danger = crate::style::colors(self.dark()).danger;
+            c = c.push(
+                container(
+                    text(err)
+                        .size(11)
+                        .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(14.)))
+                        .color(danger)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                )
+                .padding([2, 0]),
+            );
+        }
         c = c.push(space().height(Length::Fill));
-        if s.current.is_some() || s.next.is_some() {
+        if s.current.is_some() || s.next.is_some() || self.error.is_some() {
             c = c.push(rule::horizontal(1));
         }
         for (i, (label, msg)) in self.tray_actions(false).into_iter().enumerate() {

@@ -152,11 +152,7 @@ impl Schedule {
                     .is_some_and(|s| !entry.standalone || !crate::workspace::valid_icon(s))
                 || entry.activity.encode_utf16().count() > 60
                 || entry.description.encode_utf16().count() > 500
-                || entry.color.len() != 7
-                || !entry
-                    .color
-                    .strip_prefix('#')
-                    .is_some_and(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+                || !crate::workspace::valid_color(&entry.color)
             {
                 return Err(format!("Invalid block {}. No blocks imported.", i + 1).into());
             }

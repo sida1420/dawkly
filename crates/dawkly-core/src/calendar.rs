@@ -7,15 +7,61 @@ pub fn week_start(minute: i64, first_day: i64) -> i64 {
     let day = minute.div_euclid(DAY);
     (day - (day + 4 - first_day).rem_euclid(7)) * DAY
 }
-pub fn planned_time(blocks: &[Block], week_start: i64) -> std::collections::HashMap<&str, i64> {
-    let mut totals = std::collections::HashMap::new();
-    for b in blocks {
-        let minutes = b.end.min(week_start + WEEK) - b.start.max(week_start);
-        if minutes > 0 {
-            *totals.entry(b.group_id()).or_default() += minutes;
+fn union_minutes(mut intervals: Vec<(i64, i64)>) -> i64 {
+    if intervals.is_empty() {
+        return 0;
+    }
+    intervals.sort_unstable();
+    let mut total = 0;
+    let (mut cur_start, mut cur_end) = intervals[0];
+    for (start, end) in intervals.into_iter().skip(1) {
+        if start <= cur_end {
+            cur_end = cur_end.max(end);
+        } else {
+            total += cur_end - cur_start;
+            cur_start = start;
+            cur_end = end;
         }
     }
-    totals
+    total + (cur_end - cur_start)
+}
+
+pub fn planned_time(blocks: &[Block], week_start: i64) -> std::collections::HashMap<&str, i64> {
+    planned_time_with_options(blocks, week_start, false).0
+}
+
+pub fn planned_time_with_options(
+    blocks: &[Block],
+    week_start: i64,
+    deduplicate: bool,
+) -> (std::collections::HashMap<&str, i64>, i64) {
+    let mut totals = std::collections::HashMap::new();
+    if !deduplicate {
+        let mut overall = 0;
+        for b in blocks {
+            let minutes = b.end.min(week_start + WEEK) - b.start.max(week_start);
+            if minutes > 0 {
+                *totals.entry(b.group_id()).or_default() += minutes;
+                overall += minutes;
+            }
+        }
+        return (totals, overall);
+    }
+    let mut by_group: std::collections::HashMap<&str, Vec<(i64, i64)>> =
+        std::collections::HashMap::new();
+    let mut all = Vec::new();
+    for b in blocks {
+        let start = b.start.max(week_start);
+        let end = b.end.min(week_start + WEEK);
+        if end > start {
+            by_group.entry(b.group_id()).or_default().push((start, end));
+            all.push((start, end));
+        }
+    }
+    for (group, intervals) in by_group {
+        totals.insert(group, union_minutes(intervals));
+    }
+    (totals, union_minutes(all))
 }
 pub fn clock_minutes(input: &str) -> Option<i64> {
     let text = input.trim().to_ascii_uppercase();
@@ -43,7 +89,7 @@ pub fn clock_minutes(input: &str) -> Option<i64> {
         }
         h = h % 12 + if text.ends_with("PM") { 12 } else { 0 };
     }
-    (h < 24 && m < 60).then_some(h * 60 + m)
+    ((!period && h == 24 && m == 0) || (h < 24 && m < 60)).then_some(h * 60 + m)
 }
 pub fn edit_clock_range(range: (i64, i64), start: &str, end: &str) -> Option<(i64, i64)> {
     let origin = range.0.div_euclid(DAY) * DAY;

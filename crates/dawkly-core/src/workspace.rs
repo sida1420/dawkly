@@ -191,6 +191,34 @@ pub struct Schedule {
     reaction_choices: Vec<ChoiceSample>,
 }
 
+impl Schedule {
+    fn map_alert_sounds(&mut self, mut update: impl FnMut(&mut String)) {
+        let activity_alerts = self
+            .activities
+            .iter_mut()
+            .filter_map(|activity| activity.profile.alerts.as_mut());
+        let block_alerts = self
+            .blocks
+            .iter_mut()
+            .filter_map(|block| block.profile.alerts.as_mut());
+        let template_alerts = self
+            .series
+            .iter_mut()
+            .filter_map(|rule| rule.template.profile.alerts.as_mut());
+        for alerts in activity_alerts.chain(block_alerts).chain(template_alerts) {
+            update(&mut alerts.sound);
+        }
+    }
+
+    pub(crate) fn scrub_sound(&mut self, sound_id: &str) {
+        self.map_alert_sounds(|sound| {
+            if sound == sound_id {
+                *sound = "default".into();
+            }
+        });
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Workspace {
     pub schedule: Schedule,
@@ -211,28 +239,24 @@ impl Workspace {
                 }
             }
         }
-        let activity_alerts = self
-            .schedule
-            .activities
-            .iter_mut()
-            .filter_map(|activity| activity.profile.alerts.as_mut());
-        let block_alerts = self
-            .schedule
-            .blocks
-            .iter_mut()
-            .filter_map(|block| block.profile.alerts.as_mut());
-        let templates = self
-            .schedule
-            .series
-            .iter_mut()
-            .filter_map(|rule| rule.template.profile.alerts.as_mut());
-        for alerts in activity_alerts.chain(block_alerts).chain(templates) {
-            if matches!(alerts.sound.as_str(), "Chime" | "Soft bell") {
-                alerts.sound = crate::WINDOWS_DEFAULT.into();
+        self.schedule.map_alert_sounds(|sound| {
+            if matches!(sound.as_str(), "Chime" | "Soft bell") {
+                *sound = crate::WINDOWS_DEFAULT.into();
             }
-        }
+        });
     }
 }
+
+#[derive(Debug)]
+struct NewerDatabaseVersion;
+
+impl std::fmt::Display for NewerDatabaseVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This timetable was saved by a newer version of Dawkly.")
+    }
+}
+
+impl std::error::Error for NewerDatabaseVersion {}
 
 pub struct Store {
     db: Connection,
@@ -249,7 +273,7 @@ impl Store {
         db.execute_batch("PRAGMA foreign_keys = ON;")?;
         let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
         if version > 2 {
-            return Err("This timetable was saved by a newer version of Dawkly.".into());
+            return Err(NewerDatabaseVersion.into());
         }
         if version == 0 {
             db.execute_batch(
@@ -421,6 +445,7 @@ impl Store {
         let result = path.and_then(|path| Self::open(Connection::open(path)?));
         let mut store = match result {
             Ok(store) => store,
+            Err(error) if error.is::<NewerDatabaseVersion>() => return Err(error),
             Err(error) => {
                 let mut store = Self::open(Connection::open_in_memory()?)?;
                 store.recovering = true;
@@ -430,6 +455,12 @@ impl Store {
         };
         store.directory = Some(directory);
         Ok(store)
+    }
+
+    pub fn release_files(&mut self) {
+        if let Ok(memory) = Connection::open_in_memory() {
+            self.db = memory;
+        }
     }
 
     fn active_database(directory: &Path) -> Result<PathBuf> {
@@ -469,6 +500,92 @@ fn valid_reaction(value: &str) -> bool {
             .any(|ch| matches!(ch as u32, 0xa9 | 0xae | 0x203c..=0x3299 | 0x1f000..=0x1ffff))
 }
 
+pub(crate) fn valid_color(color: &str) -> bool {
+    color.strip_prefix('#').is_some_and(|hex| {
+        matches!(hex.len(), 3 | 6) && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+fn valid_sound_format(sound: &str) -> bool {
+    matches!(sound, "silent" | crate::WINDOWS_DEFAULT)
+        || sound
+            .strip_prefix("custom:")
+            .and_then(|id| id.parse::<i64>().ok())
+            .is_some_and(|id| id > 0)
+}
+
+pub(super) fn validate_preferences(
+    data: &Value,
+    sound_exists: impl Fn(&str) -> bool,
+) -> Result<()> {
+    let values = data.as_object().ok_or("Invalid backup preferences.")?;
+    let contains = |choices: &[&str], value: &Value| {
+        value.as_str().is_some_and(|text| choices.contains(&text))
+    };
+    let in_range = |low, high, value: &Value| {
+        value
+            .as_u64()
+            .is_some_and(|number| (low..=high).contains(&number))
+    };
+    for (key, value) in values {
+        let valid = match key.as_str() {
+            "theme" => contains(&["system", "light", "dark"], value),
+            "clock" => contains(&["12", "24"], value),
+            "startupMode" => contains(&["smart", "open", "tray"], value),
+            "planningAction" => contains(&["open", "notification", "off"], value),
+            "firstDay" => in_range(0, 1, value),
+            "planningDay" => in_range(0, 6, value),
+            "snap" => value
+                .as_u64()
+                .is_some_and(|value| [5, 10, 15, 30, 60].contains(&value)),
+            "activeRange" => value
+                .as_f64()
+                .is_some_and(|value| [1.0, 1.25, 1.5, 1.75, 2.0].contains(&value)),
+            "blockTimes" | "blockIcons" | "blockNotes" | "blockReactions" | "dimPastBlocks"
+            | "notifications" | "wiggle" | "deduplicatePlannedTime" | "compactLinks" => {
+                value.is_boolean()
+            }
+            "descriptionDisplay" => contains(&["none", "block", "menu"], value),
+            "planningTime" => value
+                .as_str()
+                .is_some_and(|time| chrono::NaiveTime::parse_from_str(time, "%H:%M").is_ok()),
+            "reminderVolume" => in_range(0, 100, value),
+            "advanceMinutes" => in_range(1, 120, value),
+            "hiddenBlockActions" => value.as_array().is_some_and(|items| {
+                items.iter().all(|item| {
+                    contains(
+                        &[
+                            "details",
+                            "time",
+                            "color",
+                            "notifications",
+                            "duplicate",
+                            "link",
+                            "repeat",
+                            "transfer",
+                            "delete",
+                            "reactions",
+                        ],
+                        item,
+                    )
+                })
+            }),
+            "reminderDefaults" => value.as_object().is_some_and(|events| {
+                events.iter().all(|(event, profile)| {
+                    matches!(event.as_str(), "before" | "start" | "end")
+                        && contains(&["popup", "sound", "both", "off"], &profile["mode"])
+                        && profile["sound"].as_str().is_some_and(&sound_exists)
+                })
+            }),
+            _ => false,
+        };
+        if !valid {
+            return Err(format!("The backup contains an invalid preference: {key}.").into());
+        }
+    }
+    Ok(())
+}
+
 fn validate_schedule(schedule: &Schedule) -> Result<()> {
     if schedule
         .reaction_choices
@@ -487,7 +604,22 @@ fn validate_schedule(schedule: &Schedule) -> Result<()> {
         {
             return Err("Invalid activity icon.".into());
         }
-        if item.id.is_empty() || item.name.trim().is_empty() || !activities.insert(&item.id) {
+        let name = item.name.trim();
+        if item.id.is_empty()
+            || name.is_empty()
+            || name.encode_utf16().count() > 60
+            || !activities.insert(&item.id)
+            || !valid_color(&item.color)
+            || item
+                .profile
+                .description
+                .as_deref()
+                .is_some_and(|d| d.encode_utf16().count() > 500)
+            || item
+                .profile
+                .default_duration
+                .is_some_and(|d| !(1..=1440).contains(&d))
+        {
             return Err("An activity has a missing or duplicate identity.".into());
         }
     }
@@ -505,6 +637,12 @@ fn validate_schedule(schedule: &Schedule) -> Result<()> {
         if item.id.is_empty()
             || !blocks.insert(&item.id)
             || !item.valid_title(&activities)
+            || !valid_color(&item.color)
+            || item
+                .profile
+                .description
+                .as_deref()
+                .is_some_and(|d| d.encode_utf16().count() > 500)
             || item.start < recurrence::FIRST_MINUTE
             || item.end <= item.start
             || item.end > recurrence::LAST_MINUTE
@@ -516,9 +654,7 @@ fn validate_schedule(schedule: &Schedule) -> Result<()> {
 }
 
 fn write_workspace(db: &Connection, workspace: &Workspace, write_schedule: bool) -> Result<()> {
-    if !workspace.preferences.is_object() {
-        return Err("Invalid timetable preferences.".into());
-    }
+    validate_preferences(&workspace.preferences, valid_sound_format)?;
     if write_schedule {
         validate_schedule(&workspace.schedule)?;
         set_metadata(db, "series", &workspace.schedule.series)?;
@@ -652,11 +788,11 @@ impl Store {
         list(&self.db)
     }
     pub fn import_sound(&mut self, name: String, wav: Vec<u8>) -> Result<String> {
-        validate_wav(&wav)?;
-
         if self.is_recovering() {
             return Err("Restore a backup before importing sounds.".into());
         }
+        let name = validate_sound_name(name)?;
+        validate_wav(&wav)?;
         let tx = self.db.transaction()?;
         tx.execute(
             "INSERT INTO sounds(name,wav) VALUES (?1,?2)",
@@ -667,6 +803,63 @@ impl Store {
         tx.commit()?;
         Ok(format!("custom:{id}"))
     }
+    pub fn rename_sound(&mut self, id: i64, name: String) -> Result<()> {
+        if self.is_recovering() {
+            return Err("Restore a backup before renaming sounds.".into());
+        }
+        let name = validate_sound_name(name)?;
+        let tx = self.db.transaction()?;
+        let rows = tx.execute("UPDATE sounds SET name = ?1 WHERE id = ?2", params![name, id])?;
+        if rows == 0 {
+            return Err("That custom sound no longer exists.".into());
+        }
+        backup::mark_changed(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn delete_sound(&mut self, id: i64) -> Result<Workspace> {
+        if self.is_recovering() {
+            return Err("Restore a backup before deleting sounds.".into());
+        }
+        let sound_id = format!("custom:{id}");
+        let mut next = self.workspace.clone();
+        if let Some(events) = next
+            .preferences
+            .get_mut("reminderDefaults")
+            .and_then(Value::as_object_mut)
+        {
+            for profile in events.values_mut() {
+                if let Some(sound) = profile.get_mut("sound") {
+                    if sound.as_str() == Some(&sound_id) {
+                        *sound = Value::from(crate::WINDOWS_DEFAULT);
+                    }
+                }
+            }
+        }
+        next.schedule.scrub_sound(&sound_id);
+        let tx = self.db.transaction()?;
+        let rows = tx.execute("DELETE FROM sounds WHERE id = ?1", [id])?;
+        if rows == 0 {
+            return Err("That custom sound no longer exists.".into());
+        }
+        if next != self.workspace {
+            write_workspace(&tx, &next, self.workspace.schedule != next.schedule)?;
+        }
+        backup::mark_changed(&tx)?;
+        tx.commit()?;
+        self.workspace = next.clone();
+        Ok(next)
+    }
+}
+fn validate_sound_name(name: String) -> Result<String> {
+    let trimmed = name.trim().to_owned();
+    if trimmed.is_empty() {
+        return Err("Enter a sound name.".into());
+    }
+    if trimmed.encode_utf16().count() > 80 {
+        return Err("Use up to 80 characters for the sound name.".into());
+    }
+    Ok(trimmed)
 }
 fn validate_wav(wav: &[u8]) -> Result<()> {
     use rodio::Source;

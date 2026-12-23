@@ -69,7 +69,7 @@ struct DayLayer {
     draft: canvas::Cache,
     draft_key: std::cell::Cell<Option<DraftKey>>,
     cards: std::cell::RefCell<Vec<CardKey>>,
-    links: std::cell::RefCell<Vec<LinkHit>>,
+    links: std::cell::RefCell<Vec<super::HoveredLink>>,
     geometry: canvas::Cache,
 }
 impl DayLayer {
@@ -108,6 +108,7 @@ struct StationaryKey {
     times: bool,
     twelve: bool,
     descriptions: bool,
+    compact_links: bool,
     icons: bool,
     notes: bool,
     reactions: bool,
@@ -135,6 +136,7 @@ impl StationaryKey {
             times: grid.times,
             twelve: grid.twelve,
             descriptions: grid.descriptions,
+            compact_links: grid.compact_links,
             icons: grid.icons,
             notes: grid.notes,
             reactions: grid.reactions,
@@ -162,6 +164,7 @@ impl StationaryKey {
             && self.times == grid.times
             && self.twelve == grid.twelve
             && self.descriptions == grid.descriptions
+            && self.compact_links == grid.compact_links
             && self.icons == grid.icons
             && self.notes == grid.notes
             && self.reactions == grid.reactions
@@ -188,19 +191,14 @@ struct PaintCtx<'a> {
     motion: Option<super::wiggle::Motion>,
     live: bool,
 }
-struct LinkHit {
-    card: usize,
-    area: Rectangle,
-    url: url::Url,
-}
 impl Background {
-    pub(super) fn link_at(&self, card: usize, at: Point) -> Option<url::Url> {
+    pub(super) fn link_hit_at(&self, card: usize, at: Point) -> Option<super::HoveredLink> {
         self.days.iter().find_map(|day| {
             day.links
                 .borrow()
                 .iter()
                 .find(|h| h.card == card && h.area.contains(at))
-                .map(|h| h.url.clone())
+                .cloned()
         })
     }
     fn draw(
@@ -265,12 +263,12 @@ pub(super) fn paragraph(
     })
 }
 
-fn description_lines(
+fn description_lines<'a>(
     content: &str,
-    links: impl Iterator<Item = (std::ops::Range<usize>, url::Url)>,
+    links: impl Iterator<Item = (std::ops::Range<usize>, url::Url, &'a str)>,
     width: f32,
     height: f32,
-    mut hit: impl FnMut(Rectangle, &url::Url),
+    mut hit: impl FnMut(Rectangle, &url::Url, &str),
 ) -> String {
     let paragraph = paragraph(
         content,
@@ -300,7 +298,7 @@ fn description_lines(
             line += 1;
         }
         // Both streams are ordered. A wrapped link stays current until its last row.
-        while let Some((range, url)) = links.peek() {
+        while let Some((range, url, raw)) = links.peek() {
             if range.start >= offset + end {
                 break;
             }
@@ -323,6 +321,7 @@ fn description_lines(
                         Size::new(right.min(width) - x, 13.),
                     ),
                     url,
+                    raw,
                 );
             }
             if range.end > offset + end {
@@ -340,10 +339,10 @@ fn wrapped_link_hits_follow_the_visible_rows() {
     let mut hits = Vec::new();
     description_lines(
         content,
-        crate::platform::links::ranges(content),
+        crate::platform::links::ranges(content).map(|(r, u)| (r, u, "")),
         76.,
         300.,
-        |area, url| {
+        |area, url, _| {
             hits.push((area.y, url.host_str().unwrap().to_owned()));
         },
     );
@@ -356,17 +355,17 @@ fn wrapped_link_hits_follow_the_visible_rows() {
 #[test]
 fn long_description_wraps_inside_the_available_rows() {
     let word = "e".repeat(70);
-    let lines = description_lines(&word, std::iter::empty(), 80., 140., |_, _| {});
+    let lines = description_lines(&word, std::iter::empty(), 80., 140., |_, _, _| {});
     assert!(lines.lines().count() > 1);
     assert_eq!(lines.replace('\n', ""), word);
     assert_eq!(
-        description_lines(&word, std::iter::empty(), 80., 28., |_, _| {})
+        description_lines(&word, std::iter::empty(), 80., 28., |_, _, _| {})
             .lines()
             .count(),
         2
     );
     assert_eq!(
-        description_lines("one\ntwo", std::iter::empty(), 80., 28., |_, _| {}),
+        description_lines("one\ntwo", std::iter::empty(), 80., 28., |_, _, _| {}),
         "one\ntwo"
     );
 }
@@ -522,7 +521,7 @@ impl Grid {
         idx: usize,
         coverage: Coverage,
         note: Option<&super::corner::CompactNote>,
-        mut links: Option<&mut Vec<LinkHit>>,
+        mut links: Option<&mut Vec<super::HoveredLink>>,
     ) {
         let boxes = ctx.boxes;
         let colors = ctx.colors;
@@ -709,15 +708,14 @@ impl Grid {
                 ink,
                 right,
             );
-            let mut targets = c
+            let (display_desc, mapped_links) = c
                 .profile
                 .description
                 .as_deref()
-                .into_iter()
-                .flat_map(crate::platform::links::ranges)
-                .peekable();
+                .map(|s| crate::editor::format_description_links(s, self.compact_links))
+                .unwrap_or_default();
             let underline = r.y + pad + 14.;
-            if underline + ctx.pixel <= r.y + r.height && targets.peek().is_some() {
+            if underline + ctx.pixel <= r.y + r.height && !mapped_links.is_empty() {
                 let width = super::corner::text_bounds(self.name(c), f32::INFINITY, 12, true).width;
                 let visible = width.min(r.x + r.width - 2. - x);
                 if visible > 0. {
@@ -736,16 +734,16 @@ impl Grid {
                 );
             }
             if let Some(y) = self.description_row(c, r.height) {
-                if let Some(s) = &c.profile.description {
+                if !display_desc.is_empty() {
                     let width = r.width - 12.;
                     if width > 0. {
                         let description = Text {
                             content: description_lines(
-                                s,
-                                targets,
+                                &display_desc,
+                                mapped_links.into_iter(),
                                 width,
                                 self.description_end(c, r.height) - y,
-                                |mut area, url| {
+                                |mut area, url, raw| {
                                     area.x += r.x + 7.;
                                     area.y += r.y + y;
                                     f.fill_rectangle(
@@ -755,10 +753,11 @@ impl Grid {
                                     );
                                     if !ghost {
                                         if let Some(links) = links.as_deref_mut() {
-                                            links.push(LinkHit {
+                                            links.push(super::HoveredLink {
                                                 card: i,
-                                                area,
                                                 url: url.clone(),
+                                                raw: raw.to_owned(),
+                                                area,
                                             });
                                         }
                                     }
@@ -883,7 +882,11 @@ impl Grid {
                     if d == 0 { colors.line } else { line },
                 );
             }
-            for h in (0..=24).step_by(if hour >= 28. { 1 } else { 2 }) {
+            let step = if hour >= 28. { 1 } else { 2 };
+            let mut prev_label_bottom = f32::NEG_INFINITY;
+            let bottom_cap_y = y_at(24 * 60);
+            let has_bottom_label = bottom_cap_y >= 0. && bottom_cap_y <= b.height;
+            for h in (0..=24).step_by(step) {
                 let y = y_at(h * 60);
                 if y < 0. || y > b.height {
                     continue;
@@ -897,18 +900,30 @@ impl Grid {
                         line,
                     );
                 }
-                f.fill_text(Text {
-                    content: self.time(h * 60),
-                    position: Point::new(self.gutter() - 10., (y - 5.).clamp(0., b.height - 14.)),
-                    align_x: iced::alignment::Horizontal::Right.into(),
-                    size: Pixels(11.),
-                    font: Font {
-                        weight: font::Weight::Semibold,
-                        ..Font::with_name("Segoe UI")
-                    },
-                    color: colors.quiet,
-                    ..Default::default()
-                });
+                let label_y = if h == 0 && y < 3. {
+                    (y - 2.).max(-2.)
+                } else if h == 24 && y >= b.height - 9. {
+                    b.height - 13.
+                } else {
+                    (y - 5.).clamp(0., b.height - 14.)
+                };
+                let collides_prev = h > 0 && h < 24 && label_y < prev_label_bottom;
+                let collides_end = h < 24 && has_bottom_label && label_y + 13. > b.height - 13.;
+                if !collides_prev && !collides_end {
+                    prev_label_bottom = label_y + 13.;
+                    f.fill_text(Text {
+                        content: self.time(h * 60),
+                        position: Point::new(self.gutter() - 10., label_y),
+                        align_x: iced::alignment::Horizontal::Right.into(),
+                        size: Pixels(11.),
+                        font: Font {
+                            weight: font::Weight::Semibold,
+                            ..Font::with_name("Segoe UI")
+                        },
+                        color: colors.quiet,
+                        ..Default::default()
+                    });
+                }
             }
         });
         let mut layers = Vec::with_capacity(11);

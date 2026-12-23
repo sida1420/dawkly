@@ -113,6 +113,9 @@ impl Schedule {
         now: i64,
         analyzed: bool,
     ) -> Option<RepeatPlan> {
+        if source.standalone() {
+            return None;
+        }
         let rule = if analyzed {
             None
         } else {
@@ -158,7 +161,7 @@ impl Schedule {
         {
             period.anchor_day = old.anchor_day;
         }
-        if !period.valid() {
+        if !period.valid(first_day) {
             return None;
         }
         let mut starts = vec![];

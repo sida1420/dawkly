@@ -35,6 +35,11 @@ impl History {
         self.top(if redo { Change::Redo } else { Change::Undo })
             .is_some_and(|e| !library || e.library)
     }
+    pub fn scrub_sound(&mut self, sound_id: &str) {
+        for entry in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            entry.schedule.scrub_sound(sound_id);
+        }
+    }
     /// A failed write never consumes a history entry or changes suggestion scores.
     pub fn accept(
         &mut self,

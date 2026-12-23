@@ -17,8 +17,8 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    claim, set_metadata, validate_schedule, validate_wav, write_workspace, Result, Store,
-    UserSound, Workspace, WorkspaceState,
+    claim, set_metadata, validate_preferences, validate_schedule, validate_wav, write_workspace,
+    Result, Store, UserSound, Workspace, WorkspaceState,
 };
 use crate::{scheduler, WINDOWS_DEFAULT};
 
@@ -151,9 +151,7 @@ impl Archive {
             )
             .map(|item| (&item.color, item.alerts()));
         for (color, alerts) in activities.chain(blocks) {
-            if !color.strip_prefix('#').is_some_and(|hex| {
-                matches!(hex.len(), 3 | 6) && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
-            }) {
+            if !super::valid_color(color) {
                 return Err("An activity or block in the backup has an invalid color.".into());
             }
             if alerts.is_some_and(|alerts| !valid_sound(&alerts.sound, true)) {
@@ -246,76 +244,6 @@ impl<W: Write> Write for LimitedWriter<W> {
     fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
     }
-}
-
-fn validate_preferences(
-    data: &serde_json::Value,
-    sound_exists: impl Fn(&str) -> bool,
-) -> Result<()> {
-    let values = data.as_object().ok_or("Invalid backup preferences.")?;
-    let contains = |choices: &[&str], value: &serde_json::Value| {
-        value.as_str().is_some_and(|text| choices.contains(&text))
-    };
-    let in_range = |low, high, value: &serde_json::Value| {
-        value
-            .as_u64()
-            .is_some_and(|number| (low..=high).contains(&number))
-    };
-    for (key, value) in values {
-        let valid = match key.as_str() {
-            "theme" => contains(&["system", "light", "dark"], value),
-            "clock" => contains(&["12", "24"], value),
-            "startupMode" => contains(&["smart", "open", "tray"], value),
-            "planningAction" => contains(&["open", "notification", "off"], value),
-            "firstDay" => in_range(0, 1, value),
-            "planningDay" => in_range(0, 6, value),
-            "snap" => value
-                .as_u64()
-                .is_some_and(|value| [5, 10, 15, 30, 60].contains(&value)),
-            "activeRange" => value
-                .as_f64()
-                .is_some_and(|value| [1.0, 1.25, 1.5, 1.75, 2.0].contains(&value)),
-            "blockTimes" | "blockIcons" | "blockNotes" | "blockReactions" | "dimPastBlocks"
-            | "notifications" | "wiggle" => value.is_boolean(),
-            "descriptionDisplay" => contains(&["none", "block", "menu"], value),
-            "planningTime" => value
-                .as_str()
-                .is_some_and(|time| chrono::NaiveTime::parse_from_str(time, "%H:%M").is_ok()),
-            "reminderVolume" => in_range(0, 100, value),
-            "advanceMinutes" => in_range(1, 120, value),
-            "hiddenBlockActions" => value.as_array().is_some_and(|items| {
-                items.iter().all(|item| {
-                    contains(
-                        &[
-                            "details",
-                            "time",
-                            "color",
-                            "notifications",
-                            "duplicate",
-                            "link",
-                            "repeat",
-                            "transfer",
-                            "delete",
-                            "reactions",
-                        ],
-                        item,
-                    )
-                })
-            }),
-            "reminderDefaults" => value.as_object().is_some_and(|events| {
-                events.iter().all(|(event, profile)| {
-                    matches!(event.as_str(), "before" | "start" | "end")
-                        && contains(&["popup", "sound", "both", "off"], &profile["mode"])
-                        && profile["sound"].as_str().is_some_and(&sound_exists)
-                })
-            }),
-            _ => false,
-        };
-        if !valid {
-            return Err(format!("The backup contains an invalid preference: {key}.").into());
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn mark_changed(db: &Connection) -> Result<()> {

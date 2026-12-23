@@ -16,10 +16,8 @@ impl Scratch {
         ));
         std::fs::create_dir(&path).unwrap();
         let db = Connection::open(path.join("timetable.sqlite3")).unwrap();
-        db.execute_batch(include_str!(
-            "../../../tests/fixtures/schedule/legacy-v1.sql"
-        ))
-        .unwrap();
+        db.execute_batch(include_str!("../../../tests/fixtures/schedule/legacy-v1.sql"))
+            .unwrap();
         Self(path)
     }
     fn open(&self) -> Store {

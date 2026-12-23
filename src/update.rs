@@ -7,7 +7,36 @@ use crate::editor::Selection;
 use dawkly_core::calendar::{DAY, WEEK};
 use iced::{keyboard, window, Size, Subscription, Task};
 use std::{sync::Arc, time::Instant};
+fn next_local_midnight(now: chrono::DateTime<chrono::Local>) -> Option<i64> {
+    use chrono::{Duration, TimeZone};
+    let tomorrow = now.date_naive().succ_opt()?;
+    let wall = tomorrow.and_hms_opt(0, 0, 0)?;
+    if let Some(instant) = chrono::Local.from_local_datetime(&wall).earliest() {
+        return Some(instant.timestamp());
+    }
+    (1..=180)
+        .find_map(|m| {
+            chrono::Local
+                .from_local_datetime(&(wall + Duration::minutes(m)))
+                .earliest()
+        })
+        .map(|instant| instant.timestamp())
+}
+
 impl App {
+    fn toolbar_insets(&self) -> (i32, i32) {
+        if self.in_settings_view() {
+            (0, 108)
+        } else {
+            crate::view::TOOLBAR_INSETS
+        }
+    }
+    fn sync_insets(&self) {
+        if self.integrated && self.handle != 0 {
+            // SAFETY: this handler runs on the event loop owning the main HWND.
+            unsafe { dawkly_frame::set_insets(self.handle as _, self.toolbar_insets()) }
+        }
+    }
     fn open_link(&self, url: url::Url) -> Task<Message> {
         let handle = self.handle;
         Task::perform(
@@ -21,6 +50,7 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             Subscription::run(tray::events),
+            Subscription::run(platform::system_theme_events),
             window::close_requests().map(Message::Close),
             iced::event::listen_with(|ev, status, id| match ev {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
@@ -113,7 +143,10 @@ impl App {
         }
         platform::host::hide_before_destroy(self.handle);
         match intent {
-            CloseIntent::Quit => iced::exit(),
+            CloseIntent::Quit => {
+                self.session.cleanup_demo();
+                iced::exit()
+            }
             CloseIntent::Tray(id) => {
                 self.grid.clear_render_data();
                 self.main = None;
@@ -141,6 +174,34 @@ impl App {
         }
     }
     pub fn update(&mut self, msg: Message) -> Task<Message> {
+        let task = self.update_inner(msg);
+        self.sync_insets();
+        task
+    }
+    fn mutate_sound<F>(&mut self, id_str: String, deleted: bool, op: F) -> Task<Message>
+    where
+        F: FnOnce(
+                &mut dawkly_core::workspace::Store,
+                i64,
+            ) -> Result<Option<dawkly_core::workspace::Workspace>, String>
+            + Send
+            + 'static,
+    {
+        let Some(id) = id_str.strip_prefix("custom:").and_then(|s| s.parse().ok()) else {
+            self.error = Some("Unknown sound.".into());
+            return Task::none();
+        };
+        let store = self.session.store.clone();
+        let deleted_id = deleted.then_some(id_str);
+        self.session.pending = true;
+        Task::perform(
+            tokio::task::spawn_blocking(move || op(&mut store.lock().unwrap(), id)),
+            move |res| {
+                Message::SoundMutated(deleted_id, res.unwrap_or_else(|e| Err(e.to_string())))
+            },
+        )
+    }
+    fn update_inner(&mut self, msg: Message) -> Task<Message> {
         if matches!(&msg, Message::Key(keyboard::Key::Character(c),m) if m.control() && m.shift() && c.eq_ignore_ascii_case("q"))
         {
             return self.request_close(CloseIntent::Quit);
@@ -160,10 +221,12 @@ impl App {
                     | Message::Close(_)
                     | Message::Saved(..)
                     | Message::FileDone(..)
+                    | Message::SoundMutated(..)
                     | Message::Runtime(_)
+                    | Message::SystemTheme(_)
+                    | Message::RecreateTray
                     | Message::CueFrame(_)
                     | Message::Tick
-                    | Message::Reminder
                     | Message::Open
                     | Message::DisplayScale(..)
                     | Message::Shift(_)
@@ -229,15 +292,6 @@ impl App {
                 if !std::env::args().any(|s| s == "--no-tray") {
                     self.tray = tray::icon();
                 }
-                if std::env::args().any(|s| s == "--test-reminder") {
-                    let alarm = Task::perform(
-                        async {
-                            tokio::time::sleep(std::time::Duration::from_secs(12)).await;
-                        },
-                        |_| Message::Reminder,
-                    );
-                    return Task::batch([alarm, self.update(Message::Open)]);
-                }
                 self.reload_sounds();
                 let automatic = std::env::args_os().any(|a| a == "--autostart");
                 if platform::host::show(
@@ -249,11 +303,23 @@ impl App {
                     return self.update(Message::Open);
                 }
             }
+            Message::SystemTheme(light) => {
+                if self.light != light {
+                    self.light = light;
+                    self.sync_caption();
+                    self.grid.clear_render_data();
+                }
+            }
+            Message::RecreateTray => {
+                if !std::env::args().any(|s| s == "--no-tray") {
+                    self.tray = tray::icon();
+                }
+            }
             Message::Handle(id, handle) if self.main == Some(id) => {
                 self.handle = handle;
                 // Winit owns the client surface. Keep an ordinary caption if subclassing fails.
                 self.integrated =
-                    unsafe { dawkly_frame::attach(handle as _, crate::view::TOOLBAR_INSETS) };
+                    unsafe { dawkly_frame::attach(handle as _, self.toolbar_insets()) };
                 self.sync_caption();
                 platform::host::restore(&self.session.store.lock().unwrap(), handle);
                 return window::scale_factor(id).map(move |scale| Message::DisplayScale(id, scale));
@@ -323,8 +389,9 @@ impl App {
                     ..Default::default()
                 });
                 self.popup = Some(id);
+                let dark = self.dark();
                 return open.then(move |id| {
-                    tray::shape(id, height, false, false).chain(tray::show(id, passive))
+                    tray::shape(id, height, false, false).chain(tray::show(id, passive, dark))
                 });
             }
             Message::Focused(id) => {
@@ -335,20 +402,6 @@ impl App {
             Message::CheckOverflow => {
                 if self.overflow.is_some_and(|h| !tray::overflow_visible(h)) {
                     return self.dismiss();
-                }
-            }
-            Message::Reminder => {
-                if !self.muted {
-                    let outcome = platform::notify("Test reminder", false, || {});
-                    if let Some(log) = std::env::var_os("DAWKLY_LOG") {
-                        let _ = std::fs::write(
-                            log,
-                            format!(
-                                "Test toast API {outcome:?}, window open {}",
-                                self.main.is_some()
-                            ),
-                        );
-                    }
                 }
             }
             Message::Quit => return self.request_close(CloseIntent::Quit),
@@ -428,8 +481,18 @@ impl App {
                 self.runtime.wake(self.muted, self.mute_until);
                 return self.dismiss();
             }
+            Message::MuteTomorrow => {
+                self.muted = true;
+                self.mute_until = next_local_midnight(chrono::Local::now());
+                self.runtime.wake(self.muted, self.mute_until);
+                return self.dismiss();
+            }
             Message::Startup(on) => match platform::host::registration(Some(on)) {
-                Ok(enabled) => self.startup = enabled,
+                Ok(reg) => {
+                    self.startup = reg.enabled;
+                    self.startup_blocked = reg.blocked_by_windows;
+                    self.error = None;
+                }
                 Err(e) => self.error = Some(e),
             },
             Message::PreviewSound(sound) => {
@@ -446,6 +509,79 @@ impl App {
                         Err(e) => Message::Runtime(runtime::Event::Error(e)),
                     },
                 );
+            }
+            Message::SoundRenameStart(target) => {
+                if let Some(e) = &mut self.editor {
+                    e.sound_rename = target;
+                }
+                self.error = None;
+            }
+            Message::SoundRenameInput(name) => {
+                if let Some((_, draft)) = self
+                    .editor
+                    .as_mut()
+                    .and_then(|e| e.sound_rename.as_mut())
+                {
+                    *draft = name;
+                }
+            }
+            Message::SoundRenameCommit => {
+                let Some((id_str, draft)) = self
+                    .editor
+                    .as_ref()
+                    .and_then(|e| e.sound_rename.as_ref())
+                    .cloned()
+                else {
+                    return Task::none();
+                };
+                return self.mutate_sound(id_str, false, move |s, id| {
+                    s.rename_sound(id, draft)
+                        .map(|()| None)
+                        .map_err(|e| e.to_string())
+                });
+            }
+            Message::SoundDelete(id_str) => {
+                return self.mutate_sound(id_str, true, |s, id| {
+                    s.delete_sound(id).map(Some).map_err(|e| e.to_string())
+                });
+            }
+            Message::SoundMutated(deleted_id, result) => {
+                self.session.pending = false;
+                match result {
+                    Ok(maybe_workspace) => {
+                        if let (Some(sound_id), Some(ws)) = (deleted_id, maybe_workspace) {
+                            self.session.history.scrub_sound(&sound_id);
+                            for b in &mut self.clipboard {
+                                if let Some(alerts) = &mut b.profile.alerts {
+                                    if alerts.sound == sound_id {
+                                        alerts.sound = "default".into();
+                                    }
+                                }
+                            }
+                            self.session.data = ws;
+                            self.grid.refresh(&self.session.data.schedule);
+                            if self
+                                .editor
+                                .as_ref()
+                                .and_then(|e| e.sound_rename.as_ref())
+                                .is_some_and(|(id, _)| id == &sound_id)
+                            {
+                                self.editor.as_mut().unwrap().sound_rename = None;
+                            }
+                        } else if let Some(e) = &mut self.editor {
+                            e.sound_rename = None;
+                        }
+                        self.reload_sounds();
+                        self.error = None;
+                        if let Some(intent) = self.closing.take() {
+                            return self.request_close(intent);
+                        }
+                    }
+                    Err(error) => {
+                        self.closing = None;
+                        self.error = Some(error);
+                    }
+                }
             }
             Message::Runtime(event) => {
                 use runtime::Event;
@@ -590,7 +726,8 @@ impl App {
                         let panel = self.editor.as_ref().map(|e| e.panel);
                         if matches!(change, crate::session::Change::Restore) {
                             self.reload_sounds();
-                            self.clipboard = None;
+                            self.clipboard.clear();
+                            self.archive = None;
                             self.planning = false;
                         }
                         if matches!(panel, Some(Panel::Import | Panel::Transfer)) {
@@ -613,14 +750,18 @@ impl App {
                         if matches!(panel, Some(Panel::Activity | Panel::Remove)) {
                             let _ = self.open_editor(Panel::Settings, None);
                         } else if panel == Some(Panel::Settings) {
-                            if let Some(e) = &mut self.editor {
-                                if let Some(t) =
-                                    dawkly_core::calendar::clock_minutes(&e.planning_time)
-                                {
-                                    e.planning_time = self.grid.time(t);
+                            if self.editor.as_ref().is_some_and(|e| e.close_on_save) {
+                                self.cancel();
+                            } else {
+                                if let Some(e) = &mut self.editor {
+                                    if let Some(t) =
+                                        dawkly_core::calendar::clock_minutes(&e.planning_time)
+                                    {
+                                        e.planning_time = self.grid.time(t);
+                                    }
                                 }
+                                self.error = None;
                             }
-                            self.error = None;
                         } else if panel == Some(Panel::Reset) {
                             self.grid.viewport = Default::default();
                             let _ = self.open_editor(Panel::Settings, None);
@@ -639,6 +780,7 @@ impl App {
                     Err(error) => {
                         if let Some(e) = &mut self.editor {
                             e.after_description = None;
+                            e.close_on_save = false;
                         }
                         self.closing = None;
                         self.session.choice = None;
@@ -653,7 +795,8 @@ impl App {
             Message::FileDone(result) => {
                 self.session.pending = false;
                 if let Some(intent) = self.closing.take() {
-                    if result.is_ok() {
+                    if matches!(&result, Ok(outcome) if !matches!(outcome, crate::files::Outcome::Cancel))
+                    {
                         return self.request_close(intent);
                     }
                 }
@@ -681,6 +824,22 @@ impl App {
             Message::Hover(hot, corner) if self.editor.is_none() => {
                 self.grid.hot = hot;
                 self.grid.corner = corner;
+                if corner.is_some()
+                    || hot.is_none()
+                    || self
+                        .grid
+                        .hovered_link
+                        .as_ref()
+                        .is_some_and(|l| hot.is_some_and(|c| c.0 != l.card))
+                {
+                    self.grid.hovered_link = None;
+                }
+            }
+            Message::LinkHover(link) if self.editor.is_none() => {
+                if link.is_some() {
+                    self.grid.corner = None;
+                }
+                self.grid.hovered_link = link;
             }
             Message::CornerEdit(key, reaction)
                 if self.editor.is_none() && key.0 < self.grid.blocks.len() =>
@@ -748,6 +907,7 @@ impl App {
                     self.finish_gesture();
                 }
                 self.grid.hot = None;
+                self.grid.hovered_link = None;
                 if self.editor.is_none() {
                     self.grid.corner = None;
                 }
@@ -783,7 +943,10 @@ impl App {
                 self.copy_focus = false;
             }
             Message::PreviewWeek(week) => self.preview_week(week),
-            Message::View(view) => self.grid.viewport = view,
+            Message::View(view) => {
+                self.grid.viewport = view;
+                self.grid.hovered_link = None;
+            }
             Message::Week(step) => {
                 self.copy_focus = false;
                 self.copy_hover = false;
@@ -805,6 +968,9 @@ impl App {
             Message::SettingsTab(tab) => {
                 if self.settings_tab != tab {
                     self.settings_tab = tab;
+                    if let Some(e) = &mut self.editor {
+                        e.sound_rename = None;
+                    }
                     return iced::widget::operation::scroll_to(
                         "settings-page",
                         iced::widget::scrollable::AbsoluteOffset { x: 0., y: 0. },
@@ -858,6 +1024,7 @@ impl App {
             Message::Drag(plan) if self.editor.is_none() => {
                 self.copy_focus = false;
                 self.grid.hot = None;
+                self.grid.hovered_link = None;
                 self.grid.corner = None;
                 self.grid.drag_preview(plan);
             }
@@ -887,8 +1054,13 @@ impl App {
                 }
             }
             Message::Copy => {
-                if let [i] = self.grid.selected.as_slice() {
-                    self.clipboard = Some(self.grid.blocks[*i].clone());
+                if !self.grid.selected.is_empty() {
+                    self.clipboard = self
+                        .grid
+                        .selected
+                        .iter()
+                        .map(|&i| self.grid.blocks[i].clone())
+                        .collect();
                     self.cancel();
                 }
             }
@@ -948,8 +1120,12 @@ impl App {
                         .is_some_and(|e| e.planning_time != self.planning_time()) =>
                 {
                     let save = self.save_editor();
-                    if self.error.is_none() {
+                    if !self.session.pending && self.error.is_none() {
                         self.cancel();
+                    } else if self.session.pending {
+                        if let Some(e) = &mut self.editor {
+                            e.close_on_save = true;
+                        }
                     }
                     return save;
                 }

@@ -1,0 +1,398 @@
+{
+  "phase": 2,
+  "area": "Scheduling, recurrence, alerts, reminders & audio",
+  "specs": [
+    {
+      "id": "SCHED-01",
+      "name": "Local-Wall Calendar Arithmetic, Clock Parsing, Planned Time & DST Time Resolution",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Represent all scheduled blocks as half-open intervals [start, end) in floating local-wall calendar minutes (DAY = 1440, WEEK = 7 * DAY), convert between local-wall minutes and real OS DateTime<Local> instants across DST gaps and folds and week boundaries, parse and edit 12h/24h clock strings, and compute per-activity weekly planned minutes.",
+      "invariants": [
+        "Intervals are half-open [start, end) in local-wall minutes within FIRST_MINUTE..=LAST_MINUTE (-10_000_000..=100_000_000) with end > start.",
+        "week_start(minute, first_day) aligns to Unix epoch day 0 = Thursday (+ 4), supporting Sunday (0) and Monday (1).",
+        "local_day(now) and local_minute(now) extract OS local wall date and minute independent of UTC offset.",
+        "resolve_wall(zone, wall) keeps local wall resolution non-panicking; special DST fall-back / gap alert rules are cut as non-goals (DEC-SCHED-01).",
+        "clock_minutes(input) accepts 24h (00:00..24:00, including 24:00 end-of-day midnight per owner review #11) and 12h (1:00 AM..12:59 PM, rejecting 0:xx and 13:xx).",
+        "edit_clock_range(range, start, end) preserves multi-day span count and returns None if end <= start.",
+        "planned_time(blocks, week_start) clips each block to [week_start, week_start + WEEK) and sums clipped minutes per block.group_id(), with a Settings toggle to count overlapping blocks separately (default) or deduplicate overlap wall time (DEC-UI-09, #5).",
+        "Transfer::plan / plan_drag (Move, Copy, Push) preserves FIRST_MINUTE..=LAST_MINUTE bounds; Copy strips note, reaction, series_id, original_day, and original_start; Push operates only on a single same-day block without crossing midnight-spanning neighbors."
+      ],
+      "non_goals": [
+        "Per-block IANA timezones or UTC-anchored fixed instants.",
+        "Special DST fall-back or spring-forward alert semantics (DEC-SCHED-01).",
+        "Cross-midnight pushing in Transfer::Push."
+      ],
+      "oracle": {
+        "automated": [
+          "Table-driven unit tests over week_start (negative minutes, epoch boundaries, leap years, year/month ends, Monday vs. Sunday), clock_minutes, edit_clock_range, planned_time (overlaps and week clipping), and resolve_wall with mocked TimeZone (spring-forward gap, fall-back fold, half-hour offsets, southern-hemisphere DST)."
+        ],
+        "windows_manual": [
+          "Verify live OS timezone and DST transition behavior on Windows 10 and Windows 11 while the app is running."
+        ]
+      },
+      "phase": 2,
+      "code_owners": [
+        "crates/dawkly-core/src/calendar.rs",
+        "crates/dawkly-core/src/scheduler.rs",
+        "crates/dawkly-core/src/workspace/recurrence.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::calendar::tests::independent_push",
+        "dawkly-core::calendar::tests::intentional_blank_survives_activity_change",
+        "dawkly-core::calendar::tests::group_copy_is_independent_and_bounded",
+        "dawkly-core::scheduler::tests::spring_forward_keeps_minutes_and_fall_back_uses_the_earlier_occurrence",
+        "dawkly-core::scheduler_lifecycle::reconcile_grace_expiry_claim_failure_batching_and_sound_rules",
+        "dawkly-core::recurrence_and_scale::clock_minutes_week_start_and_planned_time_boundaries",
+        "dawkly::session::tests::monday_and_sunday_boundaries"
+      ],
+      "oracle_gaps": [
+        "Mid-session OS timezone changes require live Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-SCHED-01",
+        "DEC-UI-09"
+      ]
+    },
+    {
+      "id": "SCHED-02",
+      "name": "Active-Range Day Scaling (DayScale)",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Optionally stretch busier hours of the 24-hour day vertically (ratios 1.0, 1.25, 1.5, 1.75, 2.0) while keeping a strictly monotonic, invertible mapping between minute-of-day [0, 1440] and normalized unit fraction [0.0, 1.0] used identically by layout and pointer hit-testing.",
+      "invariants": [
+        "Only ratios in RATIOS [1.0, 1.25, 1.5, 1.75, 2.0] apply; 1.0 or unsupported values fall back to uniform linear DayScale::default().",
+        "active_hours examines resolved blocks in [week - WEEK, week + WEEK) (last week plus displayed week only), merges overlapping intervals before counting per-hour occupied minutes, and picks the shortest whole-hour window of length 8..=24 covering >= 85% of total occupied minutes (tie-breaking by closeness to weighted mean, then earliest start hour).",
+        "Outside [start, end), weight tapers smoothly over a 4-hour margin via cubic smoothstep; fix the bug where midnight hours render disproportionately smaller than morning hours (owner review #12).",
+        "fraction_at(minute) and minute_at(fraction) clamp inputs to [0, DAY] / [0.0, 1.0] and are exact inverses across all 1441 integer minutes including inside tapers."
+      ],
+      "non_goals": [
+        "Hiding or collapsing empty hours completely (minimum weight is 1.0).",
+        "Per-day independent vertical scales within the same week."
+      ],
+      "oracle": {
+        "automated": [
+          "Property and matrix tests verifying union-of-intervals coverage over [week - WEEK, week + WEEK), tie-breaking, taper monotonicity, and minute_at(fraction_at(m)) round-trip accuracy < 1e-8 for all ratios and boundary windows."
+        ],
+        "windows_manual": [
+          "Visual inspection of hour ruler labels and pointer drag alignment under non-1.0 activeRange at narrow and maximized sizes on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 2,
+      "code_owners": [
+        "crates/dawkly-core/src/scale.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::scale::tests::coverage_uses_disjoint_minutes_from_this_and_last_week_only",
+        "dawkly-core::scale::tests::fractions_and_hit_testing_are_inverse_even_in_the_taper",
+        "dawkly-core::recurrence_and_scale::recurrence_validation_sparse_lookahead_and_day_scale_ratios",
+        "dawkly::timetable::tests::overlap_and_zoom::midnight_active_range_scales_and_paints_zero_hour_proportionally"
+      ],
+      "oracle_gaps": [
+        "Desktop ruler and drag visual alignment under non-1.0 activeRange require manual Windows 10/11 inspection."
+      ],
+      "decision_ids": []
+    },
+    {
+      "id": "SCHED-03",
+      "name": "Recurring Series Rules, Exceptions, Materialization & Editing",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Allow users to define, preview, edit, and break Days-interval or Weeks-weekday recurring series anchored to local wall minutes, preserving slot identity (repeat:<rule_id>:<day>) across single-occurrence moves, edits, and deletions, and materializing elapsed occurrences into stored history.",
+      "invariants": [
+        "Each RepeatRule captures first_day (0..=1), a clean template block (series_id, original_day, original_start, note, and reaction all None), non-empty sorted non-overlapping periods, and non-duplicate deleted_days matching the rule.",
+        "Valid periods require interval >= 1, minute in 0..1440, duration >= 1 with interval >= duration (no self-overlapping occurrences from the same rule; >= 24h / multi-day repeats allowed in UI per owner review #3 & DEC-SCHED-02), anchor_day <= from_day <= until_day when present, and Unit::Days or Unit::Weeks with 1..=7 unique weekdays in 0..=6. One-off standalone blocks cannot repeat (owner review #1).",
+        "Generated occurrences use deterministic ID repeat:<rule_id>:<day>, series_id = Some(rule_id), original_day = Some(day), and original_start = Some(day * DAY + minute).",
+        "Any stored block matching (series_id, original_day) or entry in deleted_days suppresses generating that slot; moved or edited exceptions remain in schedule.blocks and own their original slot.",
+        "Store::reconcile_history(minute) and Schedule::materialize_history(minute) materialize all generated occurrences with block.end <= minute on open, edit commit, restore, series edit/break, and runtime ticks.",
+        "Editing an existing rule materializes elapsed history up to now, closes prior periods at cutoff - 1, retimes unmoved/unresized future exceptions on retained days, detaches edited/running exceptions on dropped days, and deletes unedited future occurrences on dropped days.",
+        "break_repeat(id, now) materializes elapsed and currently running occurrences, removes unedited future occurrences, and detaches remaining blocks; break_removals previews the exact removed blocks.",
+        "tray_repeats(minute) generates active plus up to 2 future occurrences for tray Next display; copy_week skips unmoved series occurrences while copying moved exceptions as independent blocks."
+      ],
+      "non_goals": [
+        "Monthly, yearly, or Nth-weekday-of-month recurrence rules.",
+        "Propagating RepeatSettings edits back to rule.template metadata (color, alerts, title, description) or detached past blocks.",
+        "Previewing removed slots in repeat_preview when shrinking a cadence (engineering defect/UX backlog)."
+      ],
+      "oracle": {
+        "automated": [
+          "Parity fixture tests (repeat_planning_and_editing, break_repeat_keeps_exceptions, copy_skips_unmoved_series) and workflow tests verifying preview matches save, break hover preview, and week_start ordering.",
+          "Targeted unit tests for validate_repeats error paths, reconcile_history incremental ticks, sparse next_day seeking, and tray_repeats."
+        ],
+        "windows_manual": [
+          "Create, edit, and break recurring series in UI across week boundaries and confirm tray Next updates after close on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 2,
+      "code_owners": [
+        "crates/dawkly-core/src/workspace/recurrence.rs",
+        "crates/dawkly-core/src/workspace/recurrence/edit.rs",
+        "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/range.rs",
+        "src/editor/planning.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::parity::repeat_planning_and_editing",
+        "dawkly-core::parity::break_repeat_keeps_exceptions",
+        "dawkly-core::parity::copy_skips_unmoved_series",
+        "dawkly-core::recurrence_and_scale::recurrence_validation_sparse_lookahead_and_day_scale_ratios",
+        "dawkly-core::v0_0_1_and_recovery::sound_validation_reconcile_ticks_and_receipt_pruning",
+        "dawkly::workflows::analyze_requires_save_and_keeps_planned_blocks_independent",
+        "dawkly::workflows::repeat_preview_matches_visible_changes_without_stacking_old_slots",
+        "dawkly::workflows::break_hover_previews_only_removed_occurrences",
+        "dawkly::workflows::repeat_keyboard_and_copy_filters_follow_week_start"
+      ],
+      "oracle_gaps": [
+        "Interactive desktop series workflows across week boundaries require manual Windows 10/11 checks."
+      ],
+      "decision_ids": [
+        "DEC-SCHED-02"
+      ]
+    },
+    {
+      "id": "SCHED-04",
+      "name": "Pattern Detection & Break-Repeat Suggestions (Analyze)",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Inspect the trailing 21-day window through current week + 7 days (owner review #13) to suggest creating a repeat rule when manual blocks form a periodic pattern at the same minute-of-day, or breaking an existing repeat rule when its two latest scheduled slots were both moved.",
+      "invariants": [
+        "SuggestionKind::Repeat groups non-series blocks in [now - 21*DAY, (week.max(now)/DAY + 7)*DAY) by (normalized_identity, start % DAY), deduplicating identical starts and filtering blocks covered by an existing RepeatRule.",
+        "Repeat suggestions require >= 2 occurrences, freshness (latest.end + step * DAY > now), misses < hits.len() - 1, and reject 2-hit non-weekly patterns with step > 2 when blocks.len() > 2.",
+        "Repeat suggestions rank by (matches - missed, matches, -phases, latest) and sort newest-evidence-first.",
+        "SuggestionKind::Break requires at least one remaining non-deleted future occurrence after now and triggers iff both of the last two scheduled slots have stored blocks with original_start != Some(start) (duration-only edits do not trigger Break).",
+        "Accepting a Repeat suggestion opens Panel::Repeat with analyzed = true (starting after the latest manual block); saving or breaking requires explicit user confirmation and is undoable."
+      ],
+      "non_goals": [
+        "Automatically creating or breaking recurring series without explicit user action.",
+        "Detecting patterns across blocks with differing start minutes-of-day."
+      ],
+      "oracle": {
+        "automated": [
+          "Unit tests in analyze.rs plus parity::recent_patterns and workflows::analyze_requires_save_and_keeps_planned_blocks_independent."
+        ],
+        "windows_manual": [
+          "Open Analyze on assets/demo.json (--demo) to verify multi-week repeat and break suggestions in desktop UI."
+        ]
+      },
+      "phase": 2,
+      "code_owners": [
+        "crates/dawkly-core/src/workspace/recurrence/analyze.rs",
+        "src/editor/planning.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::workspace::recurrence::analyze::analyze_planned_consecutive_moves_before_they_elapse",
+        "dawkly-core::workspace::recurrence::analyze::break_needs_both_latest_scheduled_slots_moved",
+        "dawkly-core::workspace::recurrence::analyze::planned_three_days_continue_after_the_last_manual_block",
+        "dawkly-core::workspace::recurrence::analyze::tests::alternate_weeks_use_the_configured_week_boundary",
+        "dawkly-core::workspace::recurrence::analyze::tests::compares_weekday_sets_with_interval_and_tolerates_a_missed_date",
+        "dawkly-core::workspace::recurrence::analyze::tests::every_observable_interval_previews_and_saves_the_same_dates",
+        "dawkly-core::workspace::recurrence::analyze::tests::planning_across_a_week_boundary_or_in_a_later_week",
+        "dawkly-core::workspace::recurrence::analyze::tests::stale_distant_duplicate_and_unrelated_slots_are_not_patterns",
+        "dawkly-core::recurrence_and_scale::range_import_validation_and_analyze_edge_cases",
+        "dawkly-core::activity_and_history::activity_suggestions_durations_scrub_sound_and_analyze_windows",
+        "dawkly-core::parity::recent_patterns",
+        "dawkly::workflows::analyze_requires_save_and_keeps_planned_blocks_independent"
+      ],
+      "oracle_gaps": [],
+      "decision_ids": [
+        "DEC-SCHED-02"
+      ]
+    },
+    {
+      "id": "SCHED-05",
+      "name": "Alert Occurrence Resolution, Grace/Expiry Windows, Receipts & Edit Deduplication",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Evaluate upcoming and recently-due block alerts (Before, Start, End) using per-block overrides or reminderDefaults, deduplicate deliveries across ticks and restarts via persistent SQLite receipts, suppress belated alerts when past-due blocks are added, edited, or restored, and batch simultaneous notifications cleanly.",
+      "invariants": [
+        "Alert resolution per block within minutes +/- 2*DAY skips resolved intervals with end <= start and computes Before (deadline = start - lead*60, useful_until = start), Start (deadline = start, useful_until = end), and End (deadline = end, useful_until = end + GRACE + 1) with GRACE = 120s.",
+        "Receipt key format is {block.id}:{kind_id}:{boundary}:{advance}; non-time edits and repeat materialization preserve receipt identity while time moves or advanceMinutes changes generate new keys and commit_edit / Archive::replace claim newly_past keys atomically.",
+        "scheduler::reconcile selects due events in [now - GRACE, now], computes wait = (next_deadline - now).clamp(1, 30), claims all due keys in SQLite regardless of muted or notifications == false, and prunes receipts older than 30 days.",
+        "On store.claim error, reconcile populates receipt_error and returns empty deliveries (fail-closed against duplicate spam).",
+        "Claimed events with !fresh or now >= useful_until are suppressed; remaining events sharing the same deadline batch into one Delivery (Start, End, Before order; up to 3 lines plus +N more; first eligible sound; toast_sound = true iff popup is non-empty and sound is windows-default).",
+        "Legacy sound names \"Chime\" and \"Soft bell\" normalize to \"windows-default\" on open, save, and backup read."
+      ],
+      "non_goals": [
+        "Replaying missed reminders after unmuting or after GRACE (120s) / useful_until expires.",
+        "Snoozing individual block alerts.",
+        "Propagating activity.profile.alerts edits dynamically to existing blocks."
+      ],
+      "oracle": {
+        "automated": [
+          "Boundary matrix tests on reconcile (deadline - 1, deadline, deadline + GRACE, deadline + GRACE + 1, useful_until - 1, useful_until), mute/unmute plus restart receipt persistence, claim DB trigger error rollback, clock rollback, future move vs. past move, non-time edit, >3 simultaneous batching, reminderVolume == 0 routing, and 30-day receipt pruning."
+        ],
+        "windows_manual": [
+          "Confirm real toast batching text and timing on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 2,
+      "code_owners": [
+        "crates/dawkly-core/src/scheduler.rs",
+        "crates/dawkly-core/src/workspace.rs",
+        "crates/dawkly-core/src/workspace/backup.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::scheduler::tests::generated_alerts_keep_receipt_identity_through_history_and_follow_edits",
+        "dawkly-core::scheduler::tests::ordinary_start_uses_floating_minutes_and_current_defaults",
+        "dawkly-core::scheduler::tests::edits_skip_new_past_occurrences_and_leave_a_future_move_eligible",
+        "dawkly-core::scheduler_lifecycle::reconcile_grace_expiry_claim_failure_batching_and_sound_rules",
+        "dawkly-core::storage::failed_receipt_insert_rolls_back_data_and_memory",
+        "dawkly-core::storage::scheduler_claim_survives_restart_and_mute",
+        "dawkly-core::v0_0_1_and_recovery::sound_validation_reconcile_ticks_and_receipt_pruning",
+        "dawkly-core::workspace::tests::opening_an_old_workspace_replaces_generated_sounds_only"
+      ],
+      "oracle_gaps": [
+        "Real desktop toast batching layout and audio require manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-SCHED-01",
+        "DEC-SCHED-03",
+        "DEC-SCHED-04"
+      ]
+    },
+    {
+      "id": "SCHED-06",
+      "name": "Background Reminder Loop, Wakeups & Mute Lifecycle",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Run a persistent background reconciliation loop inside the Iced daemon that fires reminders and periodic automatic backups independently of any open timetable window, wakes immediately on committed edits or mute changes, and respects timed and indefinite mute states.",
+      "invariants": [
+        "Runtime::start spawns a tokio-backed iced::stream::channel loop for real workspaces; when session.demo is true (--demo / --dense), it returns Task::none() and skips the loop.",
+        "Each loop cycle acquires WorkspaceState lock only long enough to check is_recovering(), call reconcile_history, and call scheduler::reconcile, dropping the lock before invoking platform::notify, audio playback, or automatic_backup (every >= 900s).",
+        "While store.is_recovering() is true, check skips reconciliation and backups and returns a 30s wait.",
+        "Runtime::wake wakes the watch::channel immediately on Message::Saved(..., Ok(_)), Message::Mute(minutes), expired Message::Runtime(Event::Unmuted), and Message::Runtime(Event::Finished(Ok(()))).",
+        "Sleep timeout is wait.min(mute_remaining) so timed mutes auto-expire and emit Event::Unmuted.",
+        "Tray mute submenu offers 1 hour (60), Until tomorrow (exact next local midnight, owner review #15), Until resumed (-1), and Resume notifications (0)."
+      ],
+      "non_goals": [
+        "Running reminders or automatic backups in --demo or --dense sessions.",
+        "Persisting mute state across application restarts."
+      ],
+      "oracle": {
+        "automated": [
+          "Integration tests driving Runtime / check with a live Store and watch::channel verifying wake immediacy on newly saved imminent alerts, Event::Unmuted on timed mute expiry and stale-unmute guard, recovering store no-op, --demo loop skip, and transient error 30s recovery wait."
+        ],
+        "windows_manual": [
+          "Close timetable window to tray, verify reminders fire with no window open, and test all mute submenu options on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 2,
+      "code_owners": [
+        "src/runtime.rs",
+        "src/update.rs",
+        "src/tray_menu.rs",
+        "src/session.rs"
+      ],
+      "existing_tests": [
+        "dawkly::workflows::tray_mute_duration_is_a_dismissible_child",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align",
+        "dawkly::runtime::lifecycle_tests::runtime_start_demo_skips_loop_and_check_handles_recovery_and_play_errors"
+      ],
+      "oracle_gaps": [
+        "Tray-closed background reminder delivery and live mute menu interactions require manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-SCHED-03"
+      ]
+    },
+    {
+      "id": "SCHED-07",
+      "name": "Windows Toast Notification & Audio Playback Delivery",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Display Windows toast notifications with literal body text and click-activation callbacks back to the running daemon, and play either the Windows default reminder sound (toast-integrated or Win32 PlaySoundW fallback) or an imported custom WAV clip at reminderVolume on a worker thread.",
+      "invariants": [
+        "platform::notify builds ToastGeneric XML via DOM SetInnerText (preserving <, >, &, and emoji literally), emits Notification.Reminder audio when sound == true and <audio silent=\"true\"/> when sound == false, submits via AUMID com.dawkly.desktop, and routes Activated to Event::Activate(target).",
+        "Clicking a task toast opens/focuses the main window; clicking a planning toast navigates to target week in planning mode when no editor or pending write blocks it.",
+        "dawkly_audio::play_windows_default invokes PlaySoundW(Notification.Reminder), checks HKCU Notification.Reminder scheme registry on failure (treating silenced schemes as Ok(()) and falling back to Windows Notify Calendar.wav if missing), and returns Err otherwise.",
+        "dawkly_audio::play_sound opens the default audio sink, sets normalized volume volume.min(100) / 100.0, decodes WAV via rodio, and blocks until playback ends on a spawn_blocking worker.",
+        "Store::import_sound validates WAV payloads (<= 5 MB, RIFF/WAVE, rodio-decodable, 0 < duration <= 10.0s)."
+      ],
+      "non_goals": [
+        "Non-Windows default OS sound playback.",
+        "Scaling play_windows_default() by reminderVolume.",
+        "Automatic popup fallback if a sound-only alert fails audio playback."
+      ],
+      "oracle": {
+        "automated": [
+          "Unit tests in crates/dawkly-audio/src/lib.rs (invalid/corrupt/empty/non-WAV bytes, missing device Err handling, volume clamping, synthetic WAV decode), notification XML escaping test, and runtime::play lookup tests."
+        ],
+        "windows_manual": [
+          "In isolated Windows 10 and Windows 11 installed sessions, verify toast popup, default reminder sound, custom WAV playback, and toast click activation while main window is closed to tray."
+        ]
+      },
+      "phase": 2,
+      "code_owners": [
+        "src/platform/notification.rs",
+        "crates/dawkly-audio/src/lib.rs",
+        "src/runtime.rs",
+        "crates/dawkly-core/src/workspace.rs"
+      ],
+      "existing_tests": [
+        "dawkly::platform::notification::reminder_text_stays_literal_and_respects_sound_choice",
+        "dawkly-audio::tests::play_sound_rejects_empty_and_non_wav_inputs",
+        "dawkly::runtime::lifecycle_tests::runtime_start_demo_skips_loop_and_check_handles_recovery_and_play_errors"
+      ],
+      "oracle_gaps": [
+        "Live Windows Action Center Show(&toast), Activated click callback, and speaker audio output require manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-SCHED-04"
+      ]
+    },
+    {
+      "id": "SCHED-08",
+      "name": "Weekly Planning Prompt, Snooze/Dismissal & Planning Mode",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Trigger a weekly planning reminder once per target week after planningDay and planningTime, offering either auto-opening the target week in planning mode (open) or sending a silent Windows toast (notification), with one 1-hour snooze and explicit dismissal.",
+      "invariants": [
+        "planning_occurrence(now, settings) finds the most recent planningDay at planningTime (resolved via resolve_wall) <= now, computes target = week_start + 7, and expires once local_day(now) >= target + 7.",
+        "prepare_planning suppresses when muted, planningAction == Off, triggered_at < workspace-created, state.handled == true, or state.snooze_until > now; persists announced = true under metadata planning:<target>; and sets open = deliver && planning_action == Open.",
+        "finish_plan(store, target, snooze, now) validates matching active target and state.announced && !state.handled; allows snooze at most once (+3600s, resetting announced = false); and marks handled = true on dismiss.",
+        "If self.gesture.is_some() when Event::Plan arrives, Prompt defers into self.runtime.deferred until gesture ends or cancels; if p.open is newly true while editor.is_none() && !session.pending, Message::PlanWeek opens target week in planning mode.",
+        "Clicking Done while self.planning && self.planning_target() calls FinishPlan(false); Archive::replace clears planning:* metadata and resets workspace-created = now."
+      ],
+      "non_goals": [
+        "Multiple snoozes per target week or custom snooze durations other than 1 hour.",
+        "Firing planning reminders retroactively for triggers preceding workspace-created."
+      ],
+      "oracle": {
+        "automated": [
+          "Unit and workflow tests for planning_occurrence (firstDay 0 vs. 1, week boundary catch-up, DST on planningTime, expiry at target + 7), prepare_planning, finish_plan (single snooze limit, +3600s re-announce, dismiss, stale target rejection), and UI prompt transitions."
+        ],
+        "windows_manual": [
+          "Test planningAction = open and notification with app closed to tray on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 2,
+      "code_owners": [
+        "crates/dawkly-core/src/scheduler.rs",
+        "src/runtime.rs",
+        "src/update.rs",
+        "src/view.rs",
+        "src/editor/planning.rs"
+      ],
+      "existing_tests": [
+        "dawkly-core::scheduler::tests::planning_catchup_keeps_the_scheduled_weeks_target",
+        "dawkly-core::scheduler_lifecycle::planning_lifecycle_prepare_snooze_finish_and_expiry",
+        "dawkly::workflows::week_turn_cancel_restores_view_and_defers_planning",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align"
+      ],
+      "oracle_gaps": [
+        "Installed tray-closed planning notification and open actions require manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-SCHED-05"
+      ]
+    }
+  ]
+}

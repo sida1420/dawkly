@@ -53,8 +53,8 @@ impl Period {
                 || self.weekdays.len() == other.weekdays.len()
                     && self.weekdays.iter().all(|day| other.weekdays.contains(day)))
     }
-    fn valid(&self) -> bool {
-        (1..=i64::from(i32::MAX)).contains(&self.interval)
+    pub fn valid(&self, first_day: i64) -> bool {
+        if !((1..=i64::from(i32::MAX)).contains(&self.interval)
             && (0..DAY).contains(&self.minute)
             && (1..=LAST_MINUTE - FIRST_MINUTE).contains(&self.duration)
             && (FIRST_DAY..=LAST_DAY).contains(&self.anchor_day)
@@ -68,7 +68,31 @@ impl Period {
                 .weekdays
                 .iter()
                 .enumerate()
-                .all(|(index, day)| (0..=6).contains(day) && !self.weekdays[..index].contains(day))
+                .all(|(index, day)| (0..=6).contains(day) && !self.weekdays[..index].contains(day)))
+        {
+            return false;
+        }
+        match self.unit {
+            Unit::Days => self.duration <= self.interval.saturating_mul(DAY),
+            Unit::Weeks => {
+                let stride_days = self.interval.saturating_mul(7);
+                let mut days: Vec<_> = self
+                    .weekdays
+                    .iter()
+                    .map(|d| (d - first_day).rem_euclid(7))
+                    .collect();
+                days.sort_unstable();
+                let min_gap = days
+                    .windows(2)
+                    .map(|w| w[1] - w[0])
+                    .chain(std::iter::once(
+                        days[0] + stride_days - days[days.len() - 1],
+                    ))
+                    .min()
+                    .unwrap_or(0);
+                self.duration <= min_gap.saturating_mul(DAY)
+            }
+        }
     }
 
     // Seek directly into sparse cadences, even for a distant tray "Next".
@@ -132,7 +156,14 @@ impl Schedule {
             if rule.id.is_empty()
                 || rules.insert(rule.id.as_str(), rule).is_some()
                 || !(0..=1).contains(&rule.first_day)
+                || template.standalone()
                 || !template.valid_title(activities)
+                || !super::valid_color(&template.color)
+                || template
+                    .profile
+                    .description
+                    .as_deref()
+                    .is_some_and(|d| d.encode_utf16().count() > 500)
                 || template.id.is_empty()
                 || template.start < FIRST_MINUTE
                 || template.end > LAST_MINUTE
@@ -143,7 +174,7 @@ impl Schedule {
                 || template.profile.note.is_some()
                 || template.profile.reaction.is_some()
                 || rule.periods.is_empty()
-                || rule.periods.iter().any(|p| !p.valid())
+                || rule.periods.iter().any(|p| !p.valid(rule.first_day))
                 || rule
                     .periods
                     .windows(2)
@@ -252,8 +283,12 @@ impl Schedule {
     }
 }
 impl Schedule {
-    pub(crate) fn has_template(&self, id: &str) -> bool {
-        self.series.iter().any(|r| r.template.activity_id == id)
+    pub(crate) fn series_for_activity(&self, id: &str) -> Vec<String> {
+        self.series
+            .iter()
+            .filter(|r| r.template.activity_id == id)
+            .map(|r| r.id.clone())
+            .collect()
     }
     pub fn remove_block(&mut self, block: &Block) {
         self.blocks.retain(|b| b.id != block.id);
@@ -264,5 +299,29 @@ impl Schedule {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn period_valid_respects_first_day_and_cyclic_gap() {
+        let mut p = Period {
+            unit: Unit::Weeks,
+            interval: 2,
+            weekdays: vec![0, 6],
+            anchor_day: 10,
+            from_day: 10,
+            until_day: None,
+            minute: 540,
+            duration: 6 * DAY,
+        };
+        assert!(p.valid(0));
+        assert!(!p.valid(1));
+        p.weekdays = vec![0, 1];
+        p.duration = 2 * DAY;
+        assert!(p.valid(1));
     }
 }

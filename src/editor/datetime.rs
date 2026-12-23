@@ -70,7 +70,10 @@ pub fn clock_button<'a>(value: &str, target: Target) -> iced::Element<'a, Messag
     crate::view::hint(
         crate::view::glyph(
             '\u{E823}',
-            show(Picker::Clock(target, clock_minutes(value).unwrap_or(0))),
+            show(Picker::Clock(
+                target,
+                clock_minutes(value).unwrap_or(0).rem_euclid(DAY),
+            )),
         )
         .style(crate::style::secondary),
         "Choose time",

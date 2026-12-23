@@ -1,8 +1,51 @@
 use crate::Message;
 use iced::{futures::channel::mpsc, Point};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+struct TaskbarListener {
+    msg: u32,
+    tx: mpsc::UnboundedSender<Message>,
+}
+
+unsafe extern "system" fn taskbar_proc(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows_sys::Win32::Foundation::WPARAM,
+    lparam: windows_sys::Win32::Foundation::LPARAM,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    match msg {
+        WM_NCCREATE => {
+            let cs = &*(lparam as *const CREATESTRUCTW);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_NCDESTROY => {
+            let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut TaskbarListener;
+            if !ptr.is_null() {
+                drop(Box::from_raw(ptr));
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        _ => {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const TaskbarListener;
+            if !ptr.is_null() {
+                let state = &*ptr;
+                if state.msg != 0 && msg == state.msg {
+                    if state.tx.unbounded_send(Message::RecreateTray).is_err() {
+                        DestroyWindow(hwnd);
+                        PostQuitMessage(0);
+                    }
+                    return 0;
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+    }
+}
+
 pub fn events() -> impl iced::futures::Stream<Item = Message> {
     let (tx, rx) = mpsc::unbounded();
+    let click_tx = tx.clone();
     TrayIconEvent::set_event_handler(Some(move |event| {
         if let TrayIconEvent::Click {
             button,
@@ -11,7 +54,7 @@ pub fn events() -> impl iced::futures::Stream<Item = Message> {
             ..
         } = event
         {
-            let _ = tx.unbounded_send(match button {
+            let _ = click_tx.unbounded_send(match button {
                 MouseButton::Left => Message::Open,
                 MouseButton::Right => {
                     Message::Popup(Point::new(position.x as f32, position.y as f32))
@@ -20,6 +63,62 @@ pub fn events() -> impl iced::futures::Stream<Item = Message> {
             });
         }
     }));
+    let taskbar_tx = tx;
+    let _ = std::thread::Builder::new()
+        .name("taskbar-listener".into())
+        .spawn(move || {
+            use std::ptr::{null, null_mut};
+            use windows_sys::{
+                core::w,
+                Win32::{
+                    Foundation::{GetLastError, ERROR_CLASS_ALREADY_EXISTS},
+                    UI::WindowsAndMessaging::*,
+                },
+            };
+            unsafe {
+                let class_name = w!("DawklyTaskbarListener");
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(taskbar_proc),
+                    lpszClassName: class_name,
+                    ..Default::default()
+                };
+                if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+                    return;
+                }
+                let taskbar_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+                if taskbar_msg == 0 {
+                    return;
+                }
+                let state = Box::into_raw(Box::new(TaskbarListener {
+                    msg: taskbar_msg,
+                    tx: taskbar_tx,
+                }));
+                // Must be a top-level hidden window (not HWND_MESSAGE) to receive TaskbarCreated broadcasts.
+                let hwnd = CreateWindowExW(
+                    0,
+                    class_name,
+                    null(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    state.cast(),
+                );
+                if hwnd.is_null() {
+                    drop(Box::from_raw(state));
+                    return;
+                }
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        });
     rx
 }
 pub fn icon() -> Option<TrayIcon> {
@@ -128,9 +227,16 @@ pub fn overflow_visible(handle: isize) -> bool {
     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(handle as _) != 0 }
 }
 
-pub fn show(id: iced::window::Id, passive: bool) -> iced::Task<Message> {
+pub fn show(id: iced::window::Id, passive: bool, dark: bool) -> iced::Task<Message> {
     use iced::window::{self, raw_window_handle::RawWindowHandle};
-    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        Graphics::{
+            Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE},
+            Gdi::{CreateSolidBrush, DeleteObject, FillRect, GetDC, ReleaseDC},
+        },
+        UI::WindowsAndMessaging::*,
+    };
     window::run(id, move |window| {
         if let Ok(RawWindowHandle::Win32(raw)) = window.window_handle().map(|h| h.as_raw()) {
             let hwnd = raw.hwnd.get() as _;
@@ -154,6 +260,13 @@ pub fn show(id: iced::window::Id, passive: bool) -> iced::Task<Message> {
                     GWL_EXSTYLE,
                     ((ex & !(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE)) | WS_EX_TOOLWINDOW) as i32,
                 );
+                let dark_flag = i32::from(dark);
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                    (&dark_flag as *const i32).cast(),
+                    std::mem::size_of::<i32>() as u32,
+                );
                 // Flush the cached non-client frame before showing so activation cannot paint a classic caption bar.
                 SetWindowPos(
                     hwnd,
@@ -164,6 +277,18 @@ pub fn show(id: iced::window::Id, passive: bool) -> iced::Task<Message> {
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 );
+                let mut bounds = RECT::default();
+                if GetClientRect(hwnd, &mut bounds) != 0 {
+                    let dc = GetDC(hwnd);
+                    if !dc.is_null() {
+                        let brush = CreateSolidBrush(if dark { 0x0025_2120 } else { 0x00ff_ffff });
+                        if !brush.is_null() {
+                            FillRect(dc, &bounds, brush);
+                            DeleteObject(brush);
+                        }
+                        ReleaseDC(hwnd, dc);
+                    }
+                }
                 ShowWindow(hwnd, if passive { SW_SHOWNOACTIVATE } else { SW_SHOW });
             }
         }

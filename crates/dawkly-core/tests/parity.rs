@@ -128,7 +128,7 @@ fn invalid_range_is_rejected_before_ids_or_changes() {
         ("start", "2026-02-30T10:00"),
         ("end", "2026-12-10T24:00"),
         ("activity", "  "),
-        ("color", "#fff"),
+        ("color", "#12"),
     ] {
         let mut bad = f["range"].clone();
         bad["blocks"][1][key] = Value::from(v);

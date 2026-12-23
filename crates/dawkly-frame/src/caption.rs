@@ -45,7 +45,7 @@ const RESTORE_ICON: u16 = 0xe923;
 const CLOSE_ICON: u16 = 0xe8bb;
 
 pub struct Frame {
-    pub insets: (i32, i32),
+    pub insets: Cell<(i32, i32)>,
     pub panel: HWND,
     controls: [HWND; 3],
     maximized: Cell<bool>,
@@ -105,7 +105,7 @@ impl Frame {
             controls[index] = button;
         }
         let data = Box::into_raw(Box::new(Self {
-            insets,
+            insets: Cell::new(insets),
             panel,
             controls,
             maximized: Cell::new(false),

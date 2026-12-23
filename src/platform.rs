@@ -71,6 +71,67 @@ pub fn popup_position(p: Point, size: iced::Size) -> (Point, bool) {
     )
 }
 
+const PERSONALIZE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+pub fn apps_use_light_theme() -> bool {
+    windows_registry::CURRENT_USER
+        .open(PERSONALIZE_KEY)
+        .and_then(|k| k.get_u32("AppsUseLightTheme"))
+        .unwrap_or(0)
+        != 0
+}
+
+pub fn system_theme_events() -> impl iced::futures::Stream<Item = crate::Message> {
+    use iced::futures::channel::mpsc;
+    use std::ptr::null_mut;
+    use windows_sys::{
+        core::w,
+        Win32::{
+            Foundation::ERROR_SUCCESS,
+            System::Registry::{
+                RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+                KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET,
+            },
+        },
+    };
+
+    let (tx, rx) = mpsc::unbounded();
+    let _ = std::thread::Builder::new()
+        .name("theme-watch".into())
+        .spawn(move || {
+            let mut key: HKEY = null_mut();
+            let subkey = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes");
+            if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_NOTIFY, &mut key) }
+                != ERROR_SUCCESS
+                || key.is_null()
+            {
+                return;
+            }
+            let mut current = apps_use_light_theme();
+            while unsafe {
+                RegNotifyChangeKeyValue(key, 1, REG_NOTIFY_CHANGE_LAST_SET, null_mut(), 0)
+            } == ERROR_SUCCESS
+            {
+                let light = apps_use_light_theme();
+                if light != current {
+                    current = light;
+                    if tx.unbounded_send(crate::Message::SystemTheme(light)).is_err() {
+                        break;
+                    }
+                }
+            }
+            unsafe { RegCloseKey(key) };
+        });
+    rx
+}
+
 mod notification;
 pub use notification::notify;
 pub mod links;
+
+#[test]
+fn popup_position_clamps_and_flips_left_near_right_edge() {
+    let size = iced::Size::new(TRAY_WIDTH, 140.);
+    let (pos, left) = popup_position(Point::new(1_000_000., 1_000_000.), size);
+    assert!(left && pos.x.is_finite() && pos.y.is_finite());
+}

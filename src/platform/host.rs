@@ -22,9 +22,11 @@ pub fn installed() -> bool {
             .is_some_and(|p| p.is_file())
 }
 
-pub fn registration(change: Option<bool>) -> Result<bool, String> {
+pub use super::startup::Registration;
+
+pub fn registration(change: Option<bool>) -> Result<Registration, String> {
     if !installed() {
-        return Ok(false);
+        return Ok(Registration::default());
     }
     super::startup::registration(change)
 }
@@ -91,4 +93,28 @@ pub fn restore(store: &Store, handle: isize) {
             ShowWindow(hwnd, SW_MAXIMIZE);
         }
     }
+}
+
+#[test]
+fn show_and_placement_guards_respect_mode_recovery_and_bounds() {
+    let dir = std::env::temp_dir().join(crate::session::id());
+    let mut store = Store::open_directory(dir.clone()).unwrap();
+    let day = 20_000;
+    assert!(show(&store, false, true, day));
+    assert!(show(&store, true, false, day));
+    assert!(show(&store, true, true, day));
+    store.set_metadata("window-intent", &json!({"day": day, "tray": true})).unwrap();
+    assert!(!show(&store, true, true, day));
+    assert!(show(&store, true, true, day + 1));
+    store.workspace.preferences["startupMode"] = json!("open");
+    assert!(show(&store, true, true, day));
+    store.workspace.preferences["startupMode"] = json!("tray");
+    assert!(!show(&store, true, true, day + 1));
+
+    // >32768 bounds rejected safely without calling ShowWindow.
+    store.set_metadata("window-placement", &json!({"normal": [0, 0, 40000, 800], "maximized": false})).unwrap();
+    restore(&store, 0);
+    remember(&store, 0, true, day);
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -126,7 +126,7 @@ fn nominal(minute: i64) -> Option<NaiveDateTime> {
     DateTime::<Utc>::from_timestamp(minute.checked_mul(60)?, 0).map(|instant| instant.naive_utc())
 }
 
-fn resolve_wall<T: TimeZone>(zone: &T, wall: NaiveDateTime) -> Option<i64> {
+pub fn resolve_wall<T: TimeZone>(zone: &T, wall: NaiveDateTime) -> Option<i64> {
     let at = |time: NaiveDateTime| zone.from_local_datetime(&time).earliest();
     if let Some(instant) = at(wall) {
         return Some(instant.timestamp());

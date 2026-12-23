@@ -196,16 +196,20 @@ impl App {
         }
         bar.into()
     }
-    pub fn view(&self, id: window::Id) -> Element<'_, Message> {
-        if self.popup == Some(id) {
-            return self.tray_view();
-        }
-        if let Some(e) = self.editor.as_ref().filter(|e| {
+    pub fn in_settings_view(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| {
             matches!(
                 e.panel,
                 Panel::Settings | Panel::Activity | Panel::Remove | Panel::Reset | Panel::Restore
             ) || e.from_settings
-        }) {
+        })
+    }
+    pub fn view(&self, id: window::Id) -> Element<'_, Message> {
+        if self.popup == Some(id) {
+            return self.tray_view();
+        }
+        if self.in_settings_view() {
+            let e = self.editor.as_ref().unwrap();
             let page_only = e.panel == Panel::Settings;
             let title = container(self.settings_tab.header())
                 .max_width(920)

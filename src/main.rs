@@ -96,7 +96,7 @@ struct App {
     error: Option<String>,
     archive: Option<(String, Arc<Archive>)>,
     last: Option<(timetable::ClickTarget, Instant)>,
-    clipboard: Option<dawkly_core::workspace::Block>,
+    clipboard: Vec<dawkly_core::workspace::Block>,
     light: bool,
     handle: isize,
     integrated: bool,
@@ -107,6 +107,7 @@ struct App {
     sounds: Vec<UserSound>,
     import: Option<Arc<dawkly_core::range::ImportPlan>>,
     startup: bool,
+    startup_blocked: bool,
     muted: bool,
     mute_until: Option<i64>,
     popup_anchor: (Point, bool),
@@ -122,6 +123,8 @@ use editor::settings::Preference;
 #[derive(Clone)]
 enum Message {
     Init,
+    SystemTheme(bool),
+    RecreateTray,
 
     Blur(window::Id),
     Open,
@@ -139,12 +142,14 @@ enum Message {
     MuteHover(bool),
     ShowMute(Instant),
     Mute(i64),
+    MuteTomorrow,
     Startup(bool),
     Planning,
     CopyHover(bool),
     Shift(bool),
     QuickCopy,
     Hover(Option<timetable::Corner>, Option<timetable::Corner>),
+    LinkHover(Option<timetable::HoveredLink>),
     CornerEdit(timetable::Corner, bool),
     PreviewWeek(i64),
     Field(editor::Field),
@@ -159,7 +164,11 @@ enum Message {
     PreviewBreak(Option<String>),
     React(String),
     PreviewSound(String),
-    Reminder,
+    SoundRenameStart(Option<(String, String)>),
+    SoundRenameInput(String),
+    SoundRenameCommit,
+    SoundDelete(String),
+    SoundMutated(Option<String>, Result<Option<Workspace>, String>),
     Runtime(runtime::Event),
     PlanWeek,
     FinishPlan(bool),
@@ -246,6 +255,14 @@ fn start(session: Session, activation: Task<Message>) -> (App, Task<Message>) {
         .unwrap()
         .is_recovering()
         .then(|| "Couldn’t open the timetable. Changes can’t be saved.".into());
+    let (startup, startup_blocked) = if platform::host::installed() {
+        match platform::host::registration(None) {
+            Ok(reg) => (reg.enabled, reg.blocked_by_windows),
+            Err(_) => (false, false),
+        }
+    } else {
+        (false, false)
+    };
     (
         App {
             session,
@@ -262,12 +279,8 @@ fn start(session: Session, activation: Task<Message>) -> (App, Task<Message>) {
             settings_tab: Default::default(),
             show_archived: false,
             last: None,
-            clipboard: None,
-            light: windows_registry::CURRENT_USER
-                .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
-                .and_then(|k| k.get_u32("AppsUseLightTheme"))
-                .unwrap_or(0)
-                != 0,
+            clipboard: vec![],
+            light: platform::apps_use_light_theme(),
             handle: 0,
             integrated: false,
             planning: false,
@@ -276,8 +289,8 @@ fn start(session: Session, activation: Task<Message>) -> (App, Task<Message>) {
             shift: false,
             sounds: vec![],
             import: None,
-            startup: platform::host::installed()
-                && platform::host::registration(None).unwrap_or(false),
+            startup,
+            startup_blocked,
             muted: false,
             mute_until: None,
             popup_anchor: (Point::ORIGIN, false),

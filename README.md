@@ -57,15 +57,4 @@ See the [Windows acceptance guide](tests/acceptance/README.md) for tray, notific
 
 ## Project layout
 
-| Path | Responsibility |
-| --- | --- |
-| `src/` | Iced application, session state, input and rendering |
-| `src/timetable/` | Grid geometry, overlap placement, drawing and hit testing |
-| `src/editor/` | Settings, block editors, pickers and planning |
-| `src/platform/` | Windows tray, reminders, startup, files and single-instance handling |
-| `crates/dawkly-core/` | Scheduling, history, SQLite, backups and recurrence |
-| `crates/dawkly-frame/` | Window frame, placement and accessible caption buttons |
-| `crates/dawkly-audio/` | Reminder sound playback |
-| `assets/` | App icons, sample timetable, emoji data, fonts and licenses |
-| `packaging/windows/` | Executable resources, manifest and installer |
-| `tests/` | Frozen schedule fixtures and Windows acceptance scripts |
+Use the [architecture map](ARCHITECTURE.md) to find the code and checks for a change. See [design decisions](DESIGN.md) for expected behavior and edge cases.
