@@ -184,8 +184,8 @@
       ],
       "existing_tests": [
         "dawkly::tray_menu::status_counts_only_matching_starts_and_dates",
-        "dawkly::workflows::tray_mute_duration_is_a_dismissible_child",
-        "dawkly::workflows::tray_keeps_quit_visible_with_or_without_status",
+        "dawkly::workflows::tray::tray_mute_duration_is_a_dismissible_child",
+        "dawkly::workflows::tray::tray_keeps_quit_visible_with_or_without_status",
         "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align",
         "dawkly::platform::popup_position_clamps_and_flips_left_near_right_edge",
         "tests/acceptance/reopen.ps1"
@@ -460,7 +460,7 @@
         "tests/acceptance/reopen.ps1",
         "tests/acceptance/startup.ps1",
         "tests/acceptance/observe.ps1",
-        "dawkly::timetable::tests::drag_render_cost",
+        "dawkly::timetable::tests::benchmark::drag_render_cost",
         "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align"
       ],
       "oracle_gaps": [

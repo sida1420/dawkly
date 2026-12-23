@@ -140,10 +140,10 @@
         "dawkly-core::parity::copy_skips_unmoved_series",
         "dawkly-core::recurrence_and_scale::recurrence_validation_sparse_lookahead_and_day_scale_ratios",
         "dawkly-core::v0_0_1_and_recovery::sound_validation_reconcile_ticks_and_receipt_pruning",
-        "dawkly::workflows::analyze_requires_save_and_keeps_planned_blocks_independent",
-        "dawkly::workflows::repeat_preview_matches_visible_changes_without_stacking_old_slots",
-        "dawkly::workflows::break_hover_previews_only_removed_occurrences",
-        "dawkly::workflows::repeat_keyboard_and_copy_filters_follow_week_start"
+        "dawkly::workflows::planning::analyze_requires_save_and_keeps_planned_blocks_independent",
+        "dawkly::workflows::planning::repeat_preview_matches_visible_changes_without_stacking_old_slots",
+        "dawkly::workflows::planning::break_hover_previews_only_removed_occurrences",
+        "dawkly::workflows::planning::repeat_keyboard_and_copy_filters_follow_week_start"
       ],
       "oracle_gaps": [
         "Interactive desktop series workflows across week boundaries require manual Windows 10/11 checks."
@@ -195,7 +195,7 @@
         "dawkly-core::recurrence_and_scale::range_import_validation_and_analyze_edge_cases",
         "dawkly-core::activity_and_history::activity_suggestions_durations_scrub_sound_and_analyze_windows",
         "dawkly-core::parity::recent_patterns",
-        "dawkly::workflows::analyze_requires_save_and_keeps_planned_blocks_independent"
+        "dawkly::workflows::planning::analyze_requires_save_and_keeps_planned_blocks_independent"
       ],
       "oracle_gaps": [],
       "decision_ids": [
@@ -290,7 +290,7 @@
         "src/session.rs"
       ],
       "existing_tests": [
-        "dawkly::workflows::tray_mute_duration_is_a_dismissible_child",
+        "dawkly::workflows::tray::tray_mute_duration_is_a_dismissible_child",
         "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align",
         "dawkly::runtime::lifecycle_tests::runtime_start_demo_skips_loop_and_check_handles_recovery_and_play_errors"
       ],
@@ -384,7 +384,7 @@
       "existing_tests": [
         "dawkly-core::scheduler::tests::planning_catchup_keeps_the_scheduled_weeks_target",
         "dawkly-core::scheduler_lifecycle::planning_lifecycle_prepare_snooze_finish_and_expiry",
-        "dawkly::workflows::week_turn_cancel_restores_view_and_defers_planning",
+        "dawkly::workflows::planning::week_turn_cancel_restores_view_and_defers_planning",
         "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align"
       ],
       "oracle_gaps": [

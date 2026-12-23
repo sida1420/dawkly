@@ -137,7 +137,7 @@
         "src/actions.rs"
       ],
       "existing_tests": [
-        "dawkly::workflows::note_cancel_and_commit_preserve_the_reaction_and_support_undo",
+        "dawkly::workflows::undo::note_cancel_and_commit_preserve_the_reaction_and_support_undo",
         "dawkly::workflows::error_recovery_and_restore::error_paths_deferred_close_and_restore_preserve_state"
       ],
       "oracle_gaps": [],
@@ -184,13 +184,13 @@
         "dawkly-core::workspace::choices::ranking_adapts_to_a_sustained_change",
         "dawkly-core::recurrence_and_scale::history_evicts_past_50_and_clears_redo_on_new_edit",
         "dawkly-core::activity_and_history::activity_suggestions_durations_scrub_sound_and_analyze_windows",
-        "dawkly::workflows::library_undo_is_scoped_and_picker_learning_follows_history",
-        "dawkly::workflows::note_cancel_and_commit_preserve_the_reaction_and_support_undo",
-        "dawkly::workflows::exact_minute_picker_and_custom_color_are_independent_changes",
-        "dawkly::workflows::menu_description_is_local_cancelable_and_undoable",
-        "dawkly::workflows::inline_activity_creation_is_explicit_in_both_pickers",
-        "dawkly::workflows::analyze_requires_save_and_keeps_planned_blocks_independent",
-        "dawkly::workflows::previous_week_preview_requires_shift_and_quick_copy_is_undoable",
+        "dawkly::workflows::undo::library_undo_is_scoped_and_picker_learning_follows_history",
+        "dawkly::workflows::undo::note_cancel_and_commit_preserve_the_reaction_and_support_undo",
+        "dawkly::workflows::editing::exact_minute_picker_and_custom_color_are_independent_changes",
+        "dawkly::workflows::editing::menu_description_is_local_cancelable_and_undoable",
+        "dawkly::workflows::editing::inline_activity_creation_is_explicit_in_both_pickers",
+        "dawkly::workflows::planning::analyze_requires_save_and_keeps_planned_blocks_independent",
+        "dawkly::workflows::planning::previous_week_preview_requires_shift_and_quick_copy_is_undoable",
         "dawkly::workflows::error_recovery_and_restore::error_paths_deferred_close_and_restore_preserve_state"
       ],
       "oracle_gaps": [],
