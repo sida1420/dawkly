@@ -10,6 +10,7 @@ const EPS: f64 = 1e-6;
 const INDENT: f64 = 14.;
 const MIN_CARD: f64 = 20.;
 const SHADOW: f64 = 0.85;
+const RIGHT_MARGIN: f64 = 5.;
 
 pub(super) struct Card {
     top: f64,
@@ -18,7 +19,7 @@ pub(super) struct Card {
     clip: f64,
 }
 impl Card {
-    pub fn new(top: f64, bottom: f64, title: &str, time: &str, offsets: (f64, f64)) -> Self {
+    pub(super) fn new(top: f64, bottom: f64, title: &str, time: &str, offsets: (f64, f64)) -> Self {
         let origin = top + offsets.0;
         let rows = [
             glyphs::row(title, false, origin, top, bottom),
@@ -200,7 +201,7 @@ impl Model<'_> {
                 .blockers
                 .iter()
                 .filter(|(_, loss)| *loss > 0.4)
-                .fold(self.width - 5., |c, &(j, _)| c.min(x[j] - SHADOW));
+                .fold(self.width - RIGHT_MARGIN, |c, &(j, _)| c.min(x[j] - SHADOW));
             if let Some(g) = r
                 .glyphs(self.cards)
                 .iter()
@@ -218,7 +219,7 @@ impl Model<'_> {
         if first {
             push(0.);
             for r in own() {
-                push(self.width - 5. - r.glyphs(self.cards).last().unwrap().right);
+                push(self.width - RIGHT_MARGIN - r.glyphs(self.cards).last().unwrap().right);
             }
             for &v in x {
                 push(v);

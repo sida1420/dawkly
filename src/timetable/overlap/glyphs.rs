@@ -1,5 +1,5 @@
 //! Same calibrated Segoe UI metrics and partial-glyph credit as the reference.
-use super::{Card, EPS, SHADOW};
+use super::{Card, EPS, RIGHT_MARGIN, SHADOW};
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
@@ -152,11 +152,11 @@ impl Line {
         let common_edge = self.strips.is_empty().then(|| {
             self.blockers
                 .iter()
-                .fold(width - 5., |v, &(j, _)| v.min(x[j] - SHADOW))
+                .fold(width - RIGHT_MARGIN, |v, &(j, _)| v.min(x[j] - SHADOW))
         });
         for (i, g) in glyphs.iter().enumerate() {
             let left = x[self.owner] + g.left;
-            if left >= width - 5. - EPS {
+            if left >= width - RIGHT_MARGIN - EPS {
                 break;
             }
             let visible = |edge: f64| ((edge - left) / (g.right - g.left)).clamp(0., 1.);
@@ -166,7 +166,9 @@ impl Line {
                 self.strips[i]
                     .iter()
                     .map(|(fraction, fronts)| {
-                        let edge = fronts.iter().fold(width - 5., |v, &j| v.min(x[j] - SHADOW));
+                        let edge = fronts
+                            .iter()
+                            .fold(width - RIGHT_MARGIN, |v, &j| v.min(x[j] - SHADOW));
                         fraction * visible(edge)
                     })
                     .sum::<f64>()

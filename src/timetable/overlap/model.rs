@@ -1,5 +1,7 @@
 //! For each paint order, earlier overlapping cards constrain the later card's left edge.
-use super::{glyphs::Line, orders::ranks, Card, Cluster, EPS, INDENT, MIN_CARD, SHADOW};
+use super::{
+    glyphs::Line, orders::ranks, Card, Cluster, EPS, INDENT, MIN_CARD, RIGHT_MARGIN, SHADOW,
+};
 pub(super) struct Model<'a> {
     pub cards: &'a [Card],
     pub width: f64,
@@ -189,7 +191,7 @@ impl Model<'_> {
             let count = (glyphs.len() as f64 * if row.time { time } else { title }).ceil() as usize;
             let edge = glyphs[count - 1].right;
             let i = row.owner;
-            limits[i] = limits[i].min(self.width - 5. - edge);
+            limits[i] = limits[i].min(self.width - RIGHT_MARGIN - edge);
             for &(j, loss) in &row.blockers {
                 if loss > 0.035 {
                     gap[i][j] = gap[i][j].max(edge + SHADOW);
