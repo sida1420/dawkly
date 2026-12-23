@@ -4,16 +4,11 @@ use windows_sys::{
     core::w,
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{
-            BeginPaint, CreateFontIndirectW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
-            FillRect, GetGlyphIndicesW, InvalidateRect, ScreenToClient, SelectObject, SetBkMode,
-            SetTextColor, ANTIALIASED_QUALITY, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
-            GGI_MARK_NONEXISTING_GLYPHS, HDC, HFONT, HGDIOBJ, LOGFONTW, PAINTSTRUCT, TRANSPARENT,
-        },
+        Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, ScreenToClient},
         UI::{
             Input::KeyboardAndMouse::{
-                GetActiveWindow, GetFocus, GetKeyState, ReleaseCapture, SetCapture,
-                TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, VK_SHIFT,
+                GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT,
+                TRACKMOUSEEVENT, VK_SHIFT,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
@@ -21,38 +16,39 @@ use windows_sys::{
                 GetWindowRect, IsZoomed, PostMessageW, SetWindowPos, SetWindowTextW, BM_CLICK,
                 HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTRANSPARENT, SC_CLOSE, SC_MAXIMIZE,
                 SC_MINIMIZE, SC_RESTORE, SWP_NOACTIVATE, SWP_SHOWWINDOW, TITLEBARINFOEX,
-                WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_COMMAND, WM_ERASEBKGND,
-                WM_KILLFOCUS, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST,
-                WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
-                WM_NCMOUSEMOVE, WM_PAINT, WM_SETFOCUS, WM_SYSCOMMAND, WS_CHILD, WS_CLIPSIBLINGS,
-                WS_TABSTOP,
+                WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KILLFOCUS,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+                WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
+                WM_SETFOCUS, WM_SYSCOMMAND, WS_CHILD, WS_CLIPSIBLINGS, WS_TABSTOP,
             },
         },
     },
 };
 
 use super::{pixels, post_shift_close};
+use paint::panel_proc;
 
 mod accessibility;
+mod paint;
 
 pub const HEIGHT: i32 = 38;
-const BUTTON_WIDTH: i32 = super::WIDTH_DIP / 3;
-const BUTTONS: [u32; 3] = [HTMINBUTTON, HTMAXBUTTON, HTCLOSE];
+pub(super) const BUTTON_WIDTH: i32 = super::WIDTH_DIP / 3;
+pub(super) const BUTTONS: [u32; 3] = [HTMINBUTTON, HTMAXBUTTON, HTCLOSE];
 const PANEL_SUBCLASS: usize = 1;
-const MINIMIZE_ICON: u16 = 0xe921;
-const MAXIMIZE_ICON: u16 = 0xe922;
-const RESTORE_ICON: u16 = 0xe923;
-const CLOSE_ICON: u16 = 0xe8bb;
+pub(super) const MINIMIZE_ICON: u16 = 0xe921;
+pub(super) const MAXIMIZE_ICON: u16 = 0xe922;
+pub(super) const RESTORE_ICON: u16 = 0xe923;
+pub(super) const CLOSE_ICON: u16 = 0xe8bb;
 
 pub struct Frame {
     pub insets: Cell<(i32, i32)>,
     pub panel: HWND,
-    controls: [HWND; 3],
+    pub(super) controls: [HWND; 3],
     maximized: Cell<bool>,
-    background: Cell<COLORREF>,
-    dark: Cell<bool>,
-    hover: Cell<Option<u32>>,
-    pressed: Cell<Option<u32>>,
+    pub(super) background: Cell<COLORREF>,
+    pub(super) dark: Cell<bool>,
+    pub(super) hover: Cell<Option<u32>>,
+    pub(super) pressed: Cell<Option<u32>>,
 }
 
 impl Frame {
@@ -286,81 +282,9 @@ impl Frame {
         }
         None
     }
-
-    unsafe fn paint(&self, root: HWND) {
-        let mut paint = PAINTSTRUCT::default();
-        let dc = BeginPaint(self.panel, &mut paint);
-        let mut bounds = RECT::default();
-        GetClientRect(self.panel, &mut bounds);
-        let surface = CreateSolidBrush(self.background.get());
-        FillRect(dc, &bounds, surface);
-        DeleteObject(surface);
-
-        let dark = self.dark.get();
-        let active = GetActiveWindow() == root;
-        let maximized = IsZoomed(root) != 0;
-        let focused = GetFocus();
-        let width = pixels(root, BUTTON_WIDTH);
-        let font = select_caption_font(dc, pixels(root, 10));
-        SetBkMode(dc, TRANSPARENT as i32);
-        for (index, button) in BUTTONS.into_iter().enumerate() {
-            let left = index as i32 * width;
-            let mut button_bounds = RECT {
-                left,
-                right: left + width,
-                ..bounds
-            };
-            let hover = self.hover.get() == Some(button);
-            let pressed = hover && self.pressed.get() == Some(button);
-            if hover || focused == self.controls[index] {
-                let fill = match (button, pressed, dark) {
-                    (HTCLOSE, false, _) => 0x0023_13c4,
-                    (HTCLOSE, true, _) => 0x001a_0f9b,
-                    (_, true, true) => 0x0035_3535,
-                    (_, false, true) => 0x0026_2626,
-                    (_, true, false) => 0x00d9_dcdc,
-                    _ => 0x00ea_ecec,
-                };
-                let brush = CreateSolidBrush(fill);
-                FillRect(dc, &button_bounds, brush);
-                DeleteObject(brush);
-            }
-            if font.is_none() {
-                continue;
-            }
-            let foreground = match (hover, button, dark, active) {
-                (true, HTCLOSE, _, _) => 0x00ff_ffff,
-                (true, _, true, _) => 0x00e2_e2e2,
-                (_, _, true, true) => 0x00b0_b0b0,
-                (_, _, true, false) => 0x007c_7c7c,
-                (true, _, false, _) => 0x0031_2e1e,
-                (_, _, false, true) => 0x0060_5b4c,
-                _ => 0x0089_8578,
-            };
-            let glyph = match button {
-                HTMINBUTTON => MINIMIZE_ICON,
-                HTMAXBUTTON if maximized => RESTORE_ICON,
-                HTMAXBUTTON => MAXIMIZE_ICON,
-                _ => CLOSE_ICON,
-            };
-            SetTextColor(dc, foreground);
-            DrawTextW(
-                dc,
-                &glyph,
-                1,
-                &mut button_bounds,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-        }
-        if let Some((font, previous)) = font {
-            SelectObject(dc, previous);
-            DeleteObject(font);
-        }
-        EndPaint(self.panel, &paint);
-    }
 }
 
-unsafe fn invoke(root: HWND, hit: u32) {
+pub(super) unsafe fn invoke(root: HWND, hit: u32) {
     let command = match hit {
         HTMINBUTTON => SC_MINIMIZE,
         HTMAXBUTTON if IsZoomed(root) != 0 => SC_RESTORE,
@@ -388,7 +312,7 @@ unsafe extern "system" fn button_proc(
         WM_ERASEBKGND => 1,
         WM_PAINT => {
             // Paint belongs to the panel even when the native proxy invalidates its button.
-            let mut paint = PAINTSTRUCT::default();
+            let mut paint = windows_sys::Win32::Graphics::Gdi::PAINTSTRUCT::default();
             BeginPaint(button, &mut paint);
             EndPaint(button, &paint);
             0
@@ -407,67 +331,5 @@ unsafe extern "system" fn button_proc(
             DefSubclassProc(button, msg, wparam, lparam)
         }
         _ => DefSubclassProc(button, msg, wparam, lparam),
-    }
-}
-
-unsafe fn select_caption_font(dc: HDC, size: i32) -> Option<(HFONT, HGDIOBJ)> {
-    let mut descriptor = LOGFONTW {
-        lfHeight: -size,
-        lfQuality: ANTIALIASED_QUALITY,
-        ..Default::default()
-    };
-    let characters = [MINIMIZE_ICON, MAXIMIZE_ICON, RESTORE_ICON, CLOSE_ICON];
-    for face in ["Segoe Fluent Icons", "Segoe MDL2 Assets"] {
-        descriptor.lfFaceName.fill(0);
-        for (slot, code) in descriptor.lfFaceName.iter_mut().zip(face.encode_utf16()) {
-            *slot = code;
-        }
-        let font = CreateFontIndirectW(&descriptor);
-        if font.is_null() {
-            continue;
-        }
-        let previous = SelectObject(dc, font);
-        let mut glyphs = [0; 4];
-        let count = GetGlyphIndicesW(
-            dc,
-            characters.as_ptr(),
-            characters.len() as i32,
-            glyphs.as_mut_ptr(),
-            GGI_MARK_NONEXISTING_GLYPHS,
-        );
-        if count == characters.len() as u32 && !glyphs.contains(&u16::MAX) {
-            return Some((font, previous));
-        }
-        SelectObject(dc, previous);
-        DeleteObject(font);
-    }
-    None
-}
-
-unsafe extern "system" fn panel_proc(
-    window: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    id: usize,
-    data: usize,
-) -> LRESULT {
-    match msg {
-        // Let the owner receive non-client hit testing, including Windows Snap Layouts.
-        WM_NCHITTEST => HTTRANSPARENT as LRESULT,
-        WM_ERASEBKGND => 1,
-        WM_COMMAND if lparam != 0 && wparam >> 16 == 0 => {
-            invoke(GetParent(window), wparam as u16 as u32);
-            0
-        }
-        WM_PAINT => {
-            Frame::borrow(data).paint(GetParent(window));
-            0
-        }
-        WM_NCDESTROY => {
-            RemoveWindowSubclass(window, Some(panel_proc), id);
-            DefSubclassProc(window, msg, wparam, lparam)
-        }
-        _ => DefSubclassProc(window, msg, wparam, lparam),
     }
 }
