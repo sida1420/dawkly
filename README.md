@@ -2,8 +2,6 @@
 
 Dawkly is a weekly planner for Windows. See all seven days at once, drag to block out time, and check how much of the week you’ve set aside for each activity.
 
-**The code was written by AI.**
-
 ![Dawkly weekly timetable in dark mode](docs/images/weekly-timetable.png)
 
 ## Why use Dawkly?

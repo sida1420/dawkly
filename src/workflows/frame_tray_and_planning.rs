@@ -15,10 +15,10 @@ fn frame_tray_idle_timers_midnight_mute_planning_and_version_align() {
     let toml = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     let rc = std::fs::read_to_string(root.join("packaging/windows/app.rc")).unwrap();
     let nsi = std::fs::read_to_string(root.join("packaging/windows/installer.nsi")).unwrap();
-    assert!(toml.contains("version = \"0.0.1\""));
-    assert!(rc.contains("FILEVERSION 0,0,1,0") && rc.contains("PRODUCTVERSION 0,0,1,0"));
+    assert!(toml.contains("version = \"0.0.2\""));
+    assert!(rc.contains("FILEVERSION 0,0,2,0") && rc.contains("PRODUCTVERSION 0,0,2,0"));
     assert!(
-        nsi.contains("!define VERSION \"0.0.1\"") && nsi.contains("!define VI_VERSION \"0.0.1.0\"")
+        nsi.contains("!define VERSION \"0.0.2\"") && nsi.contains("!define VI_VERSION \"0.0.2.0\"")
     );
 }
 

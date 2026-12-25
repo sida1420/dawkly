@@ -2,8 +2,8 @@ Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 !define PRODUCT "Dawkly"
-!define VERSION "0.0.1"
-!define VI_VERSION "0.0.1.0"
+!define VERSION "0.0.2"
+!define VI_VERSION "0.0.2.0"
 !define EXE "dawkly.exe"
 !define ID "com.dawkly.desktop"
 !define APPKEY "Software\Classes\AppUserModelId\${ID}"
