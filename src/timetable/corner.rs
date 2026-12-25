@@ -1,4 +1,16 @@
 //! Card controls live above the canvas. Hover and edit use the same anchor.
+//!
+//! Canonical timetable render order (bottom to top):
+//! 1. Grid background (columns, hour lines, gutter labels) — `base_canvas`
+//! 2. Cards, activity icons, stationary compact notes (ordered by `boxes`) — `base_canvas`
+//! 3. Slot indicator, empty-week hint, hover resize handles, pointer hover time — `base_canvas`
+//! 4. Reaction emojis & overlay compact notes (clipped behind foreground/dragged cards) — `surface`
+//! 5. Current-time line (`clock_layer`, mouse-transparent) — `surface`
+//! 6. Expanded note backdrop (when editing `Panel::Note`) — `surface`
+//! 7. Expanded note bubble + tail (`top`) — `surface`
+//! 8. Hover countdown tooltip (`hint`) — `surface`
+//! 9. Active drag/resize/marquee overlays (`gesture`, mouse-transparent) — `timetable`
+//! 10. App-level modals, context menus, and sub-pickers — `view.rs`
 pub(super) mod clip;
 mod notes;
 mod reactions;
@@ -97,18 +109,31 @@ fn visible_above<'a>(
 }
 
 impl super::Grid {
-    pub(super) fn clipped_canvas(&self) -> Element<'_, Message> {
+    fn base_canvas(&self) -> Element<'_, Message> {
         // Tiny-skia clips paths to canvas bounds but draws color text in its
         // parent layer. Stack overlays get a real renderer layer with this clip.
         stack![
             space().width(Length::Fill).height(Length::Fill),
             canvas(self).width(Length::Fill).height(Length::Fill),
+        ]
+        .clip(true)
+        .into()
+    }
+
+    fn clock_layer(&self) -> Element<'_, Message> {
+        stack![
+            space().width(Length::Fill).height(Length::Fill),
             canvas(&self.paint_cache.clock_overlay)
                 .width(Length::Fill)
                 .height(Length::Fill)
         ]
         .clip(true)
         .into()
+    }
+
+    #[cfg(test)]
+    pub(super) fn clipped_canvas(&self) -> Element<'_, Message> {
+        stack![self.base_canvas(), self.clock_layer()].into()
     }
 }
 
@@ -126,13 +151,13 @@ impl App {
     pub fn surface(&self, size: Size) -> Element<'_, Message> {
         let grid = &self.grid;
         let motion = grid.motion(size);
-        let mut layers = stack![grid.clipped_canvas()];
+        let mut layers = stack![grid.base_canvas()];
         let editing = self.editor.as_ref().filter(|e| e.panel == Panel::Note);
         let dragging = matches!(grid.preview_kind, super::Preview::Drag { .. });
         let mut hits = grid.note_hits.borrow_mut();
         hits.clear();
         let mut top = None;
-        let mut hint = self.initial_hint(size);
+        let mut hint = None;
         let boxes = grid.layout.get(grid, size);
         let mut ctx = SurfaceOverlayCtx {
             size,
@@ -147,6 +172,7 @@ impl App {
         for (n, &(index, rect, day)) in boxes.iter().enumerate() {
             layers = self.push_surface_card_overlays(n, index, rect, day, &mut ctx, layers);
         }
+        layers = layers.push(grid.clock_layer());
         if editing.is_some() {
             layers = layers.push(
                 mouse_area(space().width(Length::Fill).height(Length::Fill))
@@ -162,16 +188,6 @@ impl App {
             layers = layers.push(hint);
         }
         layers.into()
-    }
-
-    fn initial_hint(&self, size: Size) -> Option<iced::widget::Pin<'_, Message>> {
-        let grid = &self.grid;
-        if self.editor.is_none() && grid.corner.is_none() && grid.ghosts.is_empty() {
-            if let Some(link) = &grid.hovered_link {
-                return Some(tooltip::link_tooltip(link, size));
-            }
-        }
-        None
     }
 
     fn push_surface_card_overlays<'a>(
@@ -214,51 +230,53 @@ impl App {
         {
             return layers;
         }
-        let Some(cn) = compact_note(grid, ctx.boxes, n, ctx.size, is_edit) else {
-            return layers;
-        };
-        let show_note =
-            is_edit || (grid.notes && (hot || active || !note.is_empty()) && cn.r.width >= 19.);
-        let expanded = is_edit || (active && !note.is_empty());
-        let (label, Size { width, height }) = if expanded {
-            let draft = if let Some(editor) = ctx.editing.filter(|_| is_edit) {
-                editor.note.text()
-            } else if grid.compact_links {
-                crate::editor::compact_link_text(note)
-            } else {
-                note.to_owned()
-            };
-            let note_size = notes::expanded_size(&draft, is_edit);
-            (draft, note_size)
-        } else {
-            (cn.label.clone(), cn.compact.size())
-        };
-        let anchor = notes::place(cn.r, cn.free, width, height, ctx.size);
+        let cn = compact_note(grid, ctx.boxes, n, ctx.size, is_edit);
+        let note_state = cn
+            .as_ref()
+            .map(|cn| note_overlay_state(grid, cn, note, ctx, hot, active));
         if let Some(emoji) = reaction {
-            layers = reactions::push_reaction_layer(
-                grid,
-                reactions::ReactionLayerArgs {
-                    boxes: ctx.boxes,
-                    n,
-                    size: ctx.size,
-                    rect,
-                    day,
-                    key,
-                    block,
-                    cn: &cn,
-                    anchor,
-                    show_note,
-                    expanded,
-                    dragging: ctx.dragging,
-                    movement,
-                    emoji,
-                },
-                layers,
-            );
+            let geom = cn
+                .as_ref()
+                .map(|cn| (cn.r, cn.has_icon, cn.repeat))
+                .or_else(|| {
+                    let r = grid.viewport.visible(rect, ctx.size.height)?;
+                    let (icon, repeat, _) = grid.heading(block, rect.width);
+                    Some((r, icon.is_some(), repeat))
+                });
+            if let Some((r, has_icon, repeat)) = geom {
+                let (show_note, expanded, shared_anchor) = match (&cn, &note_state) {
+                    (Some(cn), Some((show, expanded, _, anchor))) => {
+                        (*show, *expanded, cn.shared.then_some(*anchor))
+                    }
+                    _ => (false, false, None),
+                };
+                layers = reactions::push_reaction_layer(
+                    grid,
+                    reactions::ReactionLayerArgs {
+                        boxes: ctx.boxes,
+                        n,
+                        size: ctx.size,
+                        rect,
+                        r,
+                        day,
+                        key,
+                        block,
+                        has_icon,
+                        repeat,
+                        shared_anchor,
+                        show_note,
+                        expanded,
+                        dragging: ctx.dragging,
+                        movement,
+                        emoji,
+                    },
+                    layers,
+                );
+            }
         }
-        if !show_note {
+        let (Some(cn), Some((true, expanded, label, anchor))) = (cn, note_state) else {
             return layers;
-        }
+        };
         notes::push_note_layer(
             grid,
             notes::NoteLayerArgs {
@@ -291,4 +309,30 @@ struct SurfaceOverlayCtx<'a, 'b> {
     hits: &'b mut Vec<(Corner, Rectangle)>,
     top: &'b mut Option<notes::ExpandedOverlay<'a>>,
     hint: &'b mut Option<iced::widget::Pin<'a, Message>>,
+}
+
+fn note_overlay_state(
+    grid: &super::Grid,
+    cn: &CompactNote,
+    note: &str,
+    ctx: &SurfaceOverlayCtx<'_, '_>,
+    hot: bool,
+    active: bool,
+) -> (bool, bool, String, Rectangle) {
+    let is_edit = ctx.editing.is_some() && active;
+    let show = is_edit || (grid.notes && (hot || active || !note.is_empty()) && cn.r.width >= 19.);
+    let expanded = is_edit || (active && !note.is_empty());
+    let (label, Size { width, height }) = if expanded {
+        let draft = if let Some(editor) = ctx.editing.filter(|_| is_edit) {
+            editor.note.text()
+        } else {
+            crate::platform::links::display(note).0
+        };
+        let note_size = notes::expanded_size(&draft, is_edit);
+        (draft, note_size)
+    } else {
+        (cn.label.clone(), cn.compact.size())
+    };
+    let anchor = notes::place(cn.r, cn.free, width, height, ctx.size);
+    (show, expanded, label, anchor)
 }

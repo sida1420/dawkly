@@ -11,7 +11,7 @@ Dawkly is a weekly planner for Windows. See all seven days at once, drag to bloc
 - **Spend less time rebuilding your week.** Copy selected days from last week, set up repeats, or move several blocks together when plans change.
 - **Keep reminders close.** Check what’s happening now and what’s next from the Windows tray, even with the timetable closed.
 - **Keep your data local.** Your schedule stays on your PC. Export a backup from Settings to take your activities, blocks, preferences and imported sounds with you.
-- **Lightweight.** the Windows release used **<40 MB with the timetable open** and **<30 MB in the tray**.
+- **Lightweight.** The Windows release used **<40 MB with the timetable open** and **<30 MB in the tray**.
 
 ## Install
 
@@ -21,8 +21,8 @@ Download `Dawkly-Setup.exe` from [Releases](https://github.com/sida1420/dawly/re
 
 - Drag across one or more days to create a block. Choose a saved activity or enter a standalone title. Double-click a block to edit it.
 - Right-drag to select multiple blocks, then drag the selection to move them together. Use **Ctrl+Z** to undo.
-- Open **Planned time** for totals by activity. Overlapping blocks each contribute their scheduled duration.
-- Paste websites or absolute Windows paths into descriptions or notes. Put a path with spaces on its own line or in double quotes. Relative paths stay plain text.
+- Open **Planned time** for totals by activity. Overlapping blocks each contribute their scheduled duration by default, or can be deduplicated in Settings.
+- Paste websites or absolute Windows paths into descriptions or notes — or wrap them in `<web>...<web>` / `<file>...<file>` (or `<web name>...<web>` / `<file name>...<file>` to show only `name` in previews while keeping the raw tag when editing). Put unquoted paths with spaces on their own line or in double quotes. Relative paths stay plain text.
 - An underlined block name marks a description link. **Ctrl+click** the block or click its name in the tray to open the first link. In a note, click the underlined link directly.
 - Close the window to keep reminders running in the tray. Left-click the tray icon to reopen. Right-click for current and upcoming blocks, notification controls and **Quit**. **Shift+Close** exits the app.
 

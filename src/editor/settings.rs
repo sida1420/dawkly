@@ -259,9 +259,6 @@ fn preference_row<'a>(
     let help = match label {
         "Snap interval" => "Sets the step size when dragging or resizing blocks.",
         "Active range" => "Makes rows for busier hours taller and rows for quieter hours shorter.",
-        "Compact links" => {
-            "Display links as <web>...<web> or <file>...<file> with the full target on hover."
-        }
         "Count overlapping blocks separately" => {
             "When off, overlapping blocks count only once toward Planned time."
         }

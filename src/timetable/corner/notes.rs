@@ -235,7 +235,8 @@ pub(in crate::timetable) fn compact_note(
     };
     let limit = free.min(r.width - time_space - reserve).min(155.);
     let (mut compact_label, mut small) = if !note.is_empty() && lines > 0 && limit >= 36. {
-        grid.note_previews.get(index, note, limit, lines)
+        let shown = crate::platform::links::display(note).0;
+        grid.note_previews.get(index, &shown, limit, lines)
     } else {
         (String::new(), Size::new(18., 18.))
     };
@@ -385,7 +386,7 @@ pub(super) fn push_note_layer<'a, 'b>(
     let tint = args.cn.tint;
     let width = args.anchor.width;
     let height = args.anchor.height;
-    let item = note_bubble_element(grid, &args, pieces.is_some(), tint, width, height);
+    let item = note_bubble_element(&args, pieces.is_some(), tint, width, height);
     let item = pin(item).x(args.anchor.x).y(args.anchor.y);
     let tail = pin(canvas(Tail(tint)).width(7).height(6))
         .x(args.anchor.x + width - 9.)
@@ -434,7 +435,6 @@ fn push_exposed_note_hits<'a>(
 }
 
 fn note_bubble_element<'a>(
-    grid: &Grid,
     args: &NoteLayerArgs<'a, '_>,
     clipped: bool,
     tint: Color,
@@ -442,10 +442,11 @@ fn note_bubble_element<'a>(
     height: f32,
 ) -> Element<'a, Message> {
     if let Some(e) = args.editing.filter(|_| args.active) {
+        let has_selection = e.note.selection().is_some_and(|s| !s.is_empty());
         let input = text_editor(&e.note)
             .id("note")
             .on_action(Message::Edit)
-            .key_binding(|key| {
+            .key_binding(move |key| {
                 use iced::keyboard::{key::Named, Key};
                 match key.key {
                     Key::Named(Named::Enter) if !key.modifiers.shift() => {
@@ -454,7 +455,7 @@ fn note_bubble_element<'a>(
                     Key::Named(Named::Escape) => {
                         Some(text_editor::Binding::Custom(Message::Cancel))
                     }
-                    _ => text_editor::Binding::from_key_press(key),
+                    _ => crate::text_menu::editor_key_binding(key, has_selection),
                 }
             })
             .style(move |_, _| text_editor::Style {
@@ -477,7 +478,7 @@ fn note_bubble_element<'a>(
     }
     let ink = Color::from_rgb8(21, 38, 55);
     let linked = if args.expanded {
-        crate::editor::linked_text(args.note, None, ink, NOTE_SIZE, LINE, grid.compact_links)
+        crate::editor::linked_text(args.note, None, ink, NOTE_SIZE, LINE)
     } else {
         None
     };

@@ -66,8 +66,7 @@ pub(super) fn validate_preferences(
             | "dimPastBlocks"
             | "notifications"
             | "wiggle"
-            | "deduplicatePlannedTime"
-            | "compactLinks" => value.is_boolean(),
+            | "deduplicatePlannedTime" => value.is_boolean(),
             "descriptionDisplay" => contains(&["none", "block", "menu"], value),
             "planningTime" => value
                 .as_str()
@@ -138,12 +137,15 @@ pub(super) fn validate_schedule(schedule: &Schedule) -> Result<()> {
                 .description
                 .as_deref()
                 .is_some_and(|d| d.encode_utf16().count() > 500)
-            || item
-                .profile
-                .default_duration
-                .is_some_and(|d| !(1..=1440).contains(&d))
         {
             return Err("An activity has a missing or duplicate identity.".into());
+        }
+        if item
+            .profile
+            .default_duration
+            .is_some_and(|d| !(1..=crate::calendar::WEEK as u32).contains(&d))
+        {
+            return Err("Activity default duration must be between 1 minute and 7 days.".into());
         }
     }
     let mut blocks = HashSet::new();

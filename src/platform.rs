@@ -1,4 +1,5 @@
 pub mod dialog;
+pub mod emoji;
 pub mod host;
 pub mod instance;
 mod startup;

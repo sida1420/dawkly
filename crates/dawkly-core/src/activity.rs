@@ -225,9 +225,9 @@ impl Schedule {
         if activity
             .profile
             .default_duration
-            .is_some_and(|d| !(1..=1440).contains(&d))
+            .is_some_and(|d| !(1..=crate::calendar::WEEK as u32).contains(&d))
         {
-            return Err("Invalid duration.");
+            return Err("Duration must be between 1 minute and 7 days.");
         }
         if let Some(a) = self.activities.iter_mut().find(|a| a.id == activity.id) {
             *a = activity

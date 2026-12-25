@@ -48,20 +48,25 @@ pub fn show(store: &Store, automatic: bool, tray: bool, day: i64) -> bool {
     }
 }
 
-pub fn remember(store: &Store, handle: isize, tray: bool, day: i64) {
-    if store.is_recovering() || handle == 0 {
+pub fn capture_placement(handle: isize) -> Option<([i32; 4], bool)> {
+    if handle == 0 {
+        return None;
+    }
+    // SAFETY: `handle` is a non-zero live top-level window `HWND` owned by this thread.
+    unsafe { dawkly_frame::placement::capture(handle as HWND) }
+}
+
+pub fn remember_captured(store: &Store, tray: bool, day: i64, placement: Option<([i32; 4], bool)>) {
+    if store.is_recovering() {
         return;
     }
     drop(store.set_metadata("window-intent", &json!({"day":day,"tray":tray})));
-    // SAFETY: `handle` is a non-zero live top-level window `HWND` owned by this thread.
-    let Some((normal, maximized)) = (unsafe { dawkly_frame::placement::capture(handle as HWND) })
-    else {
-        return;
-    };
-    drop(store.set_metadata(
-        "window-placement",
-        &json!({"normal":normal,"maximized":maximized}),
-    ));
+    if let Some((normal, maximized)) = placement {
+        drop(store.set_metadata(
+            "window-placement",
+            &json!({"normal":normal,"maximized":maximized}),
+        ));
+    }
 }
 
 // Hide while the custom caption is still attached. Otherwise Windows can
@@ -127,7 +132,8 @@ fn show_and_placement_guards_respect_mode_recovery_and_bounds() {
         )
         .unwrap();
     restore(&store, 0);
-    remember(&store, 0, true, day);
+    assert!(capture_placement(0).is_none());
+    remember_captured(&store, true, day, None);
     drop(store);
     drop(std::fs::remove_dir_all(dir));
 }

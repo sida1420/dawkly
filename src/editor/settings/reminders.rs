@@ -82,6 +82,7 @@ fn weekly_planning_section<'a>(p: &serde_json::Value, planning_time: &str) -> El
                     ),
                     datetime::clock_button(planning_time, datetime::Target::Planning),
                 ]
+                .spacing(4)
                 .align_y(Alignment::Center),
             ));
     }

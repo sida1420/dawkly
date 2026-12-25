@@ -113,6 +113,31 @@ fn exact_minute_picker_and_custom_color_are_independent_changes() {
 }
 
 #[test]
+fn clock_hour_click_updates_time_immediately_and_picker_uses_create_new_block_label() {
+    use dawkly_core::activity::Choice;
+    use editor::datetime::{Input, Picker, Target};
+    let (label, _) = editor::picker::options(Choice::OneOff("Dentist".into()));
+    assert_eq!(label, "Create new block “Dentist”");
+    with_app(|a| {
+        send(a, key(Named::Home));
+        send(a, key(Named::F2));
+        send(
+            a,
+            Message::Picker(Input::Show(Picker::Clock(Target::Start, 510))),
+        );
+        send(
+            a,
+            Message::Picker(Input::Select(Picker::Clock(Target::Start, 630))),
+        );
+        assert_eq!(a.editor.as_ref().map(|e| e.start.as_str()), Some("10:30"));
+        assert!(a.editor.as_ref().is_some_and(|e| e.picker.is_some()));
+        send(a, Message::Picker(Input::Confirm));
+        assert!(a.editor.as_ref().is_some_and(|e| e.picker.is_none()));
+        assert_eq!(a.editor.as_ref().map(|e| e.start.as_str()), Some("10:30"));
+    });
+}
+
+#[test]
 fn activation_uses_focus_and_double_click_respects_the_time_row() {
     with_app(|a| {
         send(a, key(Named::Home));
@@ -345,9 +370,10 @@ fn covered_reaction_does_not_appear_on_the_foreground_card() {
             let view = app.surface(iced::Size::new(1152., 720.));
             iced_core::widget::Tree::new(&view).children.len()
         };
-        assert_eq!(layers(app), 1);
-        app.grid.blocks[1].profile.reaction = Some("😊".into());
+        // Base canvas + clock layer (2) when covered, plus 1 reaction layer when foreground card has one.
         assert_eq!(layers(app), 2);
+        app.grid.blocks[1].profile.reaction = Some("😊".into());
+        assert_eq!(layers(app), 3);
     });
 }
 
@@ -399,24 +425,24 @@ fn moving_and_resizing_keep_note_and_reaction_layers() {
             let view = app.surface(iced::Size::new(1152., 720.));
             iced_core::widget::Tree::new(&view).children.len()
         };
-        // One canvas plus the reaction per visible card (stationary compact notes paint on canvas).
+        // Base canvas + clock layer (2) plus the reaction per visible card (stationary compact notes paint on canvas).
         let per_card = 1;
-        assert_eq!(layers(app), 1 + per_card);
+        assert_eq!(layers(app), 2 + per_card);
         for shift in [0, 15, DAY, 6 * DAY] {
             app.grid.drag_preview(Some(DropPlan::Transfer(
                 Transfer::Move,
                 vec![b.clone().shifted(shift)],
             )));
-            assert_eq!(layers(app), 1 + per_card, "move {shift}");
+            assert_eq!(layers(app), 2 + per_card, "move {shift}");
         }
         app.grid
             .drag_preview(Some(DropPlan::Resize(0, b.start, b.end + 30)));
-        assert_eq!(layers(app), 1 + per_card);
+        assert_eq!(layers(app), 2 + per_card);
         app.grid.drag_preview(Some(DropPlan::Transfer(
             Transfer::Copy,
             vec![b.shifted(DAY)],
         )));
-        assert_eq!(layers(app), 1 + 2 * per_card);
+        assert_eq!(layers(app), 2 + 2 * per_card);
     });
 }
 

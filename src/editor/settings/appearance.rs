@@ -36,10 +36,6 @@ impl App {
                     |v| set("descriptionDisplay", v),
                 ),
             ),
-            preference_row(
-                "Compact links",
-                switch(self.grid.compact_links).on_toggle(|v| set("compactLinks", v)),
-            ),
         ];
         pair(
             compact,

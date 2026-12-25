@@ -95,7 +95,13 @@ pub fn edit_clock_range(range: (i64, i64), start: &str, end: &str) -> Option<(i6
     let origin = range.0.div_euclid(DAY) * DAY;
     let start = origin + clock_minutes(start)?;
     let end = origin + clock_minutes(end)?;
-    let days = (range.1 - range.0) / DAY + i64::from(end < start);
+    let span = range.1 - range.0;
+    let whole = span / DAY;
+    let days = if end < start && !(span > 0 && span % DAY == 0) {
+        whole + 1
+    } else {
+        whole
+    };
     let end = end + days * DAY;
     (end > start).then_some((start, end))
 }

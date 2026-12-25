@@ -17,16 +17,6 @@ impl App {
     ) {
         self.grid.hot = hot;
         self.grid.corner = corner;
-        if corner.is_some()
-            || hot.is_none()
-            || self
-                .grid
-                .hovered_link
-                .as_ref()
-                .is_some_and(|l| hot.is_some_and(|c| c.0 != l.card))
-        {
-            self.grid.hovered_link = None;
-        }
     }
 
     fn handle_week_step(&mut self, step: i32) {
@@ -98,12 +88,6 @@ impl App {
             Message::Hover(hot, corner) if self.editor.is_none() => {
                 self.handle_hover(hot, corner);
             }
-            Message::LinkHover(link) if self.editor.is_none() => {
-                if link.is_some() {
-                    self.grid.corner = None;
-                }
-                self.grid.hovered_link = link;
-            }
             Message::CornerEdit(key, reaction)
                 if self.editor.is_none() && key.0 < self.grid.blocks.len() =>
             {
@@ -128,10 +112,7 @@ impl App {
             }
             Message::Planning => return self.handle_planning_toggle(),
             Message::PreviewWeek(week) => self.preview_week(week),
-            Message::View(view) => {
-                self.grid.viewport = view;
-                self.grid.hovered_link = None;
-            }
+            Message::View(view) => self.grid.viewport = view,
             Message::Week(step) => self.handle_week_step(step),
             Message::Drop(crate::timetable::DropPlan::Create(a, b)) => {
                 self.grid.selected.clear();
@@ -157,7 +138,6 @@ impl App {
             Message::Drag(plan) if self.editor.is_none() => {
                 self.copy_focus = false;
                 self.grid.hot = None;
-                self.grid.hovered_link = None;
                 self.grid.corner = None;
                 self.grid.drag_preview(plan);
             }

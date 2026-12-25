@@ -1,18 +1,20 @@
 use super::*;
 
 #[test]
-fn compact_links_wrap_placeholders_match_hits_and_underline_titles() {
-    use iced::{mouse, widget::canvas::Program, Color, Font, Pixels};
+fn tagged_links_match_hits_and_underline_titles() {
+    use iced::{Color, Font, Pixels};
     use iced_core::renderer::Headless;
     use iced_graphics::geometry::Renderer as _;
-    let raw_desc = "Web http://127.0.0.1:8080\nFile C:\\Docs\\report.pdf";
+    let raw_desc =
+        "Web <web Docs>http://127.0.0.1:8080<web>\nFile <file Report>C:\\My Docs\\report.pdf<file>";
+    let (shown, _) = crate::platform::links::display(raw_desc);
+    assert_eq!(shown, "Web Docs\nFile Report");
     let mut s = Schedule::default();
     let mut b = Block::titled("u".into(), "Docs".into(), "#1b4332".into(), 60, 480);
     b.profile.description = Some(raw_desc.into());
     s.put(b);
     let mut grid = Grid::new(&s, 0, -1, 15);
     grid.descriptions = true;
-    grid.compact_links = true;
     let bounds = Rectangle::with_size(Size::new(755., 720.));
     let mut renderer = Renderer::new(Font::default(), Pixels(14.));
     for layer in grid.paint(&Pointer::default(), &renderer, bounds, true, None) {
@@ -27,62 +29,22 @@ fn compact_links_wrap_placeholders_match_hits_and_underline_titles() {
                 .paint_cache
                 .link_hit_at(0, Point::new(x as f32, y as f32))
             {
-                if hit.raw == "http://127.0.0.1:8080" {
+                if hit.url.as_str() == "http://127.0.0.1:8080/" {
                     web_hit = Some(hit);
-                } else if hit.raw == r"C:\Docs\report.pdf" {
+                } else if hit.url.scheme() == "file" {
                     file_hit = Some(hit);
                 }
             }
         }
     }
-    let web_hit = web_hit.expect("web link hit");
-    let file_hit = file_hit.expect("file link hit");
-    let compact = crate::editor::compact_link_text(raw_desc);
-    assert_eq!(compact, "Web <web>...<web>\nFile <file>...<file>");
-    assert!(!compact.contains('[') && !compact.contains(']'));
-    let mut ptr = Pointer::default();
-    let hover_pt = Point::new(web_hit.area.center_x(), web_hit.area.center_y());
-    let hover_msg = grid
-        .update(
-            &mut ptr,
-            &canvas::Event::Mouse(mouse::Event::CursorMoved { position: hover_pt }),
-            bounds,
-            mouse::Cursor::Available(hover_pt),
-        )
-        .and_then(|a| a.into_inner().0);
-    assert!(
-        matches!(hover_msg, Some(Message::LinkHover(Some(h))) if h.raw == "http://127.0.0.1:8080")
-    );
-    grid.hovered_link = Some(web_hit.clone());
-    // WheelScrolled when viewport is clamped clears hovered_link cleanly.
-    let wheel_msg = grid
-        .update(
-            &mut ptr,
-            &canvas::Event::Mouse(mouse::Event::WheelScrolled {
-                delta: mouse::ScrollDelta::Lines { x: 0., y: 1. },
-            }),
-            bounds,
-            mouse::Cursor::Available(hover_pt),
-        )
-        .and_then(|a| a.into_inner().0);
-    assert!(matches!(wheel_msg, Some(Message::LinkHover(None))));
-    assert_eq!(file_hit.raw, r"C:\Docs\report.pdf");
+    assert!(web_hit.is_some(), "expected web link hit");
+    assert!(file_hit.is_some(), "expected file link hit");
     assert!(crate::editor::linked_text(
         raw_desc,
         None,
         Color::WHITE,
         14,
         iced::widget::text::LineHeight::default(),
-        false
-    )
-    .is_some());
-    assert!(crate::editor::linked_text(
-        raw_desc,
-        None,
-        Color::WHITE,
-        14,
-        iced::widget::text::LineHeight::default(),
-        true
     )
     .is_some());
 
@@ -162,4 +124,73 @@ fn expanded_hover_note_link_click_dispatches_message_link() {
             messages.len()
         );
     });
+}
+
+#[test]
+fn unclosed_tag_prefix_keeps_following_tagged_link_stripped_and_clickable_on_card() {
+    use iced::{Color, Font, Pixels};
+    use iced_graphics::geometry::Renderer as _;
+
+    let raw_desc = "<web foo> and <web Docs>https://example.com<web>\n<file foo> and <file Plan>C:\\plan.md<file>";
+    let (shown, mapped) = crate::platform::links::display(raw_desc);
+    assert_eq!(shown, "<web foo> and Docs\n<file foo> and Plan");
+    assert_eq!(mapped.len(), 2);
+
+    let mut s = Schedule::default();
+    let mut b = Block::titled("u".into(), "Docs".into(), "#1b4332".into(), 60, 480);
+    b.profile.description = Some(raw_desc.into());
+    s.put(b);
+    let mut grid = Grid::new(&s, 0, -1, 15);
+    grid.descriptions = true;
+
+    let bounds = Rectangle::with_size(Size::new(980., 720.));
+    let mut renderer = Renderer::new(Font::default(), Pixels(14.));
+    for layer in grid.paint(&Pointer::default(), &renderer, bounds, true, None) {
+        renderer.draw_geometry(layer);
+    }
+    let card = grid.layout.get(&grid, bounds.size())[0].1;
+    let mut web_hit: Option<crate::timetable::LinkHit> = None;
+    let mut file_hit: Option<crate::timetable::LinkHit> = None;
+    let mut urls = Vec::new();
+    for y in (card.y as usize + 20)..(card.y as usize + 120) {
+        for x in (card.x as usize + 5)..(card.x as usize + card.width as usize - 5) {
+            if let Some(hit) = grid
+                .paint_cache
+                .link_hit_at(0, Point::new(x as f32, y as f32))
+            {
+                assert_eq!(hit.card, 0);
+                if !urls.contains(&hit.url) {
+                    urls.push(hit.url.clone());
+                }
+                if hit.url.as_str() == "https://example.com/" {
+                    web_hit = Some(hit);
+                } else if hit.url.scheme() == "file" && hit.url.path().ends_with("/plan.md") {
+                    file_hit = Some(hit);
+                }
+            }
+        }
+    }
+
+    assert_eq!(urls.len(), 2, "expected only the two valid tagged links");
+    let web_hit = web_hit.expect("expected web LinkHit after unclosed <web foo>");
+    let file_hit = file_hit.expect("expected file LinkHit after unclosed <file foo>");
+    assert!(web_hit.area.y < file_hit.area.y);
+    assert!(
+        web_hit.area.x > card.x + 40.,
+        "hit area should sit on 'Docs', not on '<web foo>': {:?}",
+        web_hit.area
+    );
+    assert!(
+        file_hit.area.x > card.x + 40.,
+        "hit area should sit on 'Plan', not on '<file foo>': {:?}",
+        file_hit.area
+    );
+    assert!(crate::editor::linked_text(
+        raw_desc,
+        None,
+        Color::WHITE,
+        14,
+        iced::widget::text::LineHeight::default(),
+    )
+    .is_some());
 }

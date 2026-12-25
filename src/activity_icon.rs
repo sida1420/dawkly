@@ -1,6 +1,6 @@
 //! Shared emoji catalogue. Activity choices edit the draft, reactions edit the block.
 use crate::{
-    editor::{reaction_label, Editor, Field},
+    editor::{emoji_view, Editor, Field},
     Message,
 };
 use iced::{
@@ -9,12 +9,14 @@ use iced::{
 };
 
 pub fn view<'a>(key: &str, size: u32) -> Element<'a, Message> {
-    reaction_label(key, size).into()
+    emoji_view(key, size)
 }
 
-// Segoe UI Emoji's ink sits above its line box's centre.
+// Segoe UI Emoji text fallback sits above its line box's centre; DirectWrite bitmaps are centered.
 pub fn button_icon<'a>(key: &str, size: u32) -> Element<'a, Message> {
-    let inset = if crate::editor::emoji_font(key) == iced::Font::with_name("Segoe UI Emoji") {
+    let inset = if crate::platform::emoji::render(key, size).is_none()
+        && crate::editor::emoji_font(key) == iced::Font::with_name("Segoe UI Emoji")
+    {
         size as f32 * 0.24
     } else {
         0.

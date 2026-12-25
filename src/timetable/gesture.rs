@@ -304,9 +304,6 @@ impl Grid {
         if view != self.viewport {
             return publish(Message::View(view));
         }
-        if self.hovered_link.is_some() {
-            return publish(Message::LinkHover(None));
-        }
         None
     }
 
@@ -400,25 +397,9 @@ impl Grid {
                     .map(|(i, _, day)| super::Corner(i, day))
             });
             let surface_hot = self.surface_hot(hot);
-            let link_hover = if self.compact_links && corner.is_none() {
-                point.and_then(|p| {
-                    self.hit(b, p)
-                        .and_then(|(i, _, _)| self.paint_cache.link_hit_at(i, p))
-                })
-            } else {
-                None
-            };
-            if link_hover.is_some() && link_hover != self.hovered_link {
-                state.hovered_card = hot;
-                return publish(Message::LinkHover(link_hover));
-            }
             if (self.hot, self.corner) != (surface_hot, corner) {
                 state.hovered_card = hot;
                 return publish(Message::Hover(surface_hot, corner));
-            }
-            if link_hover != self.hovered_link {
-                state.hovered_card = hot;
-                return publish(Message::LinkHover(link_hover));
             }
             let card_changed = state.hovered_card != hot;
             state.hovered_card = hot;
@@ -609,14 +590,10 @@ impl canvas::Program<Message> for Grid {
             Event::Mouse(Mouse::CursorLeft)
                 if self.hot.is_some()
                     || self.corner.is_some()
-                    || self.hovered_link.is_some()
                     || state.hovered_card.take().is_some() =>
             {
                 if self.hot.is_some() || self.corner.is_some() {
                     return Some(Action::publish(Message::Hover(None, None)));
-                }
-                if self.hovered_link.is_some() {
-                    return Some(Action::publish(Message::LinkHover(None)));
                 }
                 Some(Action::request_redraw())
             }

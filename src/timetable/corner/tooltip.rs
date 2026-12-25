@@ -1,5 +1,5 @@
 use super::text_bounds;
-use crate::timetable::{Grid, HoveredLink};
+use crate::timetable::Grid;
 use crate::Message;
 use iced::{
     widget::{container, pin, text},
@@ -42,31 +42,6 @@ fn hint_position(
         }
     }
     fallback.unwrap_or(iced::Point::new(x, y))
-}
-
-pub(super) fn link_tooltip<'a>(link: &HoveredLink, size: Size) -> iced::widget::Pin<'a, Message> {
-    const PAD: u16 = 8;
-    const SIZE: u32 = 11;
-    let max_w = (size.width - 8.).max(60.);
-    let bounds = text_bounds(&link.raw, max_w - f32::from(2 * PAD), SIZE, false);
-    let width = (bounds.width.ceil() + f32::from(2 * PAD)).min(max_w);
-    let height = (bounds.height.ceil() + 8.).max(22.);
-    let x = link.area.x.clamp(2., (size.width - width - 2.).max(2.));
-    let y = if link.area.y + link.area.height + 4. + height <= size.height - 2. {
-        link.area.y + link.area.height + 4.
-    } else {
-        (link.area.y - height - 4.).max(2.)
-    };
-    let tip = container(
-        text(link.raw.clone())
-            .size(SIZE)
-            .shaping(iced_core::text::Shaping::Advanced)
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-    )
-    .width(width)
-    .padding([4, PAD])
-    .style(crate::style::panel);
-    pin(tip).x(x).y(y)
 }
 
 pub(super) fn next_block_hint<'a>(

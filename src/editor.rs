@@ -21,8 +21,8 @@ use iced::widget::{button, checkbox, container, row, space, text, text_editor, t
 use iced::{Alignment, Color, Element, Length};
 
 pub(crate) use forms::{dialog_button, duration, panel_x, save_actions};
-pub use forms::{emoji_font, reaction_label};
-pub(crate) use menu::{compact_link_text, format_description_links, linked_text, plain_text};
+pub use forms::{emoji_font, emoji_view};
+pub(crate) use menu::{linked_text, plain_text};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Panel {

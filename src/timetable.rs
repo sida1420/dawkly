@@ -33,11 +33,10 @@ pub fn clock(m: i64) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct HoveredLink {
-    pub card: usize,
-    pub url: url::Url,
-    pub raw: String,
-    pub area: Rectangle,
+pub(crate) struct LinkHit {
+    pub(crate) card: usize,
+    pub(crate) url: url::Url,
+    pub(crate) area: Rectangle,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,9 +73,7 @@ pub struct Grid {
     note_hits: std::cell::RefCell<Vec<(Corner, Rectangle)>>,
     pub hot: Option<Corner>,
     pub corner: Option<Corner>,
-    pub hovered_link: Option<HoveredLink>,
     descriptions: bool,
-    pub compact_links: bool,
     pub(super) scale: DayScale,
     pub viewport: Viewport,
     pub scale_week: i64,
@@ -125,10 +122,8 @@ impl Grid {
             focus: None,
             hot: None,
             corner: None,
-            hovered_link: None,
             segment: None,
             descriptions: false,
-            compact_links: false,
             scale: DayScale::default(),
             viewport: Viewport::default(),
             scale_week: week,
@@ -190,7 +185,6 @@ impl Grid {
         self.generation += 1;
         self.cue = None;
         self.hot = None;
-        self.hovered_link = None;
         self.slot = None;
         self.focus = None;
         self.corner = None;
@@ -235,8 +229,6 @@ impl Grid {
         );
         self.restore_view(anchor);
         self.descriptions = prefs["descriptionDisplay"] == "block";
-        self.compact_links = prefs["compactLinks"].as_bool().unwrap_or(false);
-        self.hovered_link = None;
         self.wiggle = prefs["wiggle"].as_bool().unwrap_or(false);
         self.twelve = prefs["clock"] == "12";
         self.icons = prefs["blockIcons"].as_bool().unwrap_or(true);
@@ -285,7 +277,6 @@ impl Grid {
     }
 
     pub fn drag_preview(&mut self, plan: Option<DropPlan>) {
-        self.hovered_link = None;
         match plan {
             Some(DropPlan::Resize(i, start, end)) => {
                 let mut block = self.blocks[i].clone();

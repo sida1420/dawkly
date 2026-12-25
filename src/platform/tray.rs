@@ -248,8 +248,10 @@ pub fn show(id: iced::window::Id, passive: bool, dark: bool) -> iced::Task<Messa
         UI::WindowsAndMessaging::*,
     };
     window::run(id, move |window| {
+        let mut handle = 0isize;
         if let Ok(RawWindowHandle::Win32(raw)) = window.window_handle().map(|h| h.as_raw()) {
-            let hwnd = raw.hwnd.get() as _;
+            handle = raw.hwnd.get();
+            let hwnd = handle as _;
             // SAFETY: `raw.hwnd` is the live popup window `HWND` on the UI thread;
             // `DwmSetWindowAttribute` receives a valid `i32` pointer with `size_of::<i32>()`,
             // and the GDI DC/brush are checked non-null and released/deleted before returning.
@@ -305,6 +307,6 @@ pub fn show(id: iced::window::Id, passive: bool, dark: bool) -> iced::Task<Messa
                 ShowWindow(hwnd, if passive { SW_SHOWNOACTIVATE } else { SW_SHOW });
             }
         }
+        Message::Handle(id, handle)
     })
-    .discard()
 }

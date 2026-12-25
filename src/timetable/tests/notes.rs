@@ -139,7 +139,8 @@ fn live_overlap_keeps_the_stationary_note_until_release() {
                 );
                 assert!(app.grid.note_hits.borrow().is_empty());
                 app.grid.drag_preview(None);
-                assert_eq!(layers(app), 1);
+                // Base canvas + clock layer (no overlay layers while stationary note paints on canvas).
+                assert_eq!(layers(app), 2);
                 assert_eq!(app.grid.note_hits.borrow().len(), 1);
             }
         }
@@ -242,13 +243,13 @@ fn reaction_yields_only_to_its_own_visible_rows() {
             let view = app.surface(Size::new(width, 720.));
             iced_core::widget::Tree::new(&view).children.len()
         };
-        // Canvas, optional reaction and two layers for the hovered note.
+        // Base canvas + clock layer (2), optional reaction, and two layers for the hovered note.
         let long = "Review project deliverables";
-        assert_eq!(layers(long, 60, true, 1152., false), 1);
-        assert_eq!(layers(long, 180, true, 1152., false), 2);
-        assert_eq!(layers("Lab", 60, true, 1152., true), 4);
-        assert_eq!(layers("Lab", 60, true, 670., true), 3);
-        assert_eq!(layers("Lab", 60, false, 670., true), 4);
+        assert_eq!(layers(long, 60, true, 1152., false), 2);
+        assert_eq!(layers(long, 180, true, 1152., false), 3);
+        assert_eq!(layers("Lab", 60, true, 1152., true), 5);
+        assert_eq!(layers("Lab", 60, true, 670., true), 4);
+        assert_eq!(layers("Lab", 60, false, 670., true), 5);
     });
 }
 
@@ -269,7 +270,8 @@ fn draft_only_covers_the_pixels_it_reaches() {
         back.profile.reaction = Some("👍".into());
         s.put(back);
         app.grid.refresh(&s);
-        for (offset, count, note) in [(75, 2, true), (150, 3, true), (135, 1, true), (0, 2, false)]
+        // Base canvas + clock layer (2) plus any visible reaction/overlay layers.
+        for (offset, count, note) in [(75, 3, true), (150, 4, true), (135, 2, true), (0, 3, false)]
         {
             app.grid.creation_preview(Block::titled(
                 "".into(),
@@ -411,7 +413,8 @@ fn dense_noted_week_keeps_widget_tree_constant_and_renders_notes() {
         app.grid.refresh(&schedule);
         let size = Size::new(1280., 720.);
         let view = app.surface(size);
-        assert_eq!(iced_core::widget::Tree::new(&view).children.len(), 1);
+        // Base canvas + clock layer (2) stays constant across a dense noted week.
+        assert_eq!(iced_core::widget::Tree::new(&view).children.len(), 2);
         drop(view);
         assert_eq!(app.grid.note_hits.borrow().len(), 84);
 
@@ -918,4 +921,141 @@ fn compact_note_text_does_not_bleed_through_higher_or_dragged_card() {
             );
         });
     }
+}
+
+#[test]
+fn reaction_stays_visible_when_zoomed_in_above_card_top() {
+    use iced::{Color, Font, Pixels};
+    use iced_core::renderer::Headless;
+    crate::workflows::with_app(|app| {
+        let start = app.grid.week + 360;
+        let mut schedule = Schedule::default();
+        let mut block = Block::titled(
+            "zoomed".into(),
+            "Deep Work".into(),
+            "#223344".into(),
+            start,
+            start + 360,
+        );
+        block.profile.reaction = Some("😊".into());
+        schedule.put(block);
+        app.grid.refresh(&schedule);
+        // Zoom in and scroll so the card top is well above the viewport (r.y < -10)
+        // while the bottom-right corner remains on screen.
+        app.grid.viewport = Viewport::restore((3.0, 660), &app.grid.scale);
+        let size = Size::new(900., 640.);
+        let boxes = app.grid.layout.get(&app.grid, size);
+        let visible = app
+            .grid
+            .viewport
+            .visible(boxes[0].1, size.height)
+            .expect("card bottom visible");
+        assert!(
+            visible.y < -10.,
+            "card top should be off-screen: {visible:?}"
+        );
+        assert!(
+            visible.y + visible.height < size.height,
+            "card bottom should be on-screen: {visible:?}"
+        );
+        let mut renderer = iced::Renderer::new(Font::with_name("Segoe UI"), Pixels(14.));
+        let mut ui = iced_runtime::UserInterface::build(
+            app.surface(size),
+            size,
+            Default::default(),
+            &mut renderer,
+        );
+        let theme = crate::style::theme(true);
+        ui.draw(
+            &mut renderer,
+            &theme,
+            &iced_core::renderer::Style {
+                text_color: theme.palette().text,
+            },
+            mouse::Cursor::Unavailable,
+        );
+        let image = renderer.screenshot(Size::new(900, 640), 1., Color::BLACK);
+        let rx = (boxes[0].1.x + boxes[0].1.width - 21.).floor() as usize;
+        let ry = (visible.y + visible.height - 19.).floor() as usize;
+        let mut warm = 0;
+        for y in ry..(ry + 18) {
+            for x in rx..(rx + 18) {
+                let px = &image[(y * 900 + x) * 4..][..3];
+                if px[0] > 140 && px[1] > 100 && px[0] > px[2] + 40 {
+                    warm += 1;
+                }
+            }
+        }
+        assert!(
+            warm > 20,
+            "expected reaction emoji pixels in bottom-right when zoomed in, got {warm}"
+        );
+    });
+}
+
+#[test]
+fn clock_paints_over_reaction_emoji() {
+    use iced::{Color, Font, Pixels};
+    use iced_core::renderer::Headless;
+    crate::workflows::with_app(|app| {
+        let start = app.grid.week + 480;
+        let mut schedule = Schedule::default();
+        let mut block = Block::titled(
+            "react".into(),
+            "Work".into(),
+            "#223344".into(),
+            start,
+            start + 120,
+        );
+        block.profile.reaction = Some("😊".into());
+        schedule.put(block);
+        app.grid.refresh(&schedule);
+        let size = Size::new(900., 640.);
+        let boxes = app.grid.layout.get(&app.grid, size);
+        let rect = boxes[0].1;
+        // Put the current-time line directly through the center of the bottom-right reaction emoji.
+        let reaction_mid_y = rect.y + rect.height - 10.;
+        let minute = app
+            .grid
+            .scale
+            .minute_at(app.grid.viewport.day(reaction_mid_y / size.height))
+            .round() as i64;
+        app.grid.now = app.grid.week + minute;
+        let mut renderer = iced::Renderer::new(Font::with_name("Segoe UI"), Pixels(14.));
+        let mut ui = iced_runtime::UserInterface::build(
+            app.surface(size),
+            size,
+            Default::default(),
+            &mut renderer,
+        );
+        let theme = crate::style::theme(true);
+        ui.draw(
+            &mut renderer,
+            &theme,
+            &iced_core::renderer::Style {
+                text_color: theme.palette().text,
+            },
+            mouse::Cursor::Unavailable,
+        );
+        let image = renderer.screenshot(Size::new(900, 640), 1., Color::BLACK);
+        let rx = (rect.x + rect.width - 21.).floor() as usize;
+        let cy = (app.grid.viewport.screen(app.grid.scale.fraction_at(minute)) * size.height)
+            .round() as usize;
+        let accent_row = |y: usize| {
+            (rx..rx + 18)
+                .filter(|&x| {
+                    let px = &image[(y * 900 + x) * 4..][..3];
+                    u16::from(px[2]) > u16::from(px[0]) + 25
+                })
+                .count()
+        };
+        let best = (cy.saturating_sub(2)..=cy + 2)
+            .map(accent_row)
+            .max()
+            .unwrap_or(0);
+        assert!(
+            best >= 12,
+            "expected blue current-time line to paint over reaction emoji, got {best}/18px"
+        );
+    });
 }

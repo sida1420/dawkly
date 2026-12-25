@@ -255,6 +255,7 @@
         "dawkly::workflows::editing::typed_titles_and_color_drafts_are_block_local",
         "dawkly::workflows::editing::saving_unconfirmed_prefix_keeps_the_literal_title",
         "dawkly::workflows::editing::exact_minute_picker_and_custom_color_are_independent_changes",
+        "dawkly::workflows::editing::clock_hour_click_updates_time_immediately_and_picker_uses_create_new_block_label",
         "dawkly::workflows::editing::context_editors_keep_the_click_anchor",
         "dawkly::workflows::editing::more_actions_hover_cancels_stale_transitions_and_preserves_parent",
         "dawkly::workflows::planning::cancelled_date_transfer_restores_group_and_resize_matches_preview",
@@ -327,7 +328,8 @@
         "dawkly::workflows::editing::more_actions_hover_cancels_stale_transitions_and_preserves_parent",
         "dawkly::workflows::planning::repeat_keyboard_and_copy_filters_follow_week_start",
         "dawkly::workflows::picker_clipboard_and_editors::editors_stats_shortcuts_compact_links_theme_and_captured_escape",
-        "dawkly::text_menu::dark_menu_tests::dark_and_light_text_menu_colors_and_commands_work"
+        "dawkly::text_menu::dark_menu_tests::dark_and_light_text_menu_colors_and_commands_work",
+        "dawkly::text_menu::dark_menu_tests::editor_key_binding_supports_windows_word_delete_and_clipboard_keys"
       ],
       "oracle_gaps": [
         "Live Win32 TrackPopupMenu right-click display in dark/light mode and UIA Narrator announcements require manual Windows 10/11 verification."
@@ -371,6 +373,7 @@
         "src/editor/picker.rs",
         "src/editor/color.rs",
         "src/activity_icon.rs",
+        "src/platform/emoji.rs",
         "src/view.rs",
         "src/style.rs",
         "src/actions.rs"
@@ -405,7 +408,7 @@
       "intent": "Provide optional on-card note bubbles (blockNotes), emoji reactions (blockReactions), a hover countdown badge for the next upcoming block today, and a mouse-wiggle gesture (wiggle) that highlights the current time and active block(s).",
       "invariants": [
         "When blockNotes is enabled, compact note bubbles render in the top-right corner with pixels and hit regions clipped behind foreground cards; hovering an empty card reveals an empty target, hovering a noted card expands to full note text with clickable links, and double-click / Ctrl+N opens inline Panel::Note (Enter saves, Shift+Enter adds newline, Escape cancels, backdrop/close autosaves).",
-        "Quick reactions and Panel::Emoji enforce single-grapheme valid_icon; reaction badges render in bottom-right, yield to title/time text, clip behind foreground cards, and open Panel::Emoji on double-click.",
+        "Quick reactions and Panel::Emoji enforce single-grapheme valid_icon; reaction badges render in bottom-right (including when zoomed in above the card top), yield to title/time text, clip behind foreground cards, and open Panel::Emoji on double-click; color emojis rasterize via Windows DirectWrite COLRv1 with Twemoji fallback for country flags.",
         "Hovering the earliest upcoming block today when no editor/ghost/note-corner is active displays \"Starts in ...\" positioned inside canvas bounds avoiding overlaps.",
         "When wiggle is true and now is in the displayed week, 3 horizontal direction reversals trigger a 740ms scale+rotation cue on the current-time line and active block(s) on today (cancelled on week reset or drag)."
       ],
@@ -433,6 +436,7 @@
         "src/timetable/paint/cards.rs",
         "src/timetable/paint/overlays.rs",
         "src/activity_icon.rs",
+        "src/platform/emoji.rs",
         "src/update.rs",
         "src/update/timetable.rs",
         "src/update/editors.rs"
@@ -443,6 +447,9 @@
         "dawkly::timetable::tests::notes::dense_noted_week_keeps_widget_tree_constant_and_renders_notes",
         "dawkly::timetable::tests::notes::compact_note_text_does_not_bleed_through_higher_or_dragged_card",
         "dawkly::timetable::tests::notes::partially_covered_reaction_keeps_visible_pixels_during_move_and_release",
+        "dawkly::timetable::tests::notes::reaction_stays_visible_when_zoomed_in_above_card_top",
+        "dawkly::timetable::tests::notes::clock_paints_over_reaction_emoji",
+        "dawkly::platform::emoji::tests::renders_color_emoji_and_skips_flags_and_empty",
         "dawkly::timetable::tests::notes::reaction_yields_only_to_its_own_visible_rows",
         "dawkly::timetable::tests::notes::hovering_empty_bubble_keeps_foreground_card_in_front",
         "dawkly::timetable::tests::notes::countdown_is_only_for_the_next_start_today",
@@ -485,7 +492,7 @@
       "invariants": [
         "descriptionDisplay controls card vs. Panel::Menu rendering (menu truncates to 5 lines via menu_preview unless links exist, and double-click opens Panel::MenuDescription); any block whose description contains >= 1 parsed link underlines its card title regardless of descriptionDisplay.",
         "Ctrl+click on a card, pressing L, or clicking Open first link opens the first parsed link; clicking an underlined link inside a card description, Panel::Menu, or expanded note opens that link.",
-        "Link parsing accepts http/https (without user:pass@ credentials, including explicit IPv4 web URLs such as http://127.0.0.1:8080 per owner review #28), bare domains matching bundled IANA TLDs (inferred https://), file:// URLs, and absolute Windows drive or UNC paths; rejects relative paths, NT device/long-prefix paths, NTFS alternate data streams, non-HTTP/file schemes, and emails. Optional Settings toggle wraps displayed web and file links with matching symmetric angle-bracket placeholders on both sides — `<web>...<web>` for web links and `<file>...<file>` for file links (no square brackets `[]`, no icons, exact same tag on both sides; full raw target on hover tooltip) (DEC-UI-07, #4, owner review 2026-12-23).",
+        "Link parsing accepts http/https (without user:pass@ credentials, including explicit IPv4 web URLs such as http://127.0.0.1:8080 per owner review #28), bare domains matching bundled IANA TLDs (inferred https://), file:// URLs, and absolute Windows drive or UNC paths; also accepts optional symmetric input syntax `<web>...<web>` / `<web name>...<web>` (web links only) and `<file>...<file>` / `<file name>...<file>` (file paths/URLs only, including inline paths with spaces, with no square brackets `[]`, no icons, and no Settings toggle) — editable fields keep the raw tagged text while read-only previews hide the tags and show only the inner link (or only `name` when named); rejects relative paths, NT device/long-prefix paths, NTFS alternate data streams, non-HTTP/file schemes, and emails (DEC-UI-07, #4, owner review 2026-12-24).",
         "Opening file:// or local paths prompts MessageBoxW (MB_YESNO) before accessing UNC shares or opening non-document extensions, checks std::fs::metadata, and surfaces errors without crashing."
       ],
       "non_goals": [
@@ -508,7 +515,6 @@
         "src/timetable/paint/links.rs",
         "src/timetable/paint/cards.rs",
         "src/timetable/corner/notes.rs",
-        "src/timetable/corner/tooltip.rs",
         "src/timetable.rs",
         "src/editor.rs",
         "src/editor/menu.rs",
@@ -528,7 +534,10 @@
         "dawkly::timetable::paint::links::long_description_wraps_inside_the_available_rows",
         "dawkly::timetable::tests::links::wrapped_description_click_dispatches_only_the_url_under_the_pointer",
         "dawkly::timetable::tests::links::hidden_link_click_is_distinct_from_copy_drag",
-        "dawkly::timetable::tests::links_and_notes::compact_links_wrap_placeholders_match_hits_and_underline_titles",
+        "dawkly::platform::links::explicit_web_and_file_tags_parse_inner_links_and_enforce_type",
+        "dawkly::platform::links::unclosed_and_nested_tags_do_not_swallow_following_links",
+        "dawkly::timetable::tests::links_and_notes::tagged_links_match_hits_and_underline_titles",
+        "dawkly::timetable::tests::links_and_notes::unclosed_tag_prefix_keeps_following_tagged_link_stripped_and_clickable_on_card",
         "dawkly::timetable::tests::links_and_notes::expanded_hover_note_link_click_dispatches_message_link",
         "dawkly::workflows::editing::description_caret_is_not_an_override_and_multiline_text_survives_reopening",
         "dawkly::workflows::editing::menu_keyboard_reaches_bare_links_after_the_preview_cutoff",

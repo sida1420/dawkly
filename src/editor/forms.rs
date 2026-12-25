@@ -14,6 +14,7 @@ pub(super) const MENU_PAD: [u16; 2] = [6, 8];
 impl Editor {
     pub(crate) fn description_input(&self, placeholder: &'static str) -> Element<'_, Message> {
         let inline = self.panel == Panel::MenuDescription;
+        let has_selection = self.description.selection().is_some_and(|s| !s.is_empty());
         // Let the live draft wrap up to the same line limit as the menu preview.
         crate::text_menu::editor(
             &self.description,
@@ -64,7 +65,7 @@ impl Editor {
                     {
                         return None;
                     }
-                    text_editor::Binding::from_key_press(k)
+                    crate::text_menu::editor_key_binding(k, has_selection)
                 }),
         )
     }
@@ -77,13 +78,19 @@ pub fn reaction_label<'a>(value: &str, size: u32) -> iced::widget::Text<'a> {
         .font(emoji_font(value))
 }
 
+pub fn emoji_view<'a>(value: &str, size: u32) -> iced::Element<'a, Message> {
+    if let Some(handle) = crate::platform::emoji::render(value, size) {
+        iced::widget::image(handle)
+            .width(size as f32)
+            .height(size as f32)
+            .into()
+    } else {
+        reaction_label(value, size).into()
+    }
+}
+
 pub fn emoji_font(value: &str) -> iced::Font {
-    let flags = value.starts_with('\u{1f3f4}') && value.chars().count() > 1
-        || value
-            .chars()
-            .next()
-            .is_some_and(|ch| ('\u{1f1e6}'..='\u{1f1ff}').contains(&ch));
-    iced::Font::with_name(if flags {
+    iced::Font::with_name(if crate::platform::emoji::is_flag(value) {
         "Twemoji Mozilla"
     } else {
         "Segoe UI Emoji"
@@ -123,11 +130,14 @@ pub(super) fn command<'a>(
     msg: Message,
 ) -> iced::widget::Button<'a, Message> {
     let danger = matches!(msg, Message::Delete);
+    let hint = if danger { "" } else { hint };
     button(
         row![
             text(label).size(13),
             space().width(Length::Fill),
-            text(hint).size(12)
+            text(hint).size(12).style(|theme| text::Style {
+                color: Some(crate::style::palette(theme).quiet),
+            })
         ]
         .align_y(Alignment::Center),
     )

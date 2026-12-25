@@ -18,7 +18,7 @@ pub(super) struct DayLayer {
     pub(super) draft: canvas::Cache,
     pub(super) draft_key: std::cell::Cell<Option<DraftKey>>,
     pub(super) cards: std::cell::RefCell<Vec<CardKey>>,
-    pub(super) links: std::cell::RefCell<Vec<crate::timetable::HoveredLink>>,
+    pub(super) links: std::cell::RefCell<Vec<crate::timetable::LinkHit>>,
     pub(super) geometry: canvas::Cache,
 }
 
@@ -61,7 +61,6 @@ pub(super) struct StationaryKey {
     times: bool,
     twelve: bool,
     descriptions: bool,
-    compact_links: bool,
     icons: bool,
     notes: bool,
     reactions: bool,
@@ -89,7 +88,6 @@ impl StationaryKey {
             times: grid.times,
             twelve: grid.twelve,
             descriptions: grid.descriptions,
-            compact_links: grid.compact_links,
             icons: grid.icons,
             notes: grid.notes,
             reactions: grid.reactions,
@@ -117,7 +115,6 @@ impl StationaryKey {
             && self.times == grid.times
             && self.twelve == grid.twelve
             && self.descriptions == grid.descriptions
-            && self.compact_links == grid.compact_links
             && self.icons == grid.icons
             && self.notes == grid.notes
             && self.reactions == grid.reactions
@@ -138,7 +135,7 @@ impl Background {
         &self,
         card: usize,
         at: Point,
-    ) -> Option<crate::timetable::HoveredLink> {
+    ) -> Option<crate::timetable::LinkHit> {
         self.days.iter().find_map(|day| {
             day.links
                 .borrow()

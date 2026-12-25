@@ -31,12 +31,12 @@ pub(in crate::timetable) fn paragraph(
     })
 }
 
-fn description_lines<'a>(
+fn description_lines(
     content: &str,
-    links: impl Iterator<Item = (std::ops::Range<usize>, url::Url, &'a str)>,
+    links: impl Iterator<Item = (std::ops::Range<usize>, url::Url)>,
     width: f32,
     height: f32,
-    mut hit: impl FnMut(Rectangle, &url::Url, &str),
+    mut hit: impl FnMut(Rectangle, &url::Url),
 ) -> String {
     let paragraph = paragraph(
         content,
@@ -66,7 +66,7 @@ fn description_lines<'a>(
             line += 1;
         }
         // Both streams are ordered. A wrapped link stays current until its last row.
-        while let Some((range, url, raw)) = links.peek() {
+        while let Some((range, url)) = links.peek() {
             if range.start >= offset + end {
                 break;
             }
@@ -89,7 +89,6 @@ fn description_lines<'a>(
                         Size::new(right.min(width) - x, 13.),
                     ),
                     url,
-                    raw,
                 );
             }
             if range.end > offset + end {
@@ -107,7 +106,7 @@ pub(super) struct DescriptionArgs<'a> {
     pub(super) y: f32,
     pub(super) description_end: f32,
     pub(super) display_desc: &'a str,
-    pub(super) mapped_links: Vec<(std::ops::Range<usize>, url::Url, &'a str)>,
+    pub(super) mapped_links: Vec<(std::ops::Range<usize>, url::Url)>,
     pub(super) ink: Color,
     pub(super) pixel: f32,
     pub(super) ghost: bool,
@@ -116,7 +115,7 @@ pub(super) struct DescriptionArgs<'a> {
 pub(super) fn paint_description(
     f: &mut Frame,
     args: DescriptionArgs<'_>,
-    mut links: Option<&mut Vec<crate::timetable::HoveredLink>>,
+    mut links: Option<&mut Vec<crate::timetable::LinkHit>>,
 ) {
     let DescriptionArgs {
         r,
@@ -142,7 +141,7 @@ pub(super) fn paint_description(
             mapped_links.into_iter(),
             width,
             description_end - y,
-            |mut area, url, raw| {
+            |mut area, url| {
                 area.x += r.x + 7.;
                 area.y += r.y + y;
                 f.fill_rectangle(
@@ -152,10 +151,9 @@ pub(super) fn paint_description(
                 );
                 if !ghost {
                     if let Some(links) = links.as_deref_mut() {
-                        links.push(crate::timetable::HoveredLink {
+                        links.push(crate::timetable::LinkHit {
                             card,
                             url: url.clone(),
-                            raw: raw.to_owned(),
                             area,
                         });
                     }
@@ -188,10 +186,10 @@ fn wrapped_link_hits_follow_the_visible_rows() {
     let mut hits = Vec::new();
     description_lines(
         content,
-        crate::platform::links::ranges(content).map(|(r, u)| (r, u, "")),
+        crate::platform::links::ranges(content),
         76.,
         300.,
-        |area, url, _| {
+        |area, url| {
             hits.push((area.y, url.host_str().unwrap().to_owned()));
         },
     );
@@ -204,17 +202,17 @@ fn wrapped_link_hits_follow_the_visible_rows() {
 #[test]
 fn long_description_wraps_inside_the_available_rows() {
     let word = "e".repeat(70);
-    let lines = description_lines(&word, std::iter::empty(), 80., 140., |_, _, _| {});
+    let lines = description_lines(&word, std::iter::empty(), 80., 140., |_, _| {});
     assert!(lines.lines().count() > 1);
     assert_eq!(lines.replace('\n', ""), word);
     assert_eq!(
-        description_lines(&word, std::iter::empty(), 80., 28., |_, _, _| {})
+        description_lines(&word, std::iter::empty(), 80., 28., |_, _| {})
             .lines()
             .count(),
         2
     );
     assert_eq!(
-        description_lines("one\ntwo", std::iter::empty(), 80., 28., |_, _, _| {}),
+        description_lines("one\ntwo", std::iter::empty(), 80., 28., |_, _| {}),
         "one\ntwo"
     );
 }

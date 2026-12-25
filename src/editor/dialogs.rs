@@ -13,7 +13,9 @@ const ANALYZE_WIDTH: u32 = 446;
 const REPEAT_WIDTH: u32 = 328;
 
 fn panel_width(e: &Editor) -> u32 {
-    if matches!(e.panel, Panel::Edit | Panel::Slot) {
+    if e.panel == Panel::Slot {
+        164
+    } else if e.panel == Panel::Edit {
         230
     } else if e.panel == Panel::Suggestions {
         ANALYZE_WIDTH

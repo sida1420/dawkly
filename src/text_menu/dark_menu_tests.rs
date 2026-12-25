@@ -85,3 +85,60 @@ fn dark_and_light_text_menu_colors_and_commands_work() {
         vec![(clipboard::Kind::Standard, "hello".into())]
     );
 }
+
+#[test]
+fn editor_key_binding_supports_windows_word_delete_and_clipboard_keys() {
+    use text_editor::{Binding, KeyPress, Motion, Status};
+    let press = |named: Named, modifiers: Modifiers| KeyPress {
+        key: Key::Named(named),
+        modified_key: Key::Named(named),
+        physical_key: Physical::Code(Code::Backspace),
+        modifiers,
+        text: None,
+        status: Status::Focused { is_hovered: false },
+    };
+    assert!(matches!(
+        editor_key_binding(press(Named::Backspace, Modifiers::CTRL), false),
+        Some(Binding::Sequence(ref seq))
+            if matches!(seq.as_slice(), [Binding::Select(Motion::WordLeft), Binding::Backspace])
+    ));
+    assert!(matches!(
+        editor_key_binding(press(Named::Backspace, Modifiers::CTRL), true),
+        Some(Binding::Backspace)
+    ));
+    assert!(matches!(
+        editor_key_binding(press(Named::Delete, Modifiers::CTRL), false),
+        Some(Binding::Sequence(ref seq))
+            if matches!(seq.as_slice(), [Binding::Select(Motion::WordRight), Binding::Delete])
+    ));
+    assert!(matches!(
+        editor_key_binding(press(Named::Delete, Modifiers::CTRL), true),
+        Some(Binding::Delete)
+    ));
+    assert!(matches!(
+        editor_key_binding(press(Named::Insert, Modifiers::CTRL), false),
+        Some(Binding::Copy)
+    ));
+    assert!(matches!(
+        editor_key_binding(press(Named::Insert, Modifiers::SHIFT), false),
+        Some(Binding::Paste)
+    ));
+    assert!(matches!(
+        editor_key_binding(press(Named::Delete, Modifiers::SHIFT), false),
+        Some(Binding::Cut)
+    ));
+    assert!(!matches!(
+        editor_key_binding(
+            press(Named::Insert, Modifiers::ALT | Modifiers::SHIFT),
+            false
+        ),
+        Some(Binding::Paste | Binding::Cut)
+    ));
+    assert!(!matches!(
+        editor_key_binding(
+            press(Named::Delete, Modifiers::ALT | Modifiers::SHIFT),
+            false
+        ),
+        Some(Binding::Paste | Binding::Cut)
+    ));
+}

@@ -31,6 +31,7 @@ pub enum Picker {
 #[derive(Clone, Copy)]
 pub enum Input {
     Show(Picker),
+    Select(Picker),
     Choose(Picker),
     Confirm,
     Cancel,
@@ -73,14 +74,13 @@ pub fn date_button<'a>(
 }
 pub fn clock_button<'a>(value: &str, target: Target) -> iced::Element<'a, Message> {
     crate::view::hint(
-        crate::view::glyph(
-            '\u{E823}',
-            show(Picker::Clock(
+        button(iced::widget::container(crate::view::symbol('\u{E823}')).center(30))
+            .style(crate::style::secondary)
+            .padding(0)
+            .on_press(show(Picker::Clock(
                 target,
                 clock_minutes(value).unwrap_or(0).rem_euclid(DAY),
-            )),
-        )
-        .style(crate::style::secondary),
+            ))),
         "Choose time",
     )
 }
@@ -148,6 +148,10 @@ impl App {
                 ]);
             }
             Input::Show(p) => e.picker = Some(p),
+            Input::Select(p) => {
+                e.picker = Some(p);
+                return self.apply_picker(p, false);
+            }
             Input::Cancel => e.picker = None,
             Input::Choose(p) => {
                 e.picker = Some(p);
@@ -157,25 +161,34 @@ impl App {
                 let Some(p) = e.picker.take() else {
                     return iced::Task::none();
                 };
-                let (target, value) = match p {
-                    Picker::Calendar(t, d) => (t, date(to_day(d))),
-                    Picker::Clock(t, m) => (t, self.grid.time(m)),
-                };
-                let msg = match target {
-                    Target::Until => Message::Field(Field::Until(value)),
-                    Target::From | Target::Start => Message::Start(value),
-                    Target::Through | Target::End => Message::End(value),
-                    Target::Destination => Message::Target(transfer::Input::Date(value)),
-                    Target::Time => Message::Target(transfer::Input::Time(value)),
-                    Target::Planning => {
-                        e.planning_time = value;
-                        Message::Save
-                    }
-                };
-                return self.update(msg);
+                return self.apply_picker(p, true);
             }
         }
         iced::Task::none()
+    }
+    fn apply_picker(&mut self, p: Picker, save_planning: bool) -> iced::Task<Message> {
+        let (target, value) = match p {
+            Picker::Calendar(t, d) => (t, date(to_day(d))),
+            Picker::Clock(t, m) => (t, self.grid.time(m)),
+        };
+        let msg = match target {
+            Target::Until => Message::Field(Field::Until(value)),
+            Target::From | Target::Start => Message::Start(value),
+            Target::Through | Target::End => Message::End(value),
+            Target::Destination => Message::Target(transfer::Input::Date(value)),
+            Target::Time => Message::Target(transfer::Input::Time(value)),
+            Target::Planning => {
+                if let Some(e) = &mut self.editor {
+                    e.planning_time = value;
+                }
+                if save_planning {
+                    Message::Save
+                } else {
+                    return iced::Task::none();
+                }
+            }
+        };
+        self.update(msg)
     }
     pub fn date_time_panel<'a>(&self, picker: Picker) -> iced::widget::Column<'a, Message> {
         let c = match picker {
@@ -258,27 +271,22 @@ impl App {
     }
 
     fn clock_panel<'a>(&self, t: Target, m: i64) -> iced::widget::Column<'a, Message> {
-        let choice = |label: String, value: i64, confirm: bool| {
+        let choice = |label: String, value: i64| {
             let p = Picker::Clock(t, value);
-            let msg = if confirm {
-                Message::Picker(Input::Choose(p))
-            } else {
-                show(p)
-            };
             let b = button(text(label).size(13).center().width(48))
                 .height(CLOCK_ROW)
                 .padding([4, 0])
-                .on_press(msg);
+                .on_press(Message::Picker(Input::Select(p)));
             b.style(move |theme, status| crate::style::choice(theme, status, value == m))
         };
         let twelve = self.grid.twelve;
         let mut hours = column![];
         for h in if twelve { 1..13 } else { 0..24 } {
             let hour = if twelve { h % 12 + (m / 720) * 12 } else { h };
-            hours = hours.push(choice(format!("{h:02}"), hour * 60 + m % 60, false));
+            hours = hours.push(choice(format!("{h:02}"), hour * 60 + m % 60));
         }
         let minutes = (0..60).fold(column![], |col, i| {
-            col.push(choice(format!("{i:02}"), m / 60 * 60 + i, true))
+            col.push(choice(format!("{i:02}"), m / 60 * 60 + i))
         });
         let heading = |s: &'static str| {
             super::settings::heading(s)
@@ -304,10 +312,21 @@ impl App {
         if twelve {
             parts = parts.push(column![
                 heading("Period"),
-                choice("AM".into(), m % 720, false),
-                choice("PM".into(), m % 720 + 720, false)
+                choice("AM".into(), m % 720),
+                choice("PM".into(), m % 720 + 720)
             ]);
         }
-        column![parts].spacing(5)
+        let width = if twelve { 192. } else { 136. };
+        column![
+            parts,
+            row![
+                space().width(Length::Fill),
+                super::dialog_button("Done")
+                    .style(crate::style::primary)
+                    .on_press(Message::Picker(Input::Confirm))
+            ]
+        ]
+        .width(width)
+        .spacing(5)
     }
 }

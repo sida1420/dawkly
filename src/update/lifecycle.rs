@@ -43,6 +43,7 @@ impl App {
         self.tray_focus = None;
         self.mute_menu = false;
         self.mute_hover = None;
+        platform::host::hide_before_destroy(std::mem::take(&mut self.popup_handle));
         self.popup.take().map(window::close).unwrap_or_default()
     }
 
@@ -74,30 +75,43 @@ impl App {
             Ok(save) => return save,
             Err(intent) => intent,
         };
-        let store = self
-            .session
-            .store
-            .lock()
-            .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"));
-        platform::host::remember(
-            &store,
-            self.handle,
-            matches!(intent, CloseIntent::Tray(_)),
-            now().div_euclid(DAY),
-        );
-        drop(store);
-        self.session.save_view(self.grid.saved_view());
+        let had_window = self.handle != 0;
+        let placement = platform::host::capture_placement(self.handle);
         self.cancel();
         if let CloseIntent::Tray(id) = intent {
             if self.tray.as_ref().and_then(|t| t.rect()).is_none() {
                 return window::minimize(id, true);
             }
         }
+        // Hide windows and remove the tray icon before SQLite metadata flushes
+        // so closing/quitting feels immediate even while disk writes finish.
         platform::host::hide_before_destroy(self.handle);
+        let dismiss = if matches!(intent, CloseIntent::Quit) {
+            self.tray = None;
+            self.dismiss()
+        } else {
+            Task::none()
+        };
+        {
+            let store = self
+                .session
+                .store
+                .lock()
+                .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"));
+            platform::host::remember_captured(
+                &store,
+                matches!(intent, CloseIntent::Tray(_)),
+                now().div_euclid(DAY),
+                placement,
+            );
+        }
+        if had_window {
+            self.session.save_view(self.grid.saved_view());
+        }
         match intent {
             CloseIntent::Quit => {
                 self.session.cleanup_demo();
-                iced::exit()
+                Task::batch([dismiss, iced::exit()])
             }
             CloseIntent::Tray(id) => {
                 self.grid.clear_render_data();
@@ -181,7 +195,6 @@ impl App {
             self.finish_gesture();
         }
         self.grid.hot = None;
-        self.grid.hovered_link = None;
         if self.editor.is_none() {
             self.grid.corner = None;
         }
@@ -226,6 +239,9 @@ impl App {
                 if !std::env::args().any(|s| s == "--no-tray") {
                     self.tray = tray::icon();
                 }
+            }
+            Message::Handle(id, handle) if self.popup == Some(id) => {
+                self.popup_handle = handle;
             }
             Message::Handle(id, handle) if self.main == Some(id) => {
                 self.handle = handle;

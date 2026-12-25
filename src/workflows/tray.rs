@@ -168,3 +168,41 @@ fn verify_tray_render_variant(
     );
     assert!(!(h - 3..h).any(has_label), "{label} clipped");
 }
+
+#[test]
+fn quit_from_tray_when_window_closed_clears_tray_intent_for_autostart() {
+    let dir = std::env::temp_dir().join(session::id());
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let _enter = rt.enter();
+    let (mut a, _) = start(Session::open_at(dir.clone(), false).unwrap(), Task::none());
+    a.main = None;
+    a.handle = 0;
+
+    let today = crate::now().div_euclid(dawkly_core::calendar::DAY);
+    let saved_placement = ([100, 120, 920, 740], false);
+    {
+        let store = a.session.store.lock().unwrap();
+        platform::host::remember_captured(&store, true, today, Some(saved_placement));
+        assert!(!platform::host::show(&store, true, true, today));
+    }
+
+    drop(a.update(Message::Quit));
+
+    {
+        let store = a.session.store.lock().unwrap();
+        let intent: serde_json::Value = store.metadata("window-intent").unwrap().unwrap();
+        assert_eq!(intent["tray"], false);
+        let day = intent["day"].as_i64().unwrap();
+        assert!(platform::host::show(&store, true, true, day));
+        let placement: serde_json::Value = store.metadata("window-placement").unwrap().unwrap();
+        assert_eq!(placement["normal"], serde_json::json!(saved_placement.0));
+        assert_eq!(placement["maximized"], false);
+    }
+
+    drop(a);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -337,11 +337,10 @@ fn verify_export_links_escape_and_settings_tabs(a: &mut App) {
     assert_eq!(a.grid.week, a.session.current_week() + WEEK);
     send(a, Message::Week(0));
 
-    // 4. App::title hides notes; compactLinks wraps in Menu; real Iced text_input Escape captures.
+    // 4. App::title hides notes; tagged links work in Menu; real Iced text_input Escape captures.
     a.grid.blocks[0].profile.note = Some("SECRET_NOTE".into());
-    a.grid.blocks[0].profile.description = Some("http://127.0.0.1:8080".into());
+    a.grid.blocks[0].profile.description = Some("<web>http://127.0.0.1:8080<web>".into());
     a.session.data.preferences["descriptionDisplay"] = "menu".into();
-    a.session.data.preferences["compactLinks"] = true.into();
     a.grid.configure(&a.session.data, a.session.current_week());
     let win = window::Id::unique();
     assert!(!a.title(win).contains("SECRET_NOTE"));

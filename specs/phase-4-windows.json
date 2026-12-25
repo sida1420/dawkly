@@ -63,7 +63,7 @@
       "invariants": [
         "capture(hwnd) records WINDOWPLACEMENT.rcNormalPosition and maximized state only when normal bounds meet >= 640 x 460 (usable), preventing degenerate snapshots from overwriting valid placement.",
         "Negative workspace coordinates from secondary monitors left or above the primary display are accepted as valid normal bounds.",
-        "host::remember and host::restore are no-ops when store.is_recovering() is true or handle == 0.",
+        "host::capture_placement returns None when handle == 0, host::remember_captured is a no-op when store.is_recovering() is true, and host::restore is a no-op when handle == 0 or store.is_recovering() is true.",
         "host::restore rejects corrupted bounds whose width or height exceeds 32768.",
         "placement::restore applies SetWindowPlacement (SW_SHOWNORMAL), clamps via clamp_to_work_area using MONITOR_DEFAULTTONEAREST rcWork, and maximizes only after restoring normal bounds when saved maximized is true."
       ],
@@ -369,7 +369,7 @@
       "non_goals": [
         "Running the reminder/auto-backup loop in --demo or --dense sessions.",
         "Guaranteeing toast display when uninstalled (missing AUMID registration) or when Windows Focus Assist suppresses notifications.",
-        "Retaining development-only --test-reminder / DAWKLY_LOG CLI hooks per the 2026-12-22 owner decision (scheduled for cleanup in engineering backlog)."
+        "Retaining development-only --test-reminder / DAWKLY_LOG CLI hooks (removed per the 2026-12-22 owner decision)."
       ],
       "oracle": {
         "automated": [

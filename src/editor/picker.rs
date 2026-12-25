@@ -108,7 +108,7 @@ pub fn suggestions<'a>(options: Vec<Choice<'a>>, marked: Option<usize>) -> Eleme
 }
 pub fn options(choice: Choice<'_>) -> (String, Message) {
     match choice {
-        Choice::OneOff(name) => (format!("One-off “{name}”"), Message::UseTitle),
+        Choice::OneOff(name) => (format!("Create new block “{name}”"), Message::UseTitle),
         Choice::Create(name) => (
             format!("Create new activity “{name}”"),
             Message::CreateActivity,

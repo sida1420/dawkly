@@ -204,7 +204,6 @@ impl App {
             | Message::View(_)
             | Message::Week(_)
             | Message::Hover(..)
-            | Message::LinkHover(_)
             | Message::CornerEdit(..)
             | Message::Slot(..)
             | Message::LocateNow

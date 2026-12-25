@@ -79,7 +79,7 @@ impl Grid {
         idx: usize,
         coverage: Coverage,
         note: Option<&corner::CompactNote>,
-        links: Option<&mut Vec<crate::timetable::HoveredLink>>,
+        links: Option<&mut Vec<crate::timetable::LinkHit>>,
     ) {
         let (i, r, base) = ctx.boxes[idx];
         let Some(r) = self.viewport.visible(r, ctx.size.height) else {
@@ -312,7 +312,7 @@ impl Grid {
         f: &mut Frame,
         ctx: &PaintCtx<'_>,
         args: CardContentArgs<'_>,
-        links: Option<&mut Vec<crate::timetable::HoveredLink>>,
+        links: Option<&mut Vec<crate::timetable::LinkHit>>,
     ) -> Option<(Point, Text)> {
         let icon_bounds = self.icon_rect(args.r)?;
         let r = args.r;
@@ -332,18 +332,25 @@ impl Grid {
                 && pos.y + 14. <= ctx.size.height.min(r.y + r.height)
                 && !args.icon_covered
             {
-                icon_text = Some((
-                    icon_bounds.center(),
-                    Text {
-                        content: key.into(),
-                        font: crate::editor::emoji_font(key),
-                        shaping: iced::widget::text::Shaping::Advanced,
-                        position: pos,
-                        size: Pixels(12.),
-                        color: args.style.icon_ink,
-                        ..Text::default()
-                    },
-                ));
+                if let Some(handle) = crate::platform::emoji::render(key, 14) {
+                    f.draw_image(
+                        icon_bounds,
+                        iced::widget::canvas::Image::new(handle).opacity(args.style.opacity),
+                    );
+                } else {
+                    icon_text = Some((
+                        icon_bounds.center(),
+                        Text {
+                            content: key.into(),
+                            font: crate::editor::emoji_font(key),
+                            shaping: iced::widget::text::Shaping::Advanced,
+                            position: pos,
+                            size: Pixels(12.),
+                            color: args.style.icon_ink,
+                            ..Text::default()
+                        },
+                    ));
+                }
             }
             x += 18.;
         }
@@ -360,7 +367,7 @@ impl Grid {
             .profile
             .description
             .as_deref()
-            .map(|s| crate::editor::format_description_links(s, self.compact_links))
+            .map(crate::platform::links::display)
             .unwrap_or_default();
         let underline = r.y + pad + 14.;
         if underline + ctx.pixel <= r.y + r.height && !mapped_links.is_empty() {

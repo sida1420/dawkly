@@ -37,6 +37,41 @@ pub fn editor<'a>(
     })
 }
 
+pub fn editor_key_binding(
+    k: text_editor::KeyPress,
+    has_selection: bool,
+) -> Option<text_editor::Binding<Message>> {
+    use text_editor::{Binding, Motion};
+    if !matches!(k.status, text_editor::Status::Focused { .. }) {
+        return None;
+    }
+    let jump = k.modifiers.jump() && !k.modifiers.alt();
+    match k.modified_key.as_ref() {
+        Key::Named(Named::Backspace) if jump => Some(if has_selection {
+            Binding::Backspace
+        } else {
+            Binding::Sequence(vec![Binding::Select(Motion::WordLeft), Binding::Backspace])
+        }),
+        Key::Named(Named::Delete) if jump => Some(if has_selection {
+            Binding::Delete
+        } else {
+            Binding::Sequence(vec![Binding::Select(Motion::WordRight), Binding::Delete])
+        }),
+        Key::Named(Named::Insert) if jump && !k.modifiers.shift() => Some(Binding::Copy),
+        Key::Named(Named::Insert)
+            if k.modifiers.shift() && !k.modifiers.control() && !k.modifiers.alt() =>
+        {
+            Some(Binding::Paste)
+        }
+        Key::Named(Named::Delete)
+            if k.modifiers.shift() && !k.modifiers.control() && !k.modifiers.alt() =>
+        {
+            Some(Binding::Cut)
+        }
+        _ => Binding::from_key_press(k),
+    }
+}
+
 struct Field<'a> {
     inner: Element<'a, Message>,
     content: Option<&'a text_editor::Content>,

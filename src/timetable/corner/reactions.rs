@@ -1,4 +1,4 @@
-use super::{clip, text_bounds, visible_above, CompactNote, Corner};
+use super::{clip, text_bounds, visible_above, Corner};
 use crate::timetable::wiggle::Motion;
 use crate::timetable::{layout, Grid};
 use crate::Message;
@@ -12,7 +12,8 @@ struct ReactionPlacement<'a> {
     block: &'a Block,
     day: i64,
     r: Rectangle,
-    cn: &'a CompactNote,
+    has_icon: bool,
+    repeat: bool,
     x: f32,
     y: f32,
 }
@@ -22,7 +23,8 @@ fn covers_text(grid: &Grid, p: ReactionPlacement<'_>) -> bool {
         block,
         day,
         r,
-        cn,
+        has_icon,
+        repeat,
         x,
         y,
     } = p;
@@ -34,7 +36,7 @@ fn covers_text(grid: &Grid, p: ReactionPlacement<'_>) -> bool {
     let room = x - r.x - 7.;
     if touches(top, 16.) {
         let title = text_bounds(grid.name(block), f32::INFINITY, 12, true).width;
-        let extras = if cn.has_icon { 18. } else { 0. } + if cn.repeat { 14. } else { 0. };
+        let extras = if has_icon { 18. } else { 0. } + if repeat { 14. } else { 0. };
         if room < title + extras {
             return true;
         }
@@ -50,11 +52,13 @@ pub(super) struct ReactionLayerArgs<'b> {
     pub(super) n: usize,
     pub(super) size: Size,
     pub(super) rect: Rectangle,
+    pub(super) r: Rectangle,
     pub(super) day: i64,
     pub(super) key: Corner,
     pub(super) block: &'b Block,
-    pub(super) cn: &'b CompactNote,
-    pub(super) anchor: Rectangle,
+    pub(super) has_icon: bool,
+    pub(super) repeat: bool,
+    pub(super) shared_anchor: Option<Rectangle>,
     pub(super) show_note: bool,
     pub(super) expanded: bool,
     pub(super) dragging: bool,
@@ -72,25 +76,26 @@ pub(super) fn push_reaction_layer<'a, 'b>(
         n,
         size,
         rect,
+        r,
         day,
         key,
         block,
-        cn,
-        anchor,
+        has_icon,
+        repeat,
+        shared_anchor,
         show_note,
         expanded,
         dragging,
         movement,
         emoji,
     } = args;
-    let r = cn.r;
-    let x = if cn.shared && show_note {
+    let x = if let Some(anchor) = shared_anchor.filter(|_| show_note) {
         anchor.x - 20.
     } else {
         rect.x + rect.width - 21.
     };
     // Match the visual center of Segoe UI Emoji to the bubble's first line.
-    let y = if cn.shared {
+    let y = if let Some(anchor) = shared_anchor {
         anchor.y + if expanded { 6. } else { 2. }
     } else {
         r.y + r.height - 19.
@@ -106,7 +111,8 @@ pub(super) fn push_reaction_layer<'a, 'b>(
                 block,
                 day,
                 r,
-                cn,
+                has_icon,
+                repeat,
                 x,
                 y,
             },
@@ -119,7 +125,7 @@ pub(super) fn push_reaction_layer<'a, 'b>(
         (center.x - 9., center.y - 9.)
     });
     let area = Rectangle::new(iced::Point::new(x, y), Size::new(18., 18.));
-    let label = container(crate::editor::reaction_label(emoji, 14)).center(18);
+    let label = container(crate::editor::emoji_view(emoji, 14)).center(18);
     let edit = || {
         Message::At(
             Rectangle::new(

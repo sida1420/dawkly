@@ -9,9 +9,6 @@ use iced::{
     Color, Element, Length,
 };
 
-pub(crate) type DescriptionLink<'a> = (std::ops::Range<usize>, url::Url, &'a str);
-pub(crate) type FormattedLinks<'a> = (String, Vec<DescriptionLink<'a>>);
-
 pub(crate) fn plain_text<'a>(
     value: impl iced::widget::text::IntoFragment<'a>,
     size: u32,
@@ -24,172 +21,44 @@ pub(crate) fn plain_text<'a>(
         .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
 }
 
-fn link_placeholder(url: &url::Url) -> &'static str {
-    if url.scheme() == "file" {
-        "<file>...<file>"
-    } else {
-        "<web>...<web>"
-    }
-}
-
-pub(crate) fn format_description_links(desc: &str, compact: bool) -> FormattedLinks<'_> {
-    if !compact {
-        let links = crate::platform::links::ranges(desc)
-            .map(|(r, url)| (r.clone(), url, &desc[r]))
-            .collect();
-        return (desc.to_owned(), links);
-    }
-    let mut out = String::new();
-    let mut links = Vec::new();
-    let mut cursor = 0;
-    for (range, url) in crate::platform::links::ranges(desc) {
-        out.push_str(&desc[cursor..range.start]);
-        let start = out.len();
-        out.push_str(link_placeholder(&url));
-        links.push((start..out.len(), url, &desc[range.clone()]));
-        cursor = range.end;
-    }
-    out.push_str(&desc[cursor..]);
-    (out, links)
-}
-
-pub(crate) fn compact_link_text(desc: &str) -> String {
-    format_description_links(desc, true).0
-}
-
-fn plain_linked_text<'a>(
-    desc: &'a str,
-    links: Vec<(usize, (std::ops::Range<usize>, url::Url))>,
-    focus: Option<usize>,
-    accent: Color,
-    size: u32,
-    line: iced::widget::text::LineHeight,
-) -> Element<'a, Message> {
-    use iced::widget::{rich_text, span};
-    let mut spans = Vec::new();
-    let mut cursor = 0;
-    for (i, (range, url)) in links {
-        if range.start > cursor {
-            spans.push(span(&desc[cursor..range.start]));
-        }
-        cursor = range.end;
-        spans.push(
-            span(&desc[range])
-                .link(url)
-                .underline(true)
-                .color(accent)
-                .background_maybe((focus == Some(i)).then_some(accent.scale_alpha(0.22))),
-        );
-    }
-    if cursor < desc.len() {
-        spans.push(span(&desc[cursor..]));
-    }
-    rich_text(spans)
-        .size(size)
-        .line_height(line)
-        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-        .on_link_click(Message::Link)
-        .into()
-}
-
-fn compact_linked_text<'a>(
-    desc: &'a str,
-    links: Vec<(usize, (std::ops::Range<usize>, url::Url))>,
-    focus: Option<usize>,
-    accent: Color,
-    size: u32,
-    line: iced::widget::text::LineHeight,
-) -> Element<'a, Message> {
-    use iced::widget::{rich_text, span};
-    let mut rows: Vec<Element<'a, Message>> = Vec::new();
-    let mut line_start = 0;
-    let mut link_pos = 0;
-    for raw_line in desc.split('\n') {
-        let line_end = line_start + raw_line.len();
-        let mut row_items: Vec<Element<'a, Message>> = Vec::new();
-        let mut cursor = line_start;
-        let push_plain = |piece: &'a str, out: &mut Vec<Element<'a, Message>>| {
-            for token in piece.split_inclusive(char::is_whitespace) {
-                out.push(
-                    text(token)
-                        .size(size)
-                        .line_height(line)
-                        .shaping(iced::widget::text::Shaping::Advanced)
-                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                        .into(),
-                );
-            }
-        };
-        let mut had_link = false;
-        while link_pos < links.len() && links[link_pos].1 .0.start < line_end {
-            let (i, (ref range, ref url)) = links[link_pos];
-            if range.end <= line_start {
-                link_pos += 1;
-                continue;
-            }
-            had_link = true;
-            if range.start > cursor {
-                push_plain(&desc[cursor..range.start], &mut row_items);
-            }
-            let placeholder = link_placeholder(url);
-            let target_text = &desc[range.clone()];
-            let link_el = rich_text([span(placeholder)
-                .link(url.clone())
-                .underline(true)
-                .color(accent)
-                .background_maybe((focus == Some(i)).then_some(accent.scale_alpha(0.22)))])
-            .size(size)
-            .line_height(line)
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-            .on_link_click(Message::Link);
-            row_items.push(
-                iced::widget::tooltip(
-                    link_el,
-                    container(text(target_text).size(12)).padding([3, 6]),
-                    iced::widget::tooltip::Position::Bottom,
-                )
-                .delay(std::time::Duration::from_millis(200))
-                .gap(4)
-                .padding(0)
-                .snap_within_viewport(true)
-                .style(crate::style::panel)
-                .into(),
-            );
-            cursor = range.end;
-            link_pos += 1;
-        }
-        if !had_link {
-            rows.push(
-                plain_text(if raw_line.is_empty() { " " } else { raw_line }, size, line).into(),
-            );
-        } else {
-            if cursor < line_end {
-                push_plain(&desc[cursor..line_end], &mut row_items);
-            }
-            rows.push(iced::widget::Row::with_children(row_items).wrap().into());
-        }
-        line_start = line_end + 1;
-    }
-    iced::widget::Column::with_children(rows).into()
-}
-
 pub(crate) fn linked_text<'a>(
     desc: &'a str,
     focus: Option<usize>,
     accent: Color,
     size: u32,
     line: iced::widget::text::LineHeight,
-    compact_links: bool,
 ) -> Option<Element<'a, Message>> {
-    let links: Vec<_> = crate::platform::links::ranges(desc).enumerate().collect();
+    use iced::widget::{rich_text, span};
+    let (shown, links) = crate::platform::links::display(desc);
     if links.is_empty() {
         return None;
     }
-    Some(if compact_links {
-        compact_linked_text(desc, links, focus, accent, size, line)
-    } else {
-        plain_linked_text(desc, links, focus, accent, size, line)
-    })
+    let mut spans = Vec::new();
+    let mut cursor = 0;
+    for (i, (range, url)) in links.into_iter().enumerate() {
+        if range.start > cursor {
+            spans.push(span(shown[cursor..range.start].to_owned()));
+        }
+        cursor = range.end;
+        spans.push(
+            span(shown[range].to_owned())
+                .link(url)
+                .underline(true)
+                .color(accent)
+                .background_maybe((focus == Some(i)).then_some(accent.scale_alpha(0.22))),
+        );
+    }
+    if cursor < shown.len() {
+        spans.push(span(shown[cursor..].to_owned()));
+    }
+    Some(
+        rich_text(spans)
+            .size(size)
+            .line_height(line)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+            .on_link_click(Message::Link)
+            .into(),
+    )
 }
 
 fn menu_preview(desc: &str) -> String {
@@ -230,14 +99,10 @@ fn menu_preview_wraps_and_truncates_long_links() {
     assert!(clipped.ends_with('…') && clipped.len() < long.len());
 }
 
-const SHORTCUTS: [(&str, &str); 53] = [
-    ("Tab / Shift+Tab", "Next / previous block"),
-    ("Home / End", "First / last block"),
+const SHORTCUTS: [(&str, &str); 35] = [
     ("Ctrl+← / →", "Change week"),
     ("Ctrl+Home", "Current week"),
-    ("Arrows", "Navigate blocks"),
-    ("Enter", "Edit focused block"),
-    ("Shift+F10", "Block or slot actions"),
+    ("Shift+F10 / Menu", "Block or slot actions"),
     ("Alt+E", "Edit menu"),
     ("Alt+1–8", "Color presets"),
     ("Alt+B / S / E", "Notifications before / start / end"),
@@ -248,8 +113,6 @@ const SHORTCUTS: [(&str, &str); 53] = [
     ("Alt+U / N", "Repeat until / no end"),
     ("Alt+F / T / N", "Export from / through / notes"),
     ("Enter / Space", "Create at an empty slot"),
-    ("Delete", "Delete selection"),
-    ("Esc", "Dismiss or cancel"),
     ("F2", "Edit time"),
     ("Ctrl+Shift+M", "Move or copy"),
     ("Ctrl+Shift+P", "Planned time"),
@@ -260,9 +123,6 @@ const SHORTCUTS: [(&str, &str); 53] = [
     ("Ctrl+/", "Keyboard shortcuts"),
     ("Ctrl+,", "Settings"),
     ("Ctrl+D", "Duplicate"),
-    ("Ctrl+C / V", "Copy / paste at selected time"),
-    ("Ctrl+Z", "Undo"),
-    ("Ctrl+Y / Ctrl+Shift+Z", "Redo"),
     ("Right-drag", "Select a group"),
     ("Ctrl-drag", "Copy"),
     ("Alt-drag", "Push"),
@@ -270,22 +130,13 @@ const SHORTCUTS: [(&str, &str); 53] = [
     ("Ctrl+Enter", "Save changes"),
     ("Ctrl+N", "Edit note"),
     ("Ctrl+Shift+A", "Analyze repeats"),
-    ("Menu / Shift+F10", "Block menu"),
-    ("Ctrl++ / Ctrl+−", "Zoom in / out"),
-    ("Ctrl+wheel", "Zoom"),
-    ("Ctrl+0", "Fit day"),
     ("Shift+Close", "Quit"),
     ("Ctrl+Shift+Q", "Quit"),
-    ("Tab / ↑ / ↓", "Browse activity suggestions"),
-    ("Enter", "Confirm activity choice"),
     (
         "Shift",
         "Preview while pointing at Copy previous week or focusing it",
     ),
     ("Shift+Enter", "Quick copy when focused"),
-    ("Tray ↑ / ↓ / Tab", "Navigate actions"),
-    ("Tray → / ←", "Open / close mute options"),
-    ("Tray Enter / Space", "Activate highlighted action"),
     ("E / T / C / N", "Block, time, color, alerts"),
 ];
 
@@ -471,10 +322,6 @@ impl App {
                     .iter()
                     .chain(EXTRA_SHORTCUTS.iter())
                     .copied()
-                    .chain(std::iter::once((
-                        "Space / Enter",
-                        "Apply or remove reaction",
-                    )))
                     .collect();
                 // Two columns when space permits, one scrollable list in small windows.
                 let mut groups = row![].width(Length::Fill).spacing(20);
@@ -510,7 +357,6 @@ impl App {
                             crate::style::colors(self.dark()).accent,
                             13,
                             MENU_LINE,
-                            self.grid.compact_links,
                         )
                         .unwrap_or_else(|| {
                             plain_text(
