@@ -26,9 +26,9 @@ fn hsv(color: &str) -> [f32; 3] {
     let d = max - c.r.min(c.g).min(c.b);
     let h = if d == 0. {
         0.
-    } else if c.r == max {
+    } else if c.r.to_bits() == max.to_bits() {
         (c.g - c.b) / d
-    } else if c.g == max {
+    } else if c.g.to_bits() == max.to_bits() {
         2. + (c.b - c.r) / d
     } else {
         4. + (c.r - c.g) / d
@@ -82,7 +82,9 @@ pub fn palette(e: &Editor) -> iced::widget::Column<'_, Message> {
     let preset = selected.as_deref().filter(|s| COLORS.contains(s));
     for value in COLORS {
         let selected = preset == Some(value) && e.hsv.is_none();
-        let color = value.parse::<Color>().unwrap();
+        let color = value
+            .parse::<Color>()
+            .unwrap_or_else(|err| panic!("invalid preset color {value}: {err:?}"));
         let tile = iced::widget::container(iced::widget::space())
             .width(20)
             .height(20)

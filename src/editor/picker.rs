@@ -30,7 +30,7 @@ fn with_icon<'a>(
 }
 pub fn create_activity<'a>(name: &str, marked: bool) -> iced::widget::Button<'a, Message> {
     let b = button(
-        text(format!("+  Create “{}”", name.trim()))
+        text(format!("+  Create new activity “{}”", name.trim()))
             .size(13)
             .wrapping(iced::widget::text::Wrapping::None),
     )
@@ -49,9 +49,12 @@ pub fn active(
     choices: &dawkly_core::activity::Suggestions<'_>,
 ) -> Option<usize> {
     marked.or_else(|| {
-        choices
-            .default
-            .filter(|&i| matches!(choices.options.get(i), Some(Choice::Select(_))))
+        choices.default.filter(|&i| {
+            matches!(
+                choices.options.get(i),
+                Some(Choice::Select(_) | Choice::Restore(_) | Choice::OneOff(_))
+            )
+        })
     })
 }
 pub fn suggestions<'a>(options: Vec<Choice<'a>>, marked: Option<usize>) -> Element<'a, Message> {
@@ -60,6 +63,7 @@ pub fn suggestions<'a>(options: Vec<Choice<'a>>, marked: Option<usize>) -> Eleme
     for (i, choice) in options.into_iter().enumerate() {
         let (symbol, icon) = match &choice {
             Choice::Create(_) => (container(text("+").size(14)).center_x(10).into(), None),
+            Choice::OneOff(_) => (container(text("•").size(14)).center_x(10).into(), None),
             Choice::Restore(a) | Choice::Select(a) => (
                 super::color::activity_swatch(a.color.parse().unwrap_or(Color::WHITE)),
                 a.profile.icon.as_deref(),
@@ -104,7 +108,11 @@ pub fn suggestions<'a>(options: Vec<Choice<'a>>, marked: Option<usize>) -> Eleme
 }
 pub fn options(choice: Choice<'_>) -> (String, Message) {
     match choice {
-        Choice::Create(name) => (format!("Create “{name}”"), Message::CreateActivity),
+        Choice::OneOff(name) => (format!("Create new block “{name}”"), Message::UseTitle),
+        Choice::Create(name) => (
+            format!("Create new activity “{name}”"),
+            Message::CreateActivity,
+        ),
         Choice::Restore(a) => (
             format!("Restore “{}”", a.name),
             Message::Choose(a.id.clone()),

@@ -4,8 +4,21 @@ use crate::{
     workspace::Schedule,
 };
 
+fn circular_distance(start: usize, len: usize, minutes: &[i64; 24]) -> i64 {
+    let center = (2 * start + len) as i64;
+    minutes
+        .iter()
+        .enumerate()
+        .map(|(h, &m)| {
+            let delta = (2 * h as i64 + 1 - center + 24).rem_euclid(48) - 24;
+            m * delta
+        })
+        .sum::<i64>()
+        .abs()
+}
+
 // Find the shortest whole-hour window covering 85% of occupied minutes.
-// Ties prefer the window centered closest to the schedule's weighted mean.
+// Ties prefer non-wrapping windows, then centered closest to the schedule's weighted mean.
 fn active_hours(
     periods: impl IntoIterator<Item = (i64, i64)>,
     week: i64,
@@ -38,11 +51,22 @@ fn active_hours(
         .map(|(h, &m)| (2 * h as i64 + 1) * m)
         .sum::<i64>();
     for len in 8..=24 {
-        let (start, window) = minutes.windows(len).enumerate().max_by_key(|(i, w)| {
-            let distance = (twice_center - (2 * i + len) as i64 * total).abs();
-            (w.iter().sum::<i64>(), -distance, -(*i as i64))
-        })?;
-        if window.iter().sum::<i64>() * 100 >= total * 85 {
+        let max_start = if len == 24 { 0 } else { 23 };
+        let (start, covered) = (0..=max_start)
+            .map(|start| {
+                let end = start + len;
+                let linear = end <= 24;
+                let sum: i64 = (start..end).map(|h| minutes[h % 24]).sum();
+                let distance = if linear {
+                    (twice_center - (2 * start + len) as i64 * total).abs()
+                } else {
+                    circular_distance(start, len, &minutes)
+                };
+                ((sum, linear, -distance, -(start as i64)), (start, sum))
+            })
+            .max_by_key(|(rank, _)| *rank)?
+            .1;
+        if covered * 100 >= total * 85 {
             return Some((start, start + len));
         }
     }
@@ -60,7 +84,7 @@ impl Default for DayScale {
 }
 impl DayScale {
     pub fn for_schedule(schedule: &Schedule, week: i64, ratio: f64) -> Self {
-        if ratio == 1. || !RATIOS.contains(&ratio) {
+        if !RATIOS[1..].contains(&ratio) {
             return Self::default();
         }
         let blocks = schedule.in_range(week - WEEK, week + WEEK);
@@ -75,7 +99,11 @@ impl DayScale {
         let (start, end) = range.unwrap_or((0, 24));
         for h in 0..24 {
             let middle = h as f64 + 0.5;
-            let distance = (start as f64 - middle).max(middle - end as f64);
+            let distance = if end <= 24 {
+                (start as f64 - middle).max(middle - end as f64)
+            } else {
+                (middle - (end - 24) as f64).min(start as f64 - middle)
+            };
             let t = (1. - distance / 4.).clamp(0., 1.);
             let weight = 1. + (ratio - 1.) * t * t * (3. - 2. * t);
             offsets[h + 1] = offsets[h] + weight;
@@ -139,5 +167,18 @@ mod tests {
         let step = |h: i64| scale.fraction_at((h + 1) * 60) - scale.fraction_at(h * 60);
         assert!((step(8) - 2. * step(0)).abs() < 1e-10);
         assert!(step(4) < step(5) && step(5) < step(6) && step(6) < step(7) && step(7) < step(8));
+    }
+    #[test]
+    fn midnight_wrapping_schedules_keep_active_range_and_inverse() {
+        assert_eq!(active_hours([(22 * 60, 26 * 60)], 0), Some((20, 28)));
+        assert_eq!(active_hours([(23 * 60, 30 * 60)], 0), Some((22, 30)));
+        let scale = DayScale::new(Some((20, 28)), 2.);
+        for m in 0..=DAY {
+            assert!((scale.minute_at(scale.fraction_at(m)) - m as f64).abs() < 1e-8);
+        }
+        let step = |h: i64| scale.fraction_at((h + 1) * 60) - scale.fraction_at(h * 60);
+        assert!((step(0) - 2. * step(10)).abs() < 1e-10);
+        assert!((step(22) - 2. * step(10)).abs() < 1e-10);
+        assert!(step(6) > step(7) && step(16) < step(17));
     }
 }

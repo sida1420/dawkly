@@ -9,7 +9,8 @@ fn sample() -> Schedule {
  "blocks":[{"id":"one","start":540,"end":600,"activityId":"a","color":"#347660"},
  {"id":"two","start":570,"end":615,"activityId":"a","color":"#888888","alerts":{"before":"both","start":"popup","end":"sound","sound":"silent"}},
  {"id":"outside","start":10080,"end":10140,"activityId":"a","color":"#888888"}]
- })).unwrap()
+ }))
+    .unwrap_or_else(|e| panic!("invalid sample schedule: {e}"))
 }
 #[test]
 fn clock_edits_preserve_whole_days_and_minutes() {
@@ -21,9 +22,42 @@ fn clock_edits_preserve_whole_days_and_minutes() {
         edit_clock_range((0, DAY + 60), "11:45 PM", "12:15AM"),
         Some((1425, 2 * DAY + 15))
     );
-    assert_eq!(edit_clock_range((0, 30), "24:00", "09:00"), None);
+    assert_eq!(
+        edit_clock_range((0, 30), "24:00", "09:00"),
+        Some((DAY, DAY + 540))
+    );
+    assert_eq!(
+        edit_clock_range((0, 30), "09:00", "24:00"),
+        Some((540, DAY))
+    );
+    assert_eq!(
+        edit_clock_range((540, 540 + DAY), "09:00", "08:00"),
+        Some((540, DAY + 480))
+    );
+    assert_eq!(
+        edit_clock_range((540, 540 + DAY), "09:00", "09:00"),
+        Some((540, DAY + 540))
+    );
+    assert_eq!(
+        edit_clock_range((540, 540 + 2 * DAY), "09:00", "08:00"),
+        Some((540, 2 * DAY + 480))
+    );
+    assert_eq!(edit_clock_range((0, 30), "24:00", "24:00"), None);
+    assert_eq!(edit_clock_range((0, 30), "24:01", "09:00"), None);
     assert_eq!(edit_clock_range((0, 30), "9:3", "09:00"), None);
     assert_eq!(edit_clock_range((0, 30), "12:00 am", "0:00"), None);
+}
+
+#[test]
+fn activity_default_duration_allows_up_to_one_week_with_clear_error() {
+    use dawkly_core::calendar::WEEK;
+    let mut s = sample();
+    let mut a = s.activities[0].clone();
+    a.profile.default_duration = Some(WEEK as u32);
+    assert!(s.save_activity(a.clone()).is_ok());
+    a.profile.default_duration = Some(WEEK as u32 + 1);
+    let err = s.save_activity(a).unwrap_err();
+    assert!(err.contains("7 days"), "unexpected error: {err}");
 }
 #[test]
 fn scoped_alerts_preserve_independent_fields_and_color() {
@@ -70,11 +104,15 @@ fn activity_removal_and_duration_scopes() {
     duplicate.id = "new".into();
     duplicate.name = " ＳＴＵＤＹ ".into();
     assert!(s.save_activity(duplicate.clone()).is_err());
-    s.remove_saved_activity("a");
+    s.remove_saved_activity("a", 0);
     s.save_activity(duplicate).unwrap();
-    assert_eq!(s.activities.len(), 2);
+    assert_eq!(s.activities.len(), 1);
     assert_eq!(s.blocks.len(), 3);
-    assert_eq!(s.suggestions("study", &Default::default()).options.len(), 1);
+    assert!(s
+        .blocks
+        .iter()
+        .all(|b| b.standalone() && b.profile.title.as_deref() == Some("Study")));
+    assert_eq!(s.suggestions("study", &Default::default()).options.len(), 2);
 }
 #[test]
 fn reactions_toggle_and_use_a_bounded_history() {

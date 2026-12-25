@@ -2,6 +2,8 @@ Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 !define PRODUCT "Dawkly"
+!define VERSION "0.0.2"
+!define VI_VERSION "0.0.2.0"
 !define EXE "dawkly.exe"
 !define ID "com.dawkly.desktop"
 !define APPKEY "Software\Classes\AppUserModelId\${ID}"
@@ -12,6 +14,13 @@ Name "${PRODUCT}"
 Icon "..\..\assets\icon.ico"
 UninstallIcon "..\..\assets\icon.ico"
 OutFile "..\..\target\release\Dawkly-Setup.exe"
+VIProductVersion "${VI_VERSION}"
+VIFileVersion "${VI_VERSION}"
+VIAddVersionKey "ProductName" "${PRODUCT}"
+VIAddVersionKey "FileDescription" "${PRODUCT} Installer"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "OriginalFilename" "Dawkly-Setup.exe"
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
@@ -51,6 +60,7 @@ Section
   WriteRegStr HKCU "${APPKEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "${APPKEY}" "IconUri" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "${REMOVEKEY}" "DisplayName" "${PRODUCT}"
+  WriteRegStr HKCU "${REMOVEKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${REMOVEKEY}" "DisplayIcon" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "${REMOVEKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${REMOVEKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'

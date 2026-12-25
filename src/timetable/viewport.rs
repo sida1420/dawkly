@@ -41,7 +41,10 @@ impl Viewport {
         (self.zoom(), scale.minute_at(self.day(0.5)).round() as i64)
     }
     pub fn restore((zoom, minute): (f32, i64), scale: &DayScale) -> Self {
-        let level = LEVELS.iter().position(|&z| z == zoom).unwrap_or(0);
+        let level = LEVELS
+            .iter()
+            .position(|&z| z.to_bits() == zoom.to_bits())
+            .unwrap_or(0);
         Self::at(level, scale.fraction_at(minute) as f32, 0.5)
     }
 

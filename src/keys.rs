@@ -1,4 +1,6 @@
-use super::{timetable::Grid, App, Message, Panel};
+mod navigation;
+
+use super::{App, Message, Panel};
 use crate::editor::Selection;
 use dawkly_core::calendar::DAY;
 use iced::{
@@ -75,44 +77,9 @@ impl App {
         modifiers: keyboard::Modifiers,
     ) -> Task<Message> {
         let shift = modifiers.shift();
-        let ctrl = modifiers.control();
         if self.planning && self.editor.is_none() && self.popup.is_none() {
-            if key == K(Named::Escape) && self.copy_preview_active() {
-                self.copy_hover = false;
-                self.shift = false;
-                self.preview_previous();
-                return Task::none();
-            }
-            if !self.copy_focus
-                && key == K(Named::Tab)
-                && !ctrl
-                && self.grid.current().is_none()
-                && self.grid.slot.is_none()
-            {
-                self.copy_focus = true;
-                self.shift = shift;
-                self.preview_previous();
-                return Task::none();
-            }
-            if self.copy_focus && matches!(key, K(Named::Enter | Named::Space)) && !ctrl {
-                self.shift = shift;
-                return self.update(Message::QuickCopy);
-            }
-            if self.copy_focus
-                && matches!(
-                    key,
-                    K(Named::Tab
-                        | Named::Home
-                        | Named::End
-                        | Named::ArrowDown
-                        | Named::ArrowUp
-                        | Named::ArrowLeft
-                        | Named::ArrowRight
-                        | Named::Escape)
-                )
-            {
-                self.copy_focus = false;
-                self.preview_previous();
+            if let Some(task) = self.planning_key(&key, modifiers) {
+                return task;
             }
         }
         if modifiers.alt() && self.editor.is_none() && self.popup.is_none() {
@@ -129,193 +96,94 @@ impl App {
         if self.popup.is_some() {
             return self.tray_key(key, shift);
         }
-        if let Some(e) = &self.editor {
-            if e.reactions_open || e.hsv.is_some() {
-                return if key == K(Named::Escape) {
-                    self.update(Message::Cancel)
-                } else {
-                    Task::none()
-                };
+        if self.editor.is_some() {
+            return self.editor_key(key, modifiers);
+        }
+        self.timetable_key(key, modifiers)
+    }
+
+    fn planning_key(
+        &mut self,
+        key: &keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Option<Task<Message>> {
+        let shift = modifiers.shift();
+        let ctrl = modifiers.control();
+        if *key == K(Named::Escape) && self.copy_preview_active() {
+            self.copy_hover = false;
+            self.shift = false;
+            self.preview_previous();
+            return Some(Task::none());
+        }
+        if !self.copy_focus
+            && *key == K(Named::Tab)
+            && !ctrl
+            && self.grid.current().is_none()
+            && self.grid.slot.is_none()
+        {
+            self.copy_focus = true;
+            self.shift = shift;
+            self.preview_previous();
+            return Some(Task::none());
+        }
+        if self.copy_focus && matches!(*key, K(Named::Enter | Named::Space)) && !ctrl {
+            self.shift = shift;
+            return Some(self.update(Message::QuickCopy));
+        }
+        if self.copy_focus
+            && matches!(
+                *key,
+                K(Named::Tab
+                    | Named::Home
+                    | Named::End
+                    | Named::ArrowDown
+                    | Named::ArrowUp
+                    | Named::ArrowLeft
+                    | Named::ArrowRight
+                    | Named::Escape)
+            )
+        {
+            self.copy_focus = false;
+            self.preview_previous();
+        }
+        None
+    }
+
+    fn editor_key(&mut self, key: keyboard::Key, modifiers: keyboard::Modifiers) -> Task<Message> {
+        let shift = modifiers.shift();
+        let ctrl = modifiers.control();
+        if let Some(task) = self.editor_popup_key(&key) {
+            return task;
+        }
+        if let Some(task) = self.editor_shortcut_key(&key, modifiers) {
+            return task;
+        }
+        let Some(panel) = self.editor.as_ref().map(|e| e.panel) else {
+            return Task::none();
+        };
+        if panel == Panel::CopyWeek
+            && !ctrl
+            && matches!(key, K(Named::Tab | Named::Space | Named::Enter))
+        {
+            return self.copy_week_key(&key, shift);
+        }
+        if !ctrl {
+            if let Some(task) = self.menu_key(&key, shift) {
+                return task;
             }
-            if e.icons_open {
-                return if key == K(Named::Escape) {
-                    self.update(Message::Field(crate::editor::Field::ToggleIcons))
-                } else {
-                    Task::none()
-                };
+        }
+        if key == K(Named::Tab) && panel != Panel::Note {
+            return if shift {
+                iced::widget::operation::focus_previous()
+            } else {
+                iced::widget::operation::focus_next()
+            };
+        }
+        if !ctrl {
+            if let Some(task) = self.reaction_strip_key(&key) {
+                return task;
             }
-            if let Some(p) = e.picker {
-                if let K(k) = key {
-                    if let Some(m) = p.key(k) {
-                        return self.update(m);
-                    }
-                }
-                return Task::none();
-            }
-            if modifiers.alt() && !ctrl {
-                if let keyboard::Key::Character(c) = key.as_ref() {
-                    if let Some(msg) = self.editor_shortcut(e, c) {
-                        return self.update(msg);
-                    }
-                }
-            }
-            if ctrl && e.panel == Panel::Settings {
-                match key.as_ref() {
-                    keyboard::Key::Character(",") => return self.update(Message::Cancel),
-                    keyboard::Key::Character("z" | "Z") => {
-                        return self.update(Message::History(shift))
-                    }
-                    keyboard::Key::Character("y" | "Y") => {
-                        return self.update(Message::History(true))
-                    }
-                    _ => {}
-                }
-            }
-            if ctrl
-                && key == K(Named::Enter)
-                && matches!(
-                    e.panel,
-                    Panel::Time
-                        | Panel::Details
-                        | Panel::Transfer
-                        | Panel::Color
-                        | Panel::Alerts
-                        | Panel::Repeat
-                        | Panel::CopyWeek
-                        | Panel::Activity
-                        | Panel::Note
-                        | Panel::Export
-                        | Panel::Import
-                )
-            {
-                return self.save_editor();
-            }
-            if matches!(e.panel, Panel::Details | Panel::Create)
-                && matches!(e.choice, Selection::Typing)
-                && matches!(key, K(Named::Tab | Named::ArrowDown | Named::ArrowUp))
-            {
-                return self.picker_key(
-                    true,
-                    key == K(Named::ArrowUp) || (shift && key == K(Named::Tab)),
-                );
-            }
-            if e.panel == Panel::CopyWeek
-                && !ctrl
-                && matches!(key, K(Named::Tab | Named::Space | Named::Enter))
-            {
-                let controls = self.copy_controls(e);
-                let n = controls.len();
-                if key == K(Named::Tab) {
-                    let next = if shift {
-                        e.menu_focus.map_or(n - 1, |i| (i + n - 1) % n)
-                    } else {
-                        e.menu_focus.map_or(0, |i| (i + 1) % n)
-                    };
-                    self.editor.as_mut().unwrap().menu_focus = Some(next);
-                } else if let Some(i) = e.menu_focus {
-                    if let Some((_, msg)) = controls.into_iter().nth(i) {
-                        return self.update(msg);
-                    }
-                }
-                return Task::none();
-            }
-            if !ctrl
-                && matches!(
-                    e.panel,
-                    Panel::Menu | Panel::More | Panel::Slot | Panel::Edit
-                )
-            {
-                if matches!(
-                    key,
-                    K(Named::ArrowDown | Named::ArrowUp | Named::Tab | Named::Home | Named::End)
-                ) {
-                    let n = self.menu_targets(e.panel).len();
-                    if n == 0 {
-                        return Task::none();
-                    }
-                    let up = key == K(Named::ArrowUp) || (shift && key == K(Named::Tab));
-                    let focus = match key {
-                        K(Named::Home) => 0,
-                        K(Named::End) => n - 1,
-                        _ if up => e.menu_focus.map_or(n - 1, |i| (i + n - 1) % n),
-                        _ => e.menu_focus.map_or(0, |i| (i + 1) % n),
-                    };
-                    let e = self.editor.as_mut().unwrap();
-                    e.marked = None;
-                    e.menu_focus = Some(focus);
-                    return Task::none();
-                }
-                if e.panel == Panel::More && matches!(key, K(Named::ArrowLeft | Named::Escape)) {
-                    let trigger = self.menu_targets(Panel::Menu).len().checked_sub(1);
-                    let e = self.editor.as_mut().unwrap();
-                    e.panel = Panel::Menu;
-                    e.more_target = None;
-                    e.more_delay = None;
-                    e.marked = None;
-                    e.menu_focus = trigger;
-                    return Task::none();
-                }
-                if e.panel == Panel::Menu
-                    && key == K(Named::ArrowRight)
-                    && e.menu_focus.is_some_and(|i| {
-                        matches!(
-                            self.menu_targets(Panel::Menu).get(i),
-                            Some((_, _, Message::Panel(Panel::More)))
-                        )
-                    })
-                {
-                    return self.update(Message::Panel(Panel::More));
-                }
-                if let (Some(i), K(Named::Enter | Named::Space)) = (e.menu_focus, &key) {
-                    if let Some((_, _, msg)) = self.menu_targets(e.panel).into_iter().nth(i) {
-                        if matches!(msg,Message::History(redo) if !self.session.available(redo,false))
-                        {
-                            return Task::none();
-                        }
-                        return self.update(msg);
-                    }
-                }
-            }
-            if key == K(Named::Tab) && e.panel != Panel::Note {
-                return if shift {
-                    iced::widget::operation::focus_previous()
-                } else {
-                    iced::widget::operation::focus_next()
-                };
-            }
-            if matches!(e.panel, Panel::Menu | Panel::More)
-                && self.grid.selected.len() == 1
-                && !ctrl
-            {
-                match key.as_ref() {
-                    keyboard::Key::Character("g" | "G")
-                    | K(Named::ArrowLeft | Named::ArrowRight) => {
-                        if crate::editor::settings::hidden(
-                            &self.session.data.preferences,
-                            "reactions",
-                        ) != (e.panel == Panel::More)
-                        {
-                            return self.open_editor(Panel::Emoji, None);
-                        }
-                        let step = if key == K(Named::ArrowLeft) { 6 } else { 1 };
-                        let index = e.marked.map_or(0, |i| (i + step) % 7);
-                        let e = self.editor.as_mut().unwrap();
-                        e.marked = Some(index);
-                        e.menu_focus = None;
-                        return Task::none();
-                    }
-                    K(Named::Space | Named::Enter) if e.marked.is_some() => {
-                        let index = e.marked.unwrap();
-                        let quick = self.session.data.schedule.ranked_reactions();
-                        let msg = quick.get(index).map_or(Message::Panel(Panel::Emoji), |s| {
-                            Message::React((*s).into())
-                        });
-                        return self.update(msg);
-                    }
-                    _ => {}
-                }
-            }
-            if matches!(e.panel, Panel::Menu | Panel::More) && !ctrl {
+            if matches!(panel, Panel::Menu | Panel::More) {
                 let shortcut = match key.as_ref() {
                     keyboard::Key::Character(c) => Some(c),
                     K(Named::Delete) => Some("Delete"),
@@ -325,11 +193,227 @@ impl App {
                     return self.update(msg);
                 }
             }
-            if key == K(Named::Escape) {
-                return self.update(Message::Cancel);
-            }
-            return Task::none();
         }
+        if key == K(Named::Escape) {
+            return self.update(Message::Cancel);
+        }
+        Task::none()
+    }
+
+    fn editor_popup_key(&mut self, key: &keyboard::Key) -> Option<Task<Message>> {
+        let e = self.editor.as_ref()?;
+        if e.reactions_open || e.hsv.is_some() {
+            return Some(if *key == K(Named::Escape) {
+                self.update(Message::Cancel)
+            } else {
+                Task::none()
+            });
+        }
+        if e.icons_open {
+            return Some(if *key == K(Named::Escape) {
+                self.update(Message::Field(crate::editor::Field::ToggleIcons))
+            } else {
+                Task::none()
+            });
+        }
+        if let Some(p) = e.picker {
+            if let K(k) = *key {
+                if let Some(m) = p.key(k) {
+                    return Some(self.update(m));
+                }
+            }
+            return Some(Task::none());
+        }
+        None
+    }
+
+    fn editor_shortcut_key(
+        &mut self,
+        key: &keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Option<Task<Message>> {
+        let shift = modifiers.shift();
+        let ctrl = modifiers.control();
+        let e = self.editor.as_ref()?;
+        if modifiers.alt() && !ctrl {
+            if let keyboard::Key::Character(c) = key.as_ref() {
+                if let Some(msg) = self.editor_shortcut(e, c) {
+                    return Some(self.update(msg));
+                }
+            }
+        }
+        if ctrl && e.panel == Panel::Settings {
+            match key.as_ref() {
+                keyboard::Key::Character(",") => return Some(self.update(Message::Cancel)),
+                keyboard::Key::Character("z" | "Z") => {
+                    return Some(self.update(Message::History(shift)))
+                }
+                keyboard::Key::Character("y" | "Y") => {
+                    return Some(self.update(Message::History(true)))
+                }
+                _ => {}
+            }
+        }
+        if ctrl
+            && *key == K(Named::Enter)
+            && matches!(
+                e.panel,
+                Panel::Time
+                    | Panel::Details
+                    | Panel::Transfer
+                    | Panel::Color
+                    | Panel::Alerts
+                    | Panel::Repeat
+                    | Panel::CopyWeek
+                    | Panel::Activity
+                    | Panel::Note
+                    | Panel::Export
+                    | Panel::Import
+            )
+        {
+            return Some(self.save_editor());
+        }
+        if matches!(e.panel, Panel::Details | Panel::Create)
+            && matches!(e.choice, Selection::Typing)
+            && matches!(*key, K(Named::Tab | Named::ArrowDown | Named::ArrowUp))
+        {
+            return Some(self.picker_key(
+                true,
+                *key == K(Named::ArrowUp) || (shift && *key == K(Named::Tab)),
+            ));
+        }
+        None
+    }
+
+    fn copy_week_key(&mut self, key: &keyboard::Key, shift: bool) -> Task<Message> {
+        let Some(e) = self.editor.as_ref() else {
+            return Task::none();
+        };
+        let menu_focus = e.menu_focus;
+        let controls = self.copy_controls(e);
+        let n = controls.len();
+        if *key == K(Named::Tab) {
+            let next = if shift {
+                menu_focus.map_or(n - 1, |i| (i + n - 1) % n)
+            } else {
+                menu_focus.map_or(0, |i| (i + 1) % n)
+            };
+            if let Some(e) = self.editor.as_mut() {
+                e.menu_focus = Some(next);
+            }
+        } else if let Some(i) = menu_focus {
+            if let Some((_, msg)) = controls.into_iter().nth(i) {
+                return self.update(msg);
+            }
+        }
+        Task::none()
+    }
+
+    fn menu_key(&mut self, key: &keyboard::Key, shift: bool) -> Option<Task<Message>> {
+        let e = self.editor.as_ref()?;
+        if !matches!(
+            e.panel,
+            Panel::Menu | Panel::More | Panel::Slot | Panel::Edit
+        ) {
+            return None;
+        }
+        let panel = e.panel;
+        let menu_focus = e.menu_focus;
+        if matches!(
+            *key,
+            K(Named::ArrowDown | Named::ArrowUp | Named::Tab | Named::Home | Named::End)
+        ) {
+            let n = self.menu_targets(panel).len();
+            if n == 0 {
+                return Some(Task::none());
+            }
+            let up = *key == K(Named::ArrowUp) || (shift && *key == K(Named::Tab));
+            let focus = match *key {
+                K(Named::Home) => 0,
+                K(Named::End) => n - 1,
+                _ if up => menu_focus.map_or(n - 1, |i| (i + n - 1) % n),
+                _ => menu_focus.map_or(0, |i| (i + 1) % n),
+            };
+            if let Some(e) = self.editor.as_mut() {
+                e.marked = None;
+                e.menu_focus = Some(focus);
+            }
+            return Some(Task::none());
+        }
+        if panel == Panel::More && matches!(*key, K(Named::ArrowLeft | Named::Escape)) {
+            let trigger = self.menu_targets(Panel::Menu).len().checked_sub(1);
+            if let Some(e) = self.editor.as_mut() {
+                e.panel = Panel::Menu;
+                e.more_target = None;
+                e.more_delay = None;
+                e.marked = None;
+                e.menu_focus = trigger;
+            }
+            return Some(Task::none());
+        }
+        if panel == Panel::Menu
+            && *key == K(Named::ArrowRight)
+            && menu_focus.is_some_and(|i| {
+                matches!(
+                    self.menu_targets(Panel::Menu).get(i),
+                    Some((_, _, Message::Panel(Panel::More)))
+                )
+            })
+        {
+            return Some(self.update(Message::Panel(Panel::More)));
+        }
+        if let (Some(i), K(Named::Enter | Named::Space)) = (menu_focus, key) {
+            if let Some((_, _, msg)) = self.menu_targets(panel).into_iter().nth(i) {
+                if matches!(msg, Message::History(redo) if !self.session.available(redo, false)) {
+                    return Some(Task::none());
+                }
+                return Some(self.update(msg));
+            }
+        }
+        None
+    }
+
+    fn reaction_strip_key(&mut self, key: &keyboard::Key) -> Option<Task<Message>> {
+        let e = self.editor.as_ref()?;
+        if !matches!(e.panel, Panel::Menu | Panel::More) || self.grid.selected.len() != 1 {
+            return None;
+        }
+        let panel = e.panel;
+        let marked = e.marked;
+        match key.as_ref() {
+            keyboard::Key::Character("g" | "G") | K(Named::ArrowLeft | Named::ArrowRight) => {
+                if crate::editor::settings::hidden(&self.session.data.preferences, "reactions")
+                    != (panel == Panel::More)
+                {
+                    return Some(self.open_editor(Panel::Emoji, None));
+                }
+                let step = if *key == K(Named::ArrowLeft) { 6 } else { 1 };
+                let index = marked.map_or(0, |i| (i + step) % 7);
+                if let Some(e) = self.editor.as_mut() {
+                    e.marked = Some(index);
+                    e.menu_focus = None;
+                }
+                Some(Task::none())
+            }
+            K(Named::Space | Named::Enter) => {
+                let index = marked?;
+                let quick = self.session.data.schedule.ranked_reactions();
+                let msg = quick.get(index).map_or(Message::Panel(Panel::Emoji), |s| {
+                    Message::React((*s).into())
+                });
+                Some(self.update(msg))
+            }
+            _ => None,
+        }
+    }
+
+    fn timetable_key(
+        &mut self,
+        key: keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Task<Message> {
+        let shift = modifiers.shift();
+        let ctrl = modifiers.control();
         match key.as_ref() {
             keyboard::Key::Character("=" | "+") if ctrl => {
                 self.grid.viewport = self.grid.viewport.step(1, 0.5)
@@ -417,133 +501,10 @@ impl App {
         Task::none()
     }
 }
-impl Grid {
-    fn creation_slot(&self) -> i64 {
-        if let Some(t) = self.slot {
-            return t;
-        }
-        let day = if (self.week..self.week + dawkly_core::calendar::WEEK).contains(&self.now) {
-            self.now.div_euclid(DAY) * DAY
-        } else {
-            self.week
-        };
-        let minute = if self.viewport.zoom() == 1. {
-            480
-        } else {
-            let top = self.scale.minute_at(self.viewport.day(0.));
-            ((top / self.snap as f64).ceil() as i64 * self.snap).min(DAY - self.snap)
-        };
-        day + minute
-    }
-    fn current(&self) -> Option<usize> {
-        self.focus.or_else(|| self.selected.first().copied())
-    }
-    fn toggle_focus(&mut self) {
-        let Some(i) = self.current() else { return };
-        self.focus = Some(i);
-        if self.selected.contains(&i) {
-            self.selected.retain(|&n| n != i);
-        } else {
-            self.selected.push(i);
-        }
-    }
-    pub fn segment_start(&self, i: usize) -> i64 {
-        let b = &self.blocks[i];
-        self.segment
-            .filter(|&day| b.start < day + DAY && day < b.end)
-            .unwrap_or(self.week)
-            .max(b.start)
-    }
-    fn navigate(&mut self, key: Named, shift: bool, ctrl: bool) {
-        let back = key == Named::ArrowUp || key == Named::ArrowLeft || (shift && key == Named::Tab);
-        let horizontal = matches!(key, Named::ArrowLeft | Named::ArrowRight);
-        let current = self.current().map(|i| (self.segment_start(i), i));
-        let at = current.map(|p| p.0).or(self.slot);
-        // Match the visible day slices, including continuations from last week.
-        let mut rows = Vec::new();
-        for (i, b) in self.blocks.iter().enumerate() {
-            let mut t = b.start.max(self.week);
-            while t < b.end.min(self.week + 7 * DAY) {
-                rows.push((t, i));
-                t = (t.div_euclid(DAY) + 1) * DAY;
-            }
-        }
-        rows.sort_unstable();
-        if rows.is_empty() {
-            let t = self.creation_slot();
-            let delta = match key {
-                Named::ArrowRight => DAY,
-                Named::ArrowLeft => -DAY,
-                Named::ArrowUp => -self.snap,
-                Named::ArrowDown => self.snap,
-                _ => 0,
-            };
-            self.slot = Some(if (self.week..self.week + 7 * DAY).contains(&(t + delta)) {
-                t + delta
-            } else {
-                t
-            });
-            return;
-        }
-        let target = match (key, at) {
-            (Named::Home, _) => rows.first(),
-            (Named::End, _) => rows.last(),
-            (_, Some(t)) if horizontal => {
-                let day = t.div_euclid(DAY);
-                rows.iter()
-                    .filter(|&&(s, _)| {
-                        if back {
-                            s.div_euclid(DAY) < day
-                        } else {
-                            s.div_euclid(DAY) > day
-                        }
-                    })
-                    .min_by_key(|&&(s, i)| {
-                        let d = s.div_euclid(DAY);
-                        let probe = d * DAY + t.rem_euclid(DAY);
-                        let end = self.blocks[i].end.min((d + 1) * DAY);
-                        let gap = if (s..end).contains(&probe) {
-                            -1
-                        } else {
-                            (probe - s).abs().min((probe - end).abs())
-                        };
-                        ((d - day).abs(), gap, i)
-                    })
-            }
-            _ => {
-                let pos = current.and_then(|p| rows.binary_search(&p).ok());
-                let n = rows.len();
-                (1..=n).find_map(|step| {
-                    let j = if back {
-                        (pos.unwrap_or(0) + n - step) % n
-                    } else {
-                        (pos.unwrap_or(n - 1) + step) % n
-                    };
-                    if key != Named::Tab && pos.is_some_and(|p| if back { j >= p } else { j <= p })
-                    {
-                        return None;
-                    }
-                    (Some(rows[j].1) != self.current()).then_some(&rows[j])
-                })
-            }
-        };
-        let Some(&(at, i)) = target else { return };
-        self.segment = Some(at.div_euclid(DAY) * DAY);
-        self.slot = None;
-        self.focus = Some(i);
-        if !ctrl {
-            self.selected = vec![i];
-        }
-        let start = at.rem_euclid(DAY);
-        let y = self.viewport.screen(self.scale.fraction_at(start));
-        if !(0.0..=0.9).contains(&y) {
-            self.viewport = self.viewport.scroll(y - 0.25);
-        }
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::timetable::Grid;
     #[test]
     fn horizontal_uses_nearest_time_and_ctrl_moves_focus_independently() {
         let mut s = dawkly_core::workspace::Schedule::default();

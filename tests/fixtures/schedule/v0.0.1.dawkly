@@ -1,0 +1,79 @@
+{
+  "format": "dawkly-backup",
+  "version": 1,
+  "workspace": {
+    "schedule": {
+      "activities": [
+        {
+          "id": "study",
+          "name": "Study",
+          "color": "#347660",
+          "icon": "📚",
+          "alerts": {
+            "before": "off",
+            "start": "sound",
+            "end": "off",
+            "sound": "custom:1"
+          }
+        }
+      ],
+      "blocks": [
+        {
+          "id": "b1",
+          "activityId": "study",
+          "start": 540,
+          "end": 600,
+          "color": "#347660",
+          "note": "Ch. 1",
+          "reaction": "👍"
+        },
+        {
+          "id": "b2",
+          "activityId": "",
+          "start": 720,
+          "end": 765,
+          "color": "#428fdf",
+          "title": "Errand",
+          "icon": "🌍"
+        }
+      ],
+      "series": [
+        {
+          "id": "r1",
+          "firstDay": 1,
+          "template": {
+            "id": "b1",
+            "activityId": "study",
+            "start": 57600000,
+            "end": 57600060,
+            "color": "#347660"
+          },
+          "periods": [
+            {
+              "unit": "days",
+              "interval": 2,
+              "weekdays": [],
+              "anchorDay": 40000,
+              "fromDay": 40000,
+              "untilDay": 40010,
+              "minute": 540,
+              "duration": 60
+            }
+          ],
+          "deletedDays": []
+        }
+      ]
+    },
+    "preferences": {
+      "clock": "24",
+      "planningAction": "off"
+    }
+  },
+  "sounds": [
+    {
+      "id": 1,
+      "name": "Chime tone",
+      "wav": "UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  ]
+}

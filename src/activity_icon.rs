@@ -1,6 +1,6 @@
 //! Shared emoji catalogue. Activity choices edit the draft, reactions edit the block.
 use crate::{
-    editor::{reaction_label, Editor, Field},
+    editor::{emoji_view, Editor, Field},
     Message,
 };
 use iced::{
@@ -9,12 +9,14 @@ use iced::{
 };
 
 pub fn view<'a>(key: &str, size: u32) -> Element<'a, Message> {
-    reaction_label(key, size).into()
+    emoji_view(key, size)
 }
 
-// Segoe UI Emoji's ink sits above its line box's centre.
+// Segoe UI Emoji text fallback sits above its line box's centre; DirectWrite bitmaps are centered.
 pub fn button_icon<'a>(key: &str, size: u32) -> Element<'a, Message> {
-    let inset = if crate::editor::emoji_font(key) == iced::Font::with_name("Segoe UI Emoji") {
+    let inset = if crate::platform::emoji::render(key, size).is_none()
+        && crate::editor::emoji_font(key) == iced::Font::with_name("Segoe UI Emoji")
+    {
         size as f32 * 0.24
     } else {
         0.
@@ -92,25 +94,24 @@ fn matches<'a>(query: &'a str, page: usize, category: usize, recent: Vec<&'a str
         .take(PAGE + 1)
         .collect()
 }
-pub fn picker<'a>(
-    e: &Editor,
-    current: Option<&str>,
-    recent: Vec<&str>,
-) -> iced::widget::Column<'a, Message> {
-    let icon = e.icons_open;
-    let query = if icon { &e.icon_query } else { &e.name };
-    let choose = |s: &str| {
-        if icon {
-            Message::Field(Field::Icon(s.to_owned()))
-        } else {
-            Message::React(s.to_owned())
-        }
-    };
-    let found = matches(query, e.emoji_page, e.emoji_category, recent);
-    let submit = if dawkly_core::workspace::valid_icon(query.trim()) {
-        Some(choose(query.trim()))
+fn choose_msg(icon: bool, s: &str) -> Message {
+    if icon {
+        Message::Field(Field::Icon(s.to_owned()))
     } else {
-        found.first().map(|key| choose(key))
+        Message::React(s.to_owned())
+    }
+}
+
+fn picker_search<'a>(
+    icon: bool,
+    query: &str,
+    current: Option<&str>,
+    first_match: Option<&str>,
+) -> iced::widget::Row<'a, Message> {
+    let submit = if dawkly_core::workspace::valid_icon(query.trim()) {
+        Some(choose_msg(icon, query.trim()))
+    } else {
+        first_match.map(|key| choose_msg(icon, key))
     };
     let input = text_input("Search emoji", query)
         .size(13)
@@ -128,10 +129,14 @@ pub fn picker<'a>(
         .align_y(Alignment::Center);
     if let Some(value) = current {
         search = search.push(crate::view::hint(
-            crate::view::glyph('\u{E74D}', choose(if icon { "" } else { value })),
+            crate::view::glyph('\u{E74D}', choose_msg(icon, if icon { "" } else { value })),
             if icon { "Remove icon" } else { "Remove emoji" },
         ));
     }
+    search
+}
+
+fn picker_tabs<'a>(category: usize, empty_query: bool) -> iced::widget::Row<'a, Message> {
     let mut tabs = row![].width(Length::Fill);
     for (i, (glyph, _)) in TABS.iter().enumerate() {
         let tab = button(
@@ -142,7 +147,7 @@ pub fn picker<'a>(
         .padding(0)
         .on_press(Message::Field(Field::EmojiCategory(i)));
         tabs = tabs.push(crate::view::hint(
-            if query.trim().is_empty() && i == e.emoji_category {
+            if empty_query && i == category {
                 tab.style(crate::style::selected)
             } else {
                 tab.style(crate::view::action_style)
@@ -150,58 +155,83 @@ pub fn picker<'a>(
             if i == 0 { "Recent" } else { TABS[i].1 },
         ));
     }
+    tabs
+}
+
+fn picker_strip<'a>(
+    group: &[&str],
+    icon: bool,
+    current: Option<&str>,
+) -> iced::widget::Row<'a, Message> {
+    let mut strip = row![].width(Length::Fill);
+    for &key in group {
+        let b = button(
+            iced::widget::container(button_icon(key, 17))
+                .center_x(Length::Fill)
+                .center_y(30),
+        )
+        .padding(0)
+        .on_press(if current == Some(key) && !icon {
+            Message::Cancel
+        } else {
+            choose_msg(icon, key)
+        });
+        strip = strip.push(crate::view::hint(
+            if current == Some(key) {
+                b.style(crate::style::selected)
+            } else {
+                b.style(crate::view::action_style)
+            },
+            name(key),
+        ));
+    }
+    if group.len() < 8 {
+        strip = strip.push(space().width(Length::FillPortion((8 - group.len()) as u16)));
+    }
+    strip
+}
+
+fn picker_pagination<'a>(page: usize, has_next: bool) -> iced::widget::Row<'a, Message> {
+    let arrow = |s: &'static str, delta, enabled: bool| {
+        crate::view::hint(
+            button(s)
+                .padding([1, 8])
+                .style(crate::view::action_style)
+                .on_press_maybe(enabled.then_some(Message::Field(Field::EmojiPage(delta)))),
+            if delta < 0 {
+                "Previous page"
+            } else {
+                "Next page"
+            },
+        )
+    };
+    row![
+        arrow("‹", -1, page > 0),
+        space().width(Length::Fill),
+        arrow("›", 1, has_next)
+    ]
+}
+
+pub fn picker<'a>(
+    e: &Editor,
+    current: Option<&str>,
+    recent: Vec<&str>,
+) -> iced::widget::Column<'a, Message> {
+    let icon = e.icons_open;
+    let query = if icon { &e.icon_query } else { &e.name };
+    let found = matches(query, e.emoji_page, e.emoji_category, recent);
+    let search = picker_search(icon, query, current, found.first().copied());
+    let tabs = picker_tabs(e.emoji_category, query.trim().is_empty());
     let divider = iced::widget::container(iced::widget::rule::horizontal(1)).padding([3, 0]);
     let mut c = column![search, tabs, divider].spacing(2);
     for group in found[..found.len().min(PAGE)].chunks(8) {
-        let mut strip = row![].width(Length::Fill);
-        for &key in group {
-            let b = button(
-                iced::widget::container(button_icon(key, 17))
-                    .center_x(Length::Fill)
-                    .center_y(30),
-            )
-            .padding(0)
-            .on_press(if current == Some(key) && !icon {
-                Message::Cancel
-            } else {
-                choose(key)
-            });
-            strip = strip.push(crate::view::hint(
-                if current == Some(key) {
-                    b.style(crate::style::selected)
-                } else {
-                    b.style(crate::view::action_style)
-                },
-                name(key),
-            ));
-        }
-        if group.len() < 8 {
-            strip = strip.push(space().width(Length::FillPortion((8 - group.len()) as u16)));
-        }
-        c = c.push(strip);
+        c = c.push(picker_strip(group, icon, current));
     }
     if found.is_empty() {
         c = c.push(iced::widget::text("No matching emoji").size(13));
     }
     if e.emoji_page > 0 || found.len() > PAGE {
-        let arrow = |s: &'static str, delta, enabled: bool| {
-            crate::view::hint(
-                button(s)
-                    .padding([1, 8])
-                    .style(crate::view::action_style)
-                    .on_press_maybe(enabled.then_some(Message::Field(Field::EmojiPage(delta)))),
-                if delta < 0 {
-                    "Previous page"
-                } else {
-                    "Next page"
-                },
-            )
-        };
-        c = c.push(row![
-            arrow("‹", -1, e.emoji_page > 0),
-            space().width(Length::Fill),
-            arrow("›", 1, found.len() > PAGE)
-        ]);
+        c = c.push(picker_pagination(e.emoji_page, found.len() > PAGE));
     }
     c
 }

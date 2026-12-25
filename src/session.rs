@@ -30,10 +30,10 @@ pub struct Session {
     pub store: Arc<WorkspaceState>,
     pub data: Workspace,
     pub folder: PathBuf,
-    _lock: File,
+    _lock: Option<File>,
     pub pending: bool,
     pub demo: bool,
-    history: History,
+    pub(crate) history: History,
     pub scores: std::collections::HashMap<String, f64>,
     pub choice: Option<String>,
     choices: Vec<ChoiceSample>,
@@ -54,25 +54,12 @@ impl Session {
             }
         }
         let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Missing LOCALAPPDATA")?)
-            .join("Dawkly-Iced");
+            .join("Dawkly");
         let folder = if demo {
             std::env::temp_dir().join(id())
         } else {
             folder.unwrap_or(root)
         };
-        if let Some(legacy) = std::env::var_os("APPDATA").and_then(|p| {
-            PathBuf::from(p)
-                .join("com.dawly.timetable")
-                .canonicalize()
-                .ok()
-        }) {
-            if folder.canonicalize().is_ok_and(|p| {
-                p.to_string_lossy()
-                    .eq_ignore_ascii_case(&legacy.to_string_lossy())
-            }) {
-                return Err("This workspace belongs to an older Dawkly installation. Restore a backup into the current workspace instead.".into());
-            }
-        }
         std::fs::create_dir_all(&folder)?;
         let Some(activation) = crate::platform::instance::listen(&folder)? else {
             std::process::exit(0)
@@ -108,7 +95,7 @@ impl Session {
             store: Arc::new(Mutex::new(store)),
             data,
             folder,
-            _lock: lock,
+            _lock: Some(lock),
             pending: false,
             demo,
             history: History::default(),
@@ -119,10 +106,7 @@ impl Session {
     }
     pub fn load_view(&self) -> Option<(f32, i64)> {
         let store = self.store.lock().ok()?;
-        store
-            .timeline()
-            .map(|v| (v.zoom, v.minute.round() as i64))
-            .or_else(|| store.metadata("iced-view").ok().flatten())
+        store.timeline().map(|v| (v.zoom, v.minute.round() as i64))
     }
     pub fn save_view(&self, (zoom, minute): (f32, i64)) {
         if self.demo {
@@ -133,7 +117,12 @@ impl Session {
             minute: minute as f64,
             active_range: self.data.preferences["activeRange"].as_f64().unwrap_or(1.),
         };
-        let _ = self.store.lock().unwrap().sync_view(Some(&v), None);
+        drop(
+            self.store
+                .lock()
+                .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"))
+                .sync_view(Some(&v), None),
+        );
     }
     pub fn first_day(&self) -> i64 {
         self.data.preferences["firstDay"]
@@ -173,7 +162,9 @@ impl Session {
         let store = self.store.clone();
         Task::perform(
             tokio::task::spawn_blocking(move || {
-                let mut store = store.lock().unwrap();
+                let mut store = store
+                    .lock()
+                    .map_err(|_| String::from("Workspace lock poisoned."))?;
                 store
                     .commit_edit(data, Local::now())
                     .map_err(|e| e.to_string())?;
@@ -207,11 +198,23 @@ impl Session {
             _ => return,
         }
         self.scores = popularity(&self.choices);
-        let _ = self
-            .store
+        drop(
+            self.store
+                .lock()
+                .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"))
+                .sync_view(None, Some(&self.choices)),
+        );
+    }
+    pub fn cleanup_demo(&mut self) {
+        if !self.demo {
+            return;
+        }
+        self._lock = None;
+        self.store
             .lock()
-            .unwrap()
-            .sync_view(None, Some(&self.choices));
+            .unwrap_or_else(|e| panic!("workspace store lock poisoned: {e}"))
+            .release_files();
+        drop(std::fs::remove_dir_all(&self.folder));
     }
 }
 #[cfg(test)]

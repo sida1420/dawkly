@@ -85,7 +85,10 @@ impl Runtime {
         let state = session.store.clone();
         Task::perform(
             tokio::task::spawn_blocking(move || {
-                scheduler::finish_plan(&state.lock().unwrap(), target, snooze, Local::now())
+                let store = state
+                    .lock()
+                    .map_err(|_| String::from("Workspace lock poisoned."))?;
+                scheduler::finish_plan(&store, target, snooze, Local::now())
             }),
             |result| {
                 Message::Runtime(Event::Finished(
@@ -106,13 +109,15 @@ fn check(
     let notify = |body: &str, sound, target| {
         let tx = sender.clone();
         super::platform::notify(body, sound, move || {
-            let _ = tx.clone().try_send(Event::Activate(target));
+            drop(tx.clone().try_send(Event::Activate(target)));
         })
     };
     let now = Local::now();
     let mut events = Vec::new();
     let result = {
-        let mut store = state.lock().unwrap();
+        let mut store = state
+            .lock()
+            .map_err(|_| String::from("Workspace lock poisoned."))?;
         if store.is_recovering() {
             return Ok((Duration::from_secs(30), events));
         }
@@ -136,7 +141,7 @@ fn check(
             let mut output = sender.clone();
             tokio::task::spawn_blocking(move || {
                 if let Err(error) = play(&state, &sound, delivery.volume) {
-                    let _ = output.try_send(Event::Error(error));
+                    drop(output.try_send(Event::Error(error)));
                 }
             });
         }
@@ -167,6 +172,14 @@ pub fn play(store: &WorkspaceState, sound: &str, volume: u8) -> Result<(), Strin
         .strip_prefix("custom:")
         .and_then(|id| id.parse().ok())
         .ok_or("Unknown sound")?;
-    let wav = store.lock().unwrap().sound(id).map_err(|e| e.to_string())?;
+    let wav = store
+        .lock()
+        .map_err(|_| String::from("Workspace lock poisoned."))?
+        .sound(id)
+        .map_err(|e| e.to_string())?;
     dawkly_audio::play_sound(wav, f32::from(volume.min(100)) / 100.).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+#[path = "runtime/lifecycle_tests.rs"]
+mod lifecycle_tests;

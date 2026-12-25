@@ -10,6 +10,7 @@ const EPS: f64 = 1e-6;
 const INDENT: f64 = 14.;
 const MIN_CARD: f64 = 20.;
 const SHADOW: f64 = 0.85;
+const RIGHT_MARGIN: f64 = 5.;
 
 pub(super) struct Card {
     top: f64,
@@ -18,7 +19,7 @@ pub(super) struct Card {
     clip: f64,
 }
 impl Card {
-    pub fn new(top: f64, bottom: f64, title: &str, time: &str, offsets: (f64, f64)) -> Self {
+    pub(super) fn new(top: f64, bottom: f64, title: &str, time: &str, offsets: (f64, f64)) -> Self {
         let origin = top + offsets.0;
         let rows = [
             glyphs::row(title, false, origin, top, bottom),
@@ -190,7 +191,9 @@ impl Model<'_> {
         {
             let start = x[r.owner] + SHADOW;
             let glyphs = r.glyphs(self.cards);
-            push(start + glyphs.last().unwrap().right);
+            if let Some(last) = glyphs.last() {
+                push(start + last.right);
+            }
             if let Some(g) = glyphs.iter().find(|g| start + g.right > x[i] + 0.25) {
                 push(start + g.right)
             }
@@ -200,7 +203,7 @@ impl Model<'_> {
                 .blockers
                 .iter()
                 .filter(|(_, loss)| *loss > 0.4)
-                .fold(self.width - 5., |c, &(j, _)| c.min(x[j] - SHADOW));
+                .fold(self.width - RIGHT_MARGIN, |c, &(j, _)| c.min(x[j] - SHADOW));
             if let Some(g) = r
                 .glyphs(self.cards)
                 .iter()
@@ -218,7 +221,9 @@ impl Model<'_> {
         if first {
             push(0.);
             for r in own() {
-                push(self.width - 5. - r.glyphs(self.cards).last().unwrap().right);
+                if let Some(last) = r.glyphs(self.cards).last() {
+                    push(self.width - RIGHT_MARGIN - last.right);
+                }
             }
             for &v in x {
                 push(v);
@@ -227,7 +232,7 @@ impl Model<'_> {
         choices
     }
     fn polish(&self, mut current: Score) -> Score {
-        for divisor in [8., 24., 64.] {
+        for (step_idx, divisor) in [8., 24., 64.].into_iter().enumerate() {
             for pass in 0..3 {
                 let mut improved = false;
                 for i in 0..self.cards.len() {
@@ -240,7 +245,7 @@ impl Model<'_> {
                         &current.x,
                         i,
                         self.width / divisor,
-                        divisor == 8. && pass == 0,
+                        step_idx == 0 && pass == 0,
                     ) {
                         if let Some(x) = self.project(&current.x, i, target) {
                             let next = self.evaluate(x);
@@ -294,10 +299,12 @@ pub(super) fn solve(cards: &[Card], width: f64) -> Vec<(usize, f64)> {
             finalists.push((m.order, result));
         }
     }
-    let best = finalists
+    let Some(best) = finalists
         .iter()
         .reduce(|a, b| if b.1.value > a.1.value + EPS { b } else { a })
-        .unwrap();
+    else {
+        unreachable!("solve always evaluates at least one candidate order");
+    };
     let result = finalists
         .iter()
         .fold(best, |a, b| if b.1.preferred(&a.1) { b } else { a });
@@ -307,7 +314,7 @@ pub(super) fn solve(cards: &[Card], width: f64) -> Vec<(usize, f64)> {
 #[cfg(test)]
 #[test]
 fn dense_reference_cases() {
-    let mut failures = 0;
+    let mut failures = Vec::new();
     for (case, line) in include_str!("../../tests/fixtures/schedule/overlap-cases.jsonl")
         .lines()
         .enumerate()
@@ -325,12 +332,13 @@ fn dense_reference_cases() {
         for (rank, (i, left)) in placed.into_iter().enumerate() {
             let (_, _, _, _, x, order) = items[i];
             if order != rank || (x - left).abs() >= 0.001 {
-                failures += 1;
-                println!("case {case} item {i} expected {order} @ {x} got {rank} @ {left}");
+                failures.push(format!(
+                    "case {case} item {i} expected {order} @ {x} got {rank} @ {left}"
+                ));
             }
         }
     }
-    assert_eq!(failures, 0);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 #[cfg(test)]
 #[test]

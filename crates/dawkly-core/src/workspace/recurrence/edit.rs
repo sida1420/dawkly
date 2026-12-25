@@ -113,6 +113,9 @@ impl Schedule {
         now: i64,
         analyzed: bool,
     ) -> Option<RepeatPlan> {
+        if source.standalone() {
+            return None;
+        }
         let rule = if analyzed {
             None
         } else {
@@ -158,7 +161,7 @@ impl Schedule {
         {
             period.anchor_day = old.anchor_day;
         }
-        if !period.valid() {
+        if !period.valid(first_day) {
             return None;
         }
         let mut starts = vec![];
@@ -283,7 +286,9 @@ impl Schedule {
             if b.profile.series_id.as_ref() != Some(&old.id) {
                 return true;
             }
-            let day = b.profile.original_day.unwrap();
+            let Some(day) = b.profile.original_day else {
+                return true;
+            };
             if day < cutoff {
                 return true;
             }
@@ -300,7 +305,9 @@ impl Schedule {
             }
             true
         });
-        let rule = self.series.iter_mut().find(|r| r.id == old.id).unwrap();
+        let Some(rule) = self.series.iter_mut().find(|r| r.id == old.id) else {
+            return;
+        };
         rule.periods.retain(|p| p.from_day < cutoff);
         for p in &mut rule.periods {
             if p.until_day.is_none_or(|d| d >= cutoff) {

@@ -103,6 +103,8 @@ fn confirm(handle: isize, path: &Path, warning: &str) -> bool {
     .encode_utf16()
     .chain([0])
     .collect();
+    // SAFETY: `question` and `w!("Open link?")` are null-terminated UTF-16 strings
+    // live for the synchronous `MessageBoxW` call.
     unsafe {
         MessageBoxW(
             handle as _,

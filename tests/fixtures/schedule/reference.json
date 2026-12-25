@@ -1789,11 +1789,15 @@
           }
         },
         {
+          "kind": "oneoff",
+          "name": "stud"
+        },
+        {
           "kind": "create",
           "name": "stud"
         }
       ],
-      "defaultIndex": -1
+      "defaultIndex": 0
     },
     {
       "query": "study",
@@ -1840,6 +1844,10 @@
           }
         },
         {
+          "kind": "oneoff",
+          "name": "study"
+        },
+        {
           "kind": "select",
           "name": "Sturdy",
           "activity": {
@@ -1850,11 +1858,19 @@
           }
         }
       ],
-      "defaultIndex": -1
+      "defaultIndex": 0
     },
     {
       "query": "stduy",
       "options": [
+        {
+          "kind": "oneoff",
+          "name": "stduy"
+        },
+        {
+          "kind": "create",
+          "name": "stduy"
+        },
         {
           "kind": "select",
           "name": "Study group",
@@ -1884,13 +1900,9 @@
             "color": "#645a91",
             "description": "Default"
           }
-        },
-        {
-          "kind": "create",
-          "name": "stduy"
         }
       ],
-      "defaultIndex": -1
+      "defaultIndex": 0
     },
     {
       "query": "ＬＡＢ",
@@ -1904,6 +1916,10 @@
             "color": "#645a91",
             "description": "Default"
           }
+        },
+        {
+          "kind": "oneoff",
+          "name": "ＬＡＢ"
         }
       ],
       "defaultIndex": 0
@@ -1922,11 +1938,15 @@
           }
         },
         {
+          "kind": "oneoff",
+          "name": "ead"
+        },
+        {
           "kind": "create",
           "name": "ead"
         }
       ],
-      "defaultIndex": -1
+      "defaultIndex": 0
     },
     {
       "query": "Stu",
@@ -1982,11 +2002,15 @@
           }
         },
         {
+          "kind": "oneoff",
+          "name": "Stu"
+        },
+        {
           "kind": "create",
           "name": "Stu"
         }
       ],
-      "defaultIndex": -1
+      "defaultIndex": 0
     },
     {
       "query": "read",
@@ -2000,6 +2024,10 @@
             "color": "#645a91",
             "description": "Default"
           }
+        },
+        {
+          "kind": "oneoff",
+          "name": "read"
         }
       ],
       "defaultIndex": 0
@@ -2018,6 +2046,10 @@
           }
         },
         {
+          "kind": "oneoff",
+          "name": "Grou"
+        },
+        {
           "kind": "create",
           "name": "Grou"
         }
@@ -2027,6 +2059,10 @@
     {
       "query": "xxx",
       "options": [
+        {
+          "kind": "oneoff",
+          "name": "xxx"
+        },
         {
           "kind": "create",
           "name": "xxx"

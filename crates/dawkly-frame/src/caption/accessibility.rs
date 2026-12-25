@@ -44,6 +44,8 @@ impl IRawElementProviderSimple_Impl for CaptionButton_Impl {
             CONTROL_TYPE => VARIANT::from(UIA_ButtonControlTypeId.0),
             NAME => {
                 let mut buffer = [0u16; 32];
+                // SAFETY: `buffer` is a valid 32-element stack array whose length fits in `i32`,
+                // and `self.handle` is the live caption button `HWND` on the UI thread.
                 let count = unsafe {
                     GetWindowTextW(self.handle as _, buffer.as_mut_ptr(), buffer.len() as i32)
                 };
@@ -55,12 +57,14 @@ impl IRawElementProviderSimple_Impl for CaptionButton_Impl {
     }
 
     fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
+        // SAFETY: `self.handle` is the live caption button `HWND` associated with this provider.
         unsafe { UiaHostProviderFromHwnd(HWND(self.handle as _)) }
     }
 }
 
 impl IInvokeProvider_Impl for CaptionButton_Impl {
     fn Invoke(&self) -> Result<()> {
+        // SAFETY: `self.handle` is the live caption button `HWND`, and `BM_CLICK` takes no pointers.
         if unsafe { PostMessageW(self.handle as _, BM_CLICK, 0, 0) } != 0 {
             return Ok(());
         }

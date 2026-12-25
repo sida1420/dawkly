@@ -77,7 +77,9 @@ impl Draft {
                         .on_submit(Message::Save)
                 ),
                 datetime::clock_button(&self.time, datetime::Target::Time)
-            ],
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center),
             row![
                 space().width(Length::Fill),
                 dialog_button("Cancel").on_press(Message::Cancel),

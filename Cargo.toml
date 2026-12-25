@@ -2,11 +2,32 @@
 members = ["crates/dawkly-core", "crates/dawkly-audio", "crates/dawkly-frame"]
 resolver = "2"
 
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+let_underscore_must_use = "warn"
+large_stack_arrays = "warn"
+undocumented_unsafe_blocks = "warn"
+cognitive_complexity = "warn"
+too_many_lines = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+float_cmp = "warn"
+checked_conversions = "warn"
+lossy_float_literal = "warn"
+mem_forget = "warn"
+
 [package]
 name = "dawkly"
-version = "0.0.0"
+version = "0.0.2"
 edition = "2021"
 publish = false
+
+[lints]
+workspace = true
 
 [dependencies]
 dawkly-frame = { path = "crates/dawkly-frame" }
@@ -22,11 +43,11 @@ dawkly-audio = { path = "crates/dawkly-audio" }
 serde_json = "1"
 unicode-segmentation = "1"
 unicode-normalization = "0.1"
-windows = { version = "0.62.2", features = ["Data_Xml_Dom", "UI_Notifications"] }
+windows = { version = "0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_System_Com", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging"] }
 
 tokio = { version = "1", features = ["time", "sync"] }
 windows-registry = "=0.6.1"
-windows-sys = { version = "0.61", features = ["Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_System_Threading", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_System_Threading", "Win32_System_Registry", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [build-dependencies]
 embed-resource = "3.0.12"

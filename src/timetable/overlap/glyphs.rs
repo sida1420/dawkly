@@ -1,12 +1,14 @@
 //! Same calibrated Segoe UI metrics and partial-glyph credit as the reference.
-use super::{Card, EPS, SHADOW};
+use super::{Card, EPS, RIGHT_MARGIN, SHADOW};
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
 type Metrics = [f64; 5];
-static TABLE: LazyLock<[Vec<Metrics>; 2]> =
-    LazyLock::new(|| serde_json::from_str(include_str!("metrics.json")).unwrap());
+static TABLE: LazyLock<[Vec<Metrics>; 2]> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("metrics.json"))
+        .unwrap_or_else(|e| panic!("invalid embedded glyph metrics: {e}"))
+});
 pub(super) struct Glyph {
     pub left: f64,
     pub right: f64,
@@ -22,7 +24,9 @@ pub(super) fn row(text: &str, time: bool, origin: f64, top: f64, bottom: f64) ->
     let mut result = vec![];
     let mut advance = 0.;
     for segment in text.graphemes(true) {
-        let first = segment.nfd().next().unwrap();
+        let Some(first) = segment.nfd().next() else {
+            continue;
+        };
         let key = match first {
             'đ' => 'd',
             'Đ' => 'D',
@@ -152,11 +156,11 @@ impl Line {
         let common_edge = self.strips.is_empty().then(|| {
             self.blockers
                 .iter()
-                .fold(width - 5., |v, &(j, _)| v.min(x[j] - SHADOW))
+                .fold(width - RIGHT_MARGIN, |v, &(j, _)| v.min(x[j] - SHADOW))
         });
         for (i, g) in glyphs.iter().enumerate() {
             let left = x[self.owner] + g.left;
-            if left >= width - 5. - EPS {
+            if left >= width - RIGHT_MARGIN - EPS {
                 break;
             }
             let visible = |edge: f64| ((edge - left) / (g.right - g.left)).clamp(0., 1.);
@@ -166,7 +170,9 @@ impl Line {
                 self.strips[i]
                     .iter()
                     .map(|(fraction, fronts)| {
-                        let edge = fronts.iter().fold(width - 5., |v, &j| v.min(x[j] - SHADOW));
+                        let edge = fronts
+                            .iter()
+                            .fold(width - RIGHT_MARGIN, |v, &j| v.min(x[j] - SHADOW));
                         fraction * visible(edge)
                     })
                     .sum::<f64>()

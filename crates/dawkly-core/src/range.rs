@@ -62,7 +62,8 @@ fn day_number(s: &str) -> Result<i64> {
     if s.len() != 10 || s.starts_with("0000") || date.to_string() != s {
         return Err("Invalid date".into());
     }
-    Ok((date - NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()).num_days())
+    let epoch = NaiveDate::from_ymd_opt(1970, 1, 1).ok_or("Invalid epoch")?;
+    Ok((date - epoch).num_days())
 }
 fn stamp(m: i64) -> Result<String> {
     let date = DateTime::from_timestamp(m.checked_mul(60).ok_or("Invalid time")?, 0)
@@ -87,6 +88,41 @@ impl RangeFile {
         backup::write_file(path, |f| Ok(f.write_all(&bytes)?))
     }
 }
+type ParsedImportBlock = (Entry, String, i64, i64);
+type ParsedImportBlocks = (Vec<ParsedImportBlock>, HashSet<i64>);
+
+fn parse_import_blocks(blocks: Vec<Entry>, from: i64, through: i64) -> Result<ParsedImportBlocks> {
+    let mut incoming = Vec::with_capacity(blocks.len());
+    let mut days = HashSet::new();
+    for (i, mut entry) in blocks.into_iter().enumerate() {
+        if entry.activity.trim().len() != entry.activity.len() {
+            entry.activity = entry.activity.trim().to_owned();
+        }
+        let start = local_minute(&entry.start)?;
+        let end = local_minute(&entry.end)?;
+        let name = name_key(&entry.activity);
+        if start >= end
+            || start < FIRST_MINUTE
+            || end > LAST_MINUTE
+            || end <= from * DAY
+            || start >= (through + 1) * DAY
+            || name.is_empty()
+            || entry
+                .icon
+                .as_deref()
+                .is_some_and(|s| !entry.standalone || !crate::workspace::valid_icon(s))
+            || entry.activity.encode_utf16().count() > 60
+            || entry.description.encode_utf16().count() > 500
+            || !crate::workspace::valid_color(&entry.color)
+        {
+            return Err(format!("Invalid block {}. No blocks imported.", i + 1).into());
+        }
+        days.insert(start.div_euclid(DAY));
+        incoming.push((entry, name, start, end));
+    }
+    Ok((incoming, days))
+}
+
 impl Schedule {
     pub fn export_range(&self, from: i64, through: i64, notes: bool) -> Result<RangeFile> {
         if from > through || from < FIRST_MINUTE.div_euclid(DAY) || through > LAST_MINUTE / DAY {
@@ -131,38 +167,7 @@ impl Schedule {
         if through < from {
             return Err("Invalid date range.".into());
         }
-        let mut incoming = Vec::with_capacity(file.blocks.len());
-        let mut days = HashSet::new();
-        for (i, mut entry) in file.blocks.into_iter().enumerate() {
-            if entry.activity.trim().len() != entry.activity.len() {
-                entry.activity = entry.activity.trim().to_owned();
-            }
-            let start = local_minute(&entry.start)?;
-            let end = local_minute(&entry.end)?;
-            let name = name_key(&entry.activity);
-            if start >= end
-                || start < FIRST_MINUTE
-                || end > LAST_MINUTE
-                || end <= from * DAY
-                || start >= (through + 1) * DAY
-                || name.is_empty()
-                || entry
-                    .icon
-                    .as_deref()
-                    .is_some_and(|s| !entry.standalone || !crate::workspace::valid_icon(s))
-                || entry.activity.encode_utf16().count() > 60
-                || entry.description.encode_utf16().count() > 500
-                || entry.color.len() != 7
-                || !entry
-                    .color
-                    .strip_prefix('#')
-                    .is_some_and(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
-            {
-                return Err(format!("Invalid block {}. No blocks imported.", i + 1).into());
-            }
-            days.insert(start.div_euclid(DAY));
-            incoming.push((entry, name, start, end));
-        }
+        let (incoming, days) = parse_import_blocks(file.blocks, from, through)?;
         let mut schedule = self.clone();
         let names: HashMap<_, _> = self
             .activities

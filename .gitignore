@@ -7,12 +7,3 @@
 !.env.example
 *.local
 *.log
-
-# Private project material
-/weekly-timetable-handoff-v2.md
-/AGENTS.override.md
-/ai
-/.dawly-design-previews/
-/overlap-sota-prototype/
-
-AGENTS.md

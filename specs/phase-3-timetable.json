@@ -1,0 +1,610 @@
+{
+  "phase": 3,
+  "area": "Timetable rendering, layout, manipulation, editors & interactions",
+  "specs": [
+    {
+      "id": "UI-01",
+      "name": "Weekly Timetable Grid, Viewport Zoom/Scroll & Overlap Layout",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Render all 7 days of the selected week simultaneously in a time-scaled grid with hour gutter, current-time indicator, adaptive DayScale (activeRange), interactive vertical zoom/scroll (Viewport), and deterministic overlap lane placement so every scheduled block remains visible and individually selectable.",
+      "invariants": [
+        "Every week displays 7 consecutive day columns starting from firstDay (Monday or Sunday); any block spanning midnight renders one segment per visible day clipped to [00:00, 24:00] on that day.",
+        "Grid::hit, Grid::anchor, layout::boxes, and paint share identical zoomed/scaled geometry (DayScale + Viewport + gutter()), including at fractional Windows DPI scales (1.0..=2.0), with 1-device-pixel aligned grid rules.",
+        "Viewport zoom steps only within [1.0, 1.25, 1.5, 2.0, 2.5, 3.0]; Ctrl+Wheel and ruler drag anchor at pointer Y, Ctrl++/Ctrl+- anchor at 0.5, Ctrl+0 resets to fit-day (1.0, top = 0.0), single-clicking the ruler (<= 3px) does nothing (DEC-UI-02), and scroll top clamps to [0.0, 1.0 - 1.0 / zoom].",
+        "Touching blocks (a.end == b.start) are non-overlapping and use full column width; overlapping connected clusters per day solve deterministically (overlap::solve), keep cards individually clickable, paint a 1px separator outline on overlapping cards, and dim unselected cards behind selected/focused cards.",
+        "An empty week with slot == None displays the \"Your week is open\" hint plate when 09:00 is in view; hovering empty grid space shows snapped pointer time without pixel trails on incremental repaints.",
+        "When dimPastBlocks is enabled and now is in the displayed week, blocks with b.end <= now paint muted while remaining opaque enough to occlude cards beneath them."
+      ],
+      "non_goals": [
+        "Providing multi-week or month calendar views or hiding weekdays.",
+        "Computing overlap-deduplicated free time.",
+        "Mutating schedule data during zoom, scroll, or activeRange changes."
+      ],
+      "oracle": {
+        "automated": [
+          "Headless layout and pixel tests verifying layout fixtures, overlap solver stability, viewport zoom/restore clamping, single-device-pixel grid rules, hover time repaint cleanliness, overlapping card outlines, elapsed dimming scope, and suppressed scrolled-behind icons."
+        ],
+        "windows_manual": [
+          "Live desktop verification at 1366x768 @ 100%, 1920x1080 @ 125%, and 150% fractional DPI scaling (light and dark) confirming crisp grid rules, readable card text in crowded clusters, wheel/ruler zoom smoothness, and zero ghost trails on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 3,
+      "code_owners": [
+        "src/timetable.rs",
+        "src/timetable/layout.rs",
+        "src/timetable/viewport.rs",
+        "src/timetable/paint.rs",
+        "src/timetable/paint/grid.rs",
+        "src/timetable/paint/cards.rs",
+        "src/timetable/paint/overlays.rs",
+        "src/timetable/overlap.rs",
+        "src/timetable/overlap/glyphs.rs",
+        "src/timetable/overlap/model.rs",
+        "src/timetable/overlap/orders.rs",
+        "src/view.rs",
+        "src/style.rs"
+      ],
+      "existing_tests": [
+        "dawkly::timetable::layout::matches_reference_fixtures",
+        "dawkly::timetable::overlap::dense_reference_cases",
+        "dawkly::timetable::overlap::matching_labels_keep_their_split_after_a_small_time_shift",
+        "dawkly::timetable::viewport::tests::zoom_anchors_time_and_fit_resets_scroll",
+        "dawkly::timetable::viewport::tests::restore_keeps_center_minute_and_rejects_unknown_levels",
+        "dawkly::timetable::tests::paint::grid_rules_are_single_device_pixels",
+        "dawkly::timetable::tests::paint::moving_hover_time_leaves_no_trail",
+        "dawkly::timetable::tests::paint::overlapping_cards_paint_thin_black_outline",
+        "dawkly::timetable::tests::paint::elapsed_only_in_actual_week_after_last_segment",
+        "dawkly::timetable::tests::paint::display_defaults_keep_even_hours_and_hide_notes_and_dimming",
+        "dawkly::timetable::tests::dpi::scrolled_card_icon_is_suppressed_behind_higher_card",
+        "dawkly::timetable::tests::overlap_and_zoom::overlap_rules_give_touching_full_width_and_keep_every_card_clickable",
+        "dawkly::timetable::tests::overlap_and_zoom::ruler_click_does_not_reset_zoom_and_ctrl_wheel_anchors_zoom",
+        "dawkly::timetable::tests::overlap_and_zoom::midnight_active_range_scales_and_paints_zero_hour_proportionally",
+        "dawkly::timetable::tests::benchmark::drag_render_cost",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align"
+      ],
+      "oracle_gaps": [
+        "Live desktop rendering at 1366x768 @ 100% and 1920x1080 @ 125%/150% DPI requires manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-UI-01",
+        "DEC-UI-02",
+        "DEC-UI-08"
+      ]
+    },
+    {
+      "id": "UI-02",
+      "name": "Block Creation (Pointer Drag, Slot Click, Keyboard & Activity Picker)",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Allow users to create a scheduled block either by dragging a time range on the grid (including backwards or across midnight/multiple days) or by selecting a single start slot (click, right-click, or keyboard) and choosing a saved activity, restoring an archived activity, or entering a standalone title via Panel::Create.",
+      "invariants": [
+        "Left-dragging > 3px on empty grid snaps origin and end (1-minute precision when Shift is held), renders a dashed draft box and duration guide, and preserves the exact dragged range across midnight or multiple days when creating a block.",
+        "Clicking <= 3px on empty grid selects a snapped slot; right-clicking opens Panel::Slot (Add block here, plus Paste block here when clipboard is non-empty); keyboard Enter/Space with no focused block uses grid.creation_slot().",
+        "Creating from a single slot uses the saved activity's explicit default duration if set, otherwise its last-used duration, otherwise 60 minutes (owner review 2026-12-23).",
+        "Press position (event_position) is preserved even when Iced batches ButtonPressed and CursorMoved with a single cursor snapshot.",
+        "Typing in Panel::Create with empty/missing input does nothing (only recommends saved activities); default creates a one-off non-activity block with an explicit \"Create new activity\" option shown; highlight always defaults to row 1; case-insensitive prefix or substring matches move saved activities above the one-off row (exact match always first), so Enter links the top match while non-matching input keeps one-off first next to \"Create new activity\" (DEC-UI-04, owner review 2026-12-23).",
+        "Confirming a suggestion, clicking + Create, or confirming a literal title commits and selects the created block ID; Escape or backdrop click removes preview ghosts and leaves schedule unchanged; empty/whitespace titles are rejected and title length is capped at 60 UTF-16 units."
+      ],
+      "non_goals": [
+        "Auto-turning weeks at horizontal edges during drag-creation (engineering boundary).",
+        "Clamping a creation drag released outside grid bounds or inside the gutter (release outside aborts)."
+      ],
+      "oracle": {
+        "automated": [
+          "Workflow and timetable render tests verifying slot vs. drag duration preservation, batched pointer press accuracy, fine Shift drag, adaptive DayScale drag coordinates, picker confirm/cancel/inline activity creation, and keyboard empty-day creation slot."
+        ],
+        "windows_manual": [
+          "Drag backwards, across midnight, across multiple days, and with Shift held on Windows; test single-click slot, Panel::Slot, Panel::Create mouse/keyboard selection, and Escape cancellation."
+        ]
+      },
+      "phase": 3,
+      "code_owners": [
+        "src/timetable.rs",
+        "src/timetable/gesture.rs",
+        "src/timetable/edges.rs",
+        "src/timetable/paint.rs",
+        "src/timetable/paint/overlays.rs",
+        "src/editor/picker.rs",
+        "src/editor/dialogs.rs",
+        "src/actions.rs",
+        "src/update.rs",
+        "src/update/timetable.rs",
+        "src/update/editors.rs",
+        "src/keys.rs",
+        "src/keys/navigation.rs"
+      ],
+      "existing_tests": [
+        "dawkly::workflows::editing::slot_uses_saved_duration_but_drag_keeps_range_and_selection",
+        "dawkly::workflows::editing::picker_confirm_edits_without_closing_and_cancel_discards_draft",
+        "dawkly::workflows::editing::inline_activity_creation_is_explicit_in_both_pickers",
+        "dawkly::workflows::picker_clipboard_and_editors::picker_oneoff_duration_clipboard_and_activity_deletion_follow_rules",
+        "dawkly::timetable::tests::drag::fast_drag_preserves_press_when_iced_batches_the_cursor_position",
+        "dawkly::timetable::tests::drag::fine_drag_tracks_grid_minutes_until_shift_is_released",
+        "dawkly::timetable::tests::drag::adaptive_drag_uses_the_painted_times",
+        "dawkly::timetable::tests::drag::draft_keeps_drag_box_and_leaves_other_cards_in_place",
+        "dawkly::timetable::tests::notes::draft_only_covers_the_pixels_it_reaches",
+        "dawkly::timetable::tests::notes::drag_duration_pixels_are_independent_of_the_note_behind_them",
+        "dawkly::timetable::tests::drag_and_resize::mid_drag_ctrl_alt_resize_grips_and_create_drag_follow_rules",
+        "dawkly::keys::tests::empty_day_uses_today_visible_top_or_explicit_slot"
+      ],
+      "oracle_gaps": [
+        "Interactive desktop drag-create and picker flows require manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-UI-04"
+      ]
+    },
+    {
+      "id": "UI-03",
+      "name": "Direct Timetable Manipulation (Move, Copy-Drag, Push-Drag, Resize, Right-Drag Marquee & Edge Navigation)",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Support direct pointer manipulation on timetable cards—move, Ctrl-copy, Alt-push, top/bottom edge resize, Shift 1-minute precision, right-drag marquee multi-selection, and drag-at-edge auto-scroll and week-turning—with live previews matching committed results and clean rollback on cancel.",
+      "invariants": [
+        "Live drag preview (DropPlan) and final drop (Message::Drop) compute identical target ranges, relative group spacing, and overlap layout; the live moving card paints on top while hiding only moved source blocks.",
+        "Left-dragging a card (or any member of selected) moves the single card or whole group preserving relative offsets; returning to shift == 0 shows original position and aborts without writing on release.",
+        "Ctrl checks live while dragging / at drop for Transfer::Copy vs. Move (standard Windows behavior; owner review 2026-12-23); Alt dynamically toggles Transfer::Push mid-drag on the single grabbed card within its day; Shift switches step granularity to 1 minute and pauses vertical edge auto-scroll.",
+        "Top/bottom 6px resize grips appear on hover when card height >= 18px and selected.len() <= 1, clamping to the segment's day and minimum snap duration.",
+        "Right-dragging > 3px draws an accent marquee box and live-highlights intersecting blocks without modifying grid.selected until release.",
+        "Hovering an active drag within 20px of top/bottom scrolls Viewport (!Shift); hovering Mode::Move within 20px of left/right edges turns the week after 500ms while retaining original edges.sources.",
+        "Escape, window blur (Unfocused), wrong button release, or releasing outside grid/in gutter aborts and calls grid.rollback(origin), replaying any deferred planning prompt."
+      ],
+      "non_goals": [
+        "Resizing multiple selected blocks simultaneously.",
+        "Shift+click or Ctrl+click mouse multi-selection (pending DEC-UI-03).",
+        "Transfer::Push on blocks longer than 24 hours or multi-block groups (pending DEC-UI-03)."
+      ],
+      "oracle": {
+        "automated": [
+          "Timetable and workflow tests verifying zoomed drag coordinate parity, Alt-push chain/contact side, cross-midnight and minimum resize, edge week turn retention and rollback, live-drag z-order, marquee highlight fidelity, incremental repaint parity, and fractional DPI rendering."
+        ],
+        "windows_manual": [
+          "End-to-end mouse right-drag marquee -> group drag across left/right week edge -> drop -> Ctrl+Z undo; Ctrl-copy drag; Alt-push drag; resize grips at 125% and 150% DPI; Escape mid-drag rollback."
+        ]
+      },
+      "phase": 3,
+      "code_owners": [
+        "src/timetable.rs",
+        "src/timetable/gesture.rs",
+        "src/timetable/edges.rs",
+        "src/timetable/layout.rs",
+        "src/timetable/paint.rs",
+        "src/timetable/paint/cards.rs",
+        "src/timetable/paint/overlays.rs",
+        "src/update.rs",
+        "src/update/timetable.rs",
+        "src/update/lifecycle.rs",
+        "src/actions.rs"
+      ],
+      "existing_tests": [
+        "dawkly::timetable::tests::drag::zoomed_pointer_down_and_move_use_the_same_coordinate_space",
+        "dawkly::timetable::tests::drag::alt_drag_proposes_the_actual_chain_and_preserves_a_nested_overlap",
+        "dawkly::timetable::tests::drag::cross_midnight_and_minimum_resize",
+        "dawkly::timetable::tests::drag::holding_right_edge_turns_once_and_retains_the_original_group",
+        "dawkly::timetable::tests::drag::live_drag_is_on_top_without_changing_final_layout",
+        "dawkly::timetable::tests::paint::drag_guide_and_clock_repaint_cleanly",
+        "dawkly::timetable::tests::drag::drag_outline_survives_contact_and_return_to_the_origin",
+        "dawkly::timetable::tests::drag::marquee_outlines_follow_the_pointer_before_release",
+        "dawkly::timetable::tests::drag::dragging_another_card_replaces_the_old_highlight_until_cancel",
+        "dawkly::timetable::tests::drag::drag_modifiers_change_the_live_preview_and_drop_together",
+        "dawkly::timetable::tests::drag_and_resize::mid_drag_ctrl_alt_resize_grips_and_create_drag_follow_rules",
+        "dawkly::timetable::tests::drag::push_keeps_the_contact_side_until_separation",
+        "dawkly::timetable::tests::paint::incremental_cards_match_a_clean_redraw",
+        "dawkly::timetable::tests::dpi::short_card_resize_marks_match_at_fractional_scales",
+        "dawkly::timetable::tests::dpi::marquee_guide_and_handles_leave_no_trails_at_fractional_dpi",
+        "dawkly::timetable::tests::drag::dragged_group_retains_selection_and_slot_anchor",
+        "dawkly::workflows::planning::week_turn_cancel_restores_view_and_defers_planning",
+        "dawkly::workflows::planning::cancelled_date_transfer_restores_group_and_resize_matches_preview"
+      ],
+      "oracle_gaps": [
+        "Real desktop mouse marquee, edge auto-scroll, and DPI drag behavior require manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-UI-03"
+      ]
+    },
+    {
+      "id": "UI-04",
+      "name": "Block Context Menus, Editing Panels, Date Transfer, Clipboard & Undo/Redo",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Provide mouse, double-click, context-menu, and keyboard workflows for editing block details, exact start/end times, color, date/week transfer, duplicate, copy/paste, delete, and undo/redo while preserving block-local vs. saved-activity boundaries and atomic history.",
+      "invariants": [
+        "Double-clicking a card opens Panel::Time on CardPart::Time, Panel::Details focused on description on CardPart::Description, or Panel::Details focused on activity otherwise; right-clicking opens Panel::Menu (preserving multi-selection while hiding single-block-only actions and routing customized hidden actions to Panel::More).",
+        "Context and block panels position near anchor and clamp inside the window.",
+        "Standalone title and color edits remain local to the block (with optional Same activity this week or Save as activity default for saved activities); unconfirmed activity name prefixes save as literal standalone titles; description <= 500 UTF-16 units and title <= 60 UTF-16 units.",
+        "Panel::Time (F2) validates distinct Start/End via edit_clock_range (supporting midnight wrap) and supports Save duration as default for saved activities.",
+        "Panel::Transfer (Ctrl+Shift+M) previews Move or Copy preserving group offsets and switching to destination week, committing on Save and restoring original week and selection on Cancel/Escape.",
+        "Ctrl+C copies the selected block(s) and Ctrl+V pastes independent copies at grid.slot preserving relative offsets across multi-block selections (owner review #19; clearing clipboard with error if a referenced saved activity was removed), Ctrl+D duplicates all selected blocks, and Delete removes all selected blocks.",
+        "Removing a saved activity deletes it, stops/breaks its future repeats, converts existing/past blocks to standalone blocks, and drops it from picker suggestions (owner review #1). Explicit activity default duration is separate from last-used duration (owner review #2)."
+      ],
+      "non_goals": [
+        "Pasting via Ctrl+V when grid.slot is None."
+      ],
+      "oracle": {
+        "automated": [
+          "Workflow and editor tests verifying focus/double-click routing, block-local typed titles and colors, unconfirmed prefix standalone saving, exact minute/color independence, popup anchor clamping, More actions hover stability, cancelled Date Transfer rollback, inline MenuDescription edit/undo, scoped library undo, and color/transfer unit checks."
+        ],
+        "windows_manual": [
+          "Double-click title/time/description on real cards; test HSV custom color sliders and hex input; test Clock/Calendar popups with mouse; test Ctrl+C -> slot -> Ctrl+V; verify More actions hover and popup clamping at 640x460 and maximized sizes."
+        ]
+      },
+      "phase": 3,
+      "code_owners": [
+        "src/actions.rs",
+        "src/update.rs",
+        "src/update/editors.rs",
+        "src/update/persistence.rs",
+        "src/editor.rs",
+        "src/editor/menu.rs",
+        "src/editor/dialogs.rs",
+        "src/editor/forms.rs",
+        "src/editor/color.rs",
+        "src/editor/datetime.rs",
+        "src/editor/picker.rs",
+        "src/editor/popup.rs",
+        "src/editor/transfer.rs"
+      ],
+      "existing_tests": [
+        "dawkly::workflows::editing::activation_uses_focus_and_double_click_respects_the_time_row",
+        "dawkly::workflows::editing::typed_titles_and_color_drafts_are_block_local",
+        "dawkly::workflows::editing::saving_unconfirmed_prefix_keeps_the_literal_title",
+        "dawkly::workflows::editing::exact_minute_picker_and_custom_color_are_independent_changes",
+        "dawkly::workflows::editing::clock_hour_click_updates_time_immediately_and_picker_uses_create_new_block_label",
+        "dawkly::workflows::editing::context_editors_keep_the_click_anchor",
+        "dawkly::workflows::editing::more_actions_hover_cancels_stale_transitions_and_preserves_parent",
+        "dawkly::workflows::planning::cancelled_date_transfer_restores_group_and_resize_matches_preview",
+        "dawkly::workflows::editing::menu_description_is_local_cancelable_and_undoable",
+        "dawkly::workflows::editing::menu_description_survives_activity_switch",
+        "dawkly::workflows::editing::menu_description_commits_before_another_action",
+        "dawkly::workflows::undo::library_undo_is_scoped_and_picker_learning_follows_history",
+        "dawkly::workflows::picker_clipboard_and_editors::picker_oneoff_duration_clipboard_and_activity_deletion_follow_rules",
+        "dawkly::workflows::picker_clipboard_and_editors::editors_stats_shortcuts_compact_links_theme_and_captured_escape",
+        "dawkly::editor::color::tests::colors_round_trip_and_reject_bad_input",
+        "dawkly::editor::transfer::tests::group_preview_keeps_offsets_and_only_copies_detach",
+        "dawkly::editor::menu::menu_preview_wraps_and_truncates_long_links",
+        "dawkly::editor::forms::description_pixels_stay_inside_the_editor",
+        "dawkly::editor::forms::menu_description_grows_with_the_draft_and_stops_at_five_lines",
+        "dawkly::timetable::tests::links::hidden_rows_do_not_steal_activity_clicks"
+      ],
+      "oracle_gaps": [
+        "Interactive desktop mouse editing across Clock/Calendar/HSV popups requires manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-UI-04",
+        "DEC-UI-05"
+      ]
+    },
+    {
+      "id": "UI-05",
+      "name": "Keyboard Navigation, Focus, Shortcut Capture, Escape Layering & Native Text Menu",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Enable full keyboard operation of the timetable, menus, popups, and text fields with predictable focus return, nested Escape dismissal, UI Automation title announcements, and native Windows right-click text-editing commands.",
+      "invariants": [
+        "ArrowUp/ArrowDown/Tab/Shift+Tab/Home/End navigate visible day segments chronologically (auto-scrolling viewport when y leaves [0.0, 0.9]); ArrowLeft/ArrowRight jump to nearest time in adjacent day; Ctrl+Arrows move focus without altering selected; Ctrl+Space toggles focus in selected.",
+        "Global shortcuts (Enter, F2, Shift+F10/Menu, Ctrl+Left/Right, Ctrl+Home, Alt+E, Ctrl+/, Ctrl+,, Ctrl+Shift+P/A/M/Q) and single-letter menu shortcuts (E, T, C, N, D, L, R, M, Delete, G) operate deterministically, including hidden menu items.",
+        "Focused text_input/text_editor widgets own character keys; when a text widget captures Escape to unfocus, Message::CapturedEscape dismisses the enclosing editor/popup layer without clobbering restored grid selection.",
+        "Escape dismisses only the innermost active layer (sub-pickers -> parent panel -> More -> Menu -> Suggestions -> Settings -> active drag -> bare grid selection).",
+        "App::title updates reflect focused/selected block or active panel without exposing private notes and call dawkly_frame::announce on key-driven changes; right-clicking text_menu inputs opens a native Win32 Cut/Copy/Paste/Delete/Select All popup scoped to the clicked field."
+      ],
+      "non_goals": [
+        "Customizable user keybindings.",
+        "Exposing block notes in window titles or UI Automation announcements."
+      ],
+      "oracle": {
+        "automated": [
+          "Key-navigation unit tests and workflow tests verifying horizontal/vertical focus, Ctrl+Arrow independent focus, nested popup Escape restoration, custom menu keyboard activation, CapturedEscape selection preservation, and week-start keyboard order."
+        ],
+        "windows_manual": [
+          "Keyboard-only walkthrough on Windows 10 and Windows 11 (create, edit, nested picker, step-by-step Escape from focused text field, focus return, right-click Win32 Cut/Copy/Paste/Delete/Select All text menu, and UIA title announcements)."
+        ]
+      },
+      "phase": 3,
+      "code_owners": [
+        "src/keys.rs",
+        "src/keys/navigation.rs",
+        "src/update.rs",
+        "src/update/lifecycle.rs",
+        "src/update/editors.rs",
+        "src/editor/popup.rs",
+        "src/text_menu.rs",
+        "src/text_menu/win32.rs",
+        "src/view.rs"
+      ],
+      "existing_tests": [
+        "dawkly::keys::tests::horizontal_uses_nearest_time_and_ctrl_moves_focus_independently",
+        "dawkly::keys::tests::empty_day_uses_today_visible_top_or_explicit_slot",
+        "dawkly::keys::tests::overnight_focus_moves_by_visible_day",
+        "dawkly::workflows::editing::nested_popups_dismiss_to_the_same_parent",
+        "dawkly::workflows::editing::keyboard_actions_follow_custom_menu_and_return_to_grid",
+        "dawkly::workflows::editing::captured_escape_dismisses_a_field_but_preserves_restored_selection",
+        "dawkly::workflows::editing::more_actions_hover_cancels_stale_transitions_and_preserves_parent",
+        "dawkly::workflows::planning::repeat_keyboard_and_copy_filters_follow_week_start",
+        "dawkly::workflows::picker_clipboard_and_editors::editors_stats_shortcuts_compact_links_theme_and_captured_escape",
+        "dawkly::text_menu::dark_menu_tests::dark_and_light_text_menu_colors_and_commands_work",
+        "dawkly::text_menu::dark_menu_tests::editor_key_binding_supports_windows_word_delete_and_clipboard_keys"
+      ],
+      "oracle_gaps": [
+        "Live Win32 TrackPopupMenu right-click display in dark/light mode and UIA Narrator announcements require manual Windows 10/11 verification."
+      ],
+      "decision_ids": []
+    },
+    {
+      "id": "UI-06",
+      "name": "Settings, Preferences, Activity Library & Responsive Narrow/Maximized Layout",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Provide a 5-tab full-window Settings view (Appearance, Timetable, Activities, Reminders, System) for preferences, right-click menu customization, saved-activity management, and responsive layout across minimum (640x460), standard (1366x768), and maximized (1920x1080) desktop sizes in light and dark themes.",
+      "invariants": [
+        "Toggling display and interaction preferences (blockIcons, blockNotes, blockReactions, blockTimes, dimPastBlocks, descriptionDisplay, clock, firstDay, snap, activeRange, wiggle, hiddenBlockActions) updates rendering immediately without mutating or deleting underlying block or activity data.",
+        "Tab::Activities supports search, Show archived toggle, Add activity, Edit (name, default description, default duration, color, icon, per-event alerts/sound), Archive/Restore, Delete (breaks future repeats and converts existing/past blocks to standalone per owner review #1), and library-scoped Undo/Redo.",
+        "Settings includes a toggle for Planned Time overlap-inclusive (default) vs. deduplicated wall time (DEC-UI-09, #5), rename/delete UI for imported custom WAV sounds (#10), and live Windows light/dark theme switching (DEC-UI-08).",
+        "Panel::Reset clears preferences to {} and resets Viewport::default() while keeping schedule blocks and saved activities intact.",
+        "Settings collapses 2-column rows into 1 column below 710px, Panel::Help wraps below ~800px, and dialog footers (Save/Cancel) stay pinned outside scrollable fields at 640x460.",
+        "Light and dark palettes preserve legible contrast across surfaces, selection rings, hover highlights, and disabled states."
+      ],
+      "non_goals": [
+        "Resetting preferences does not reset or delete timetable blocks or saved activities."
+      ],
+      "oracle": {
+        "automated": [
+          "Workflow, timetable, style, and activity-icon tests verifying Settings navigation/menu reset, activity icon draft isolation, library-scoped undo, clock preference across editors, compact/roomy panel rendering, independent display preferences, and popup blur repaint stability."
+        ],
+        "windows_manual": [
+          "Verify Settings persistence across restart, inspect all 5 tabs and all popups at 640x460, 1366x768 @ 100%, and maximized 1920x1080 @ 125%/150% in Light, Dark, and System themes on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 3,
+      "code_owners": [
+        "src/editor/settings.rs",
+        "src/editor/settings/appearance.rs",
+        "src/editor/settings/timetable.rs",
+        "src/editor/settings/activities.rs",
+        "src/editor/settings/reminders.rs",
+        "src/editor/settings/system.rs",
+        "src/editor/picker.rs",
+        "src/editor/color.rs",
+        "src/activity_icon.rs",
+        "src/platform/emoji.rs",
+        "src/view.rs",
+        "src/style.rs",
+        "src/actions.rs"
+      ],
+      "existing_tests": [
+        "dawkly::workflows::settings::settings_survive_reselection_and_menu_reset_is_local",
+        "dawkly::workflows::settings::activity_icon_picker_is_a_draft_until_saved",
+        "dawkly::workflows::undo::library_undo_is_scoped_and_picker_learning_follows_history",
+        "dawkly::workflows::settings::clock_preference_applies_to_planning_repeat_and_transfer_without_changing_times",
+        "dawkly::workflows::settings::panels_render_and_dismiss_in_compact_and_roomy_windows",
+        "dawkly::workflows::picker_clipboard_and_editors::editors_stats_shortcuts_compact_links_theme_and_captured_escape",
+        "dawkly-core::v0_0_1_and_recovery::sound_validation_reconcile_ticks_and_receipt_pruning",
+        "dawkly::timetable::tests::paint::display_preferences_are_independent_and_preserve_block_data",
+        "dawkly::timetable::tests::notes::hiding_notes_clears_hover_targets_and_preserves_reactions",
+        "dawkly::style::popup_blur_survives_partial_repaints",
+        "dawkly::activity_icon::catalogue_can_be_saved_and_searched"
+      ],
+      "oracle_gaps": [
+        "Live Windows desktop appearance and contrast across 640x460, 1366x768, and 1920x1080 @ 125%/150% DPI require manual Windows 10/11 inspection."
+      ],
+      "decision_ids": [
+        "DEC-UI-05",
+        "DEC-UI-08"
+      ]
+    },
+    {
+      "id": "UI-07",
+      "name": "Block Notes, Emoji Reactions, Next-Block Countdown & Mouse Wiggle",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Provide optional on-card note bubbles (blockNotes), emoji reactions (blockReactions), a hover countdown badge for the next upcoming block today, and a mouse-wiggle gesture (wiggle) that highlights the current time and active block(s).",
+      "invariants": [
+        "When blockNotes is enabled, compact note bubbles render in the top-right corner with pixels and hit regions clipped behind foreground cards; hovering an empty card reveals an empty target, hovering a noted card expands to full note text with clickable links, and double-click / Ctrl+N opens inline Panel::Note (Enter saves, Shift+Enter adds newline, Escape cancels, backdrop/close autosaves).",
+        "Quick reactions and Panel::Emoji enforce single-grapheme valid_icon; reaction badges render in bottom-right (including when zoomed in above the card top), yield to title/time text, clip behind foreground cards, and open Panel::Emoji on double-click; color emojis rasterize via Windows DirectWrite COLRv1 with Twemoji fallback for country flags.",
+        "Hovering the earliest upcoming block today when no editor/ghost/note-corner is active displays \"Starts in ...\" positioned inside canvas bounds avoiding overlaps.",
+        "When wiggle is true and now is in the displayed week, 3 horizontal direction reversals trigger a 740ms scale+rotation cue on the current-time line and active block(s) on today (cancelled on week reset or drag)."
+      ],
+      "non_goals": [
+        "Deleting stored block notes or reactions when display toggles (blockNotes/blockReactions) are disabled.",
+        "Including block notes in App::title or UI Automation announcements."
+      ],
+      "oracle": {
+        "automated": [
+          "Timetable, corner, clip, wiggle, and workflow tests verifying note hit-region occlusion, stationary vs. dragged note layers, reaction clipping, countdown placement, wiggle reversal detection and pivot, and note cancel/commit/undo."
+        ],
+        "windows_manual": [
+          "Double-click note bubble -> multiline Shift+Enter / Enter -> hover expand -> click link -> window close autosave; hover next-today block; perform physical mouse wiggle at 100%, 125%, and 150% DPI on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 3,
+      "code_owners": [
+        "src/timetable/corner.rs",
+        "src/timetable/corner/notes.rs",
+        "src/timetable/corner/reactions.rs",
+        "src/timetable/corner/tooltip.rs",
+        "src/timetable/corner/clip.rs",
+        "src/timetable/wiggle.rs",
+        "src/timetable/paint.rs",
+        "src/timetable/paint/cards.rs",
+        "src/timetable/paint/overlays.rs",
+        "src/activity_icon.rs",
+        "src/platform/emoji.rs",
+        "src/update.rs",
+        "src/update/timetable.rs",
+        "src/update/editors.rs"
+      ],
+      "existing_tests": [
+        "dawkly::timetable::tests::notes::compact_note_hit_regions_exclude_foreground_cards",
+        "dawkly::timetable::tests::notes::live_overlap_keeps_the_stationary_note_until_release",
+        "dawkly::timetable::tests::notes::dense_noted_week_keeps_widget_tree_constant_and_renders_notes",
+        "dawkly::timetable::tests::notes::compact_note_text_does_not_bleed_through_higher_or_dragged_card",
+        "dawkly::timetable::tests::notes::partially_covered_reaction_keeps_visible_pixels_during_move_and_release",
+        "dawkly::timetable::tests::notes::reaction_stays_visible_when_zoomed_in_above_card_top",
+        "dawkly::timetable::tests::notes::clock_paints_over_reaction_emoji",
+        "dawkly::platform::emoji::tests::renders_color_emoji_and_skips_flags_and_empty",
+        "dawkly::timetable::tests::notes::reaction_yields_only_to_its_own_visible_rows",
+        "dawkly::timetable::tests::notes::hovering_empty_bubble_keeps_foreground_card_in_front",
+        "dawkly::timetable::tests::notes::countdown_is_only_for_the_next_start_today",
+        "dawkly::timetable::tests::notes::wiggle_moves_clock_with_card_or_alone_in_a_gap",
+        "dawkly::timetable::tests::notes::wiggle_keeps_color_glyphs_in_heading_and_note",
+        "dawkly::timetable::tests::notes::activity_icon_does_not_paint_above_pushed_note_bubble",
+        "dawkly::timetable::tests::links_and_notes::expanded_hover_note_link_click_dispatches_message_link",
+        "dawkly::timetable::corner::notes::stray_note_tail_under_popup",
+        "dawkly::timetable::corner::notes::tests::bubble_grows_left_then_right_and_stays_in_view",
+        "dawkly::timetable::corner::notes::tests::compact_note_fits_the_actual_letters",
+        "dawkly::timetable::corner::tooltip::tests::countdown_uses_elapsed_units",
+        "dawkly::timetable::corner::notes::tests::expanded_notes_fit_narrow_letters_and_wrap_long_tokens",
+        "dawkly::timetable::corner::tooltip::tests::hint_avoids_the_following_card_and_stays_inside_the_view",
+        "dawkly::timetable::corner::notes::tests::more_vertical_space_reveals_the_note",
+        "dawkly::timetable::corner::clip::tests::full_cover_and_no_cover_are_distinct",
+        "dawkly::timetable::corner::clip::tests::push_only_past_half",
+        "dawkly::timetable::wiggle::cue_uses_one_pivot_and_stops",
+        "dawkly::timetable::wiggle::two_turns_allow_drift_but_reject_noise_and_vertical_travel",
+        "dawkly::workflows::undo::note_cancel_and_commit_preserve_the_reaction_and_support_undo",
+        "dawkly::workflows::editing::stationary_pointer_keeps_wrapped_and_empty_notes_stable",
+        "dawkly::workflows::editing::covered_reaction_does_not_appear_on_the_foreground_card",
+        "dawkly::workflows::editing::moving_and_resizing_keep_note_and_reaction_layers",
+        "dawkly::workflows::recovery::returning_to_today_does_not_flash_the_active_blocks"
+      ],
+      "oracle_gaps": [
+        "Physical desktop mouse wiggle cadence across DPI scales and live hover interaction require manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-UI-05",
+        "DEC-UI-06"
+      ]
+    },
+    {
+      "id": "UI-08",
+      "name": "Block Descriptions & Safe Web/File Link Handling",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Display block descriptions according to descriptionDisplay (none, block, menu), underline block titles containing links, detect safe web URLs and absolute Windows file/UNC paths (including quoted or whole-line paths with spaces), and open them safely via Windows ShellExecuteW with confirmation prompts for untrusted targets.",
+      "invariants": [
+        "descriptionDisplay controls card vs. Panel::Menu rendering (menu truncates to 5 lines via menu_preview unless links exist, and double-click opens Panel::MenuDescription); any block whose description contains >= 1 parsed link underlines its card title regardless of descriptionDisplay.",
+        "Ctrl+click on a card, pressing L, or clicking Open first link opens the first parsed link; clicking an underlined link inside a card description, Panel::Menu, or expanded note opens that link.",
+        "Link parsing accepts http/https (without user:pass@ credentials, including explicit IPv4 web URLs such as http://127.0.0.1:8080 per owner review #28), bare domains matching bundled IANA TLDs (inferred https://), file:// URLs, and absolute Windows drive or UNC paths; also accepts optional symmetric input syntax `<web>...<web>` / `<web name>...<web>` (web links only) and `<file>...<file>` / `<file name>...<file>` (file paths/URLs only, including inline paths with spaces, with no square brackets `[]`, no icons, and no Settings toggle) — editable fields keep the raw tagged text while read-only previews hide the tags and show only the inner link (or only `name` when named); rejects relative paths, NT device/long-prefix paths, NTFS alternate data streams, non-HTTP/file schemes, and emails (DEC-UI-07, #4, owner review 2026-12-24).",
+        "Opening file:// or local paths prompts MessageBoxW (MB_YESNO) before accessing UNC shares or opening non-document extensions, checks std::fs::metadata, and surfaces errors without crashing."
+      ],
+      "non_goals": [
+        "Auto-linking relative file paths or probing remote HTTP URLs before click.",
+        "Supporting mailto:, ftp:, or arbitrary custom URI schemes."
+      ],
+      "oracle": {
+        "automated": [
+          "Unit, paint, timetable, and workflow tests for link parsing/rejection rules, wrapped link hit regions, Ctrl+click vs. copy-drag distinction, description multiline persistence, and menu keyboard link access."
+        ],
+        "windows_manual": [
+          "Click synthetic safe targets (https://, quoted absolute .txt file, rejected relative path, non-document .bat/.exe warning dialog, UNC warning dialog, missing file error) and test Ctrl+click and link clicks in menu, card, and note on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 3,
+      "code_owners": [
+        "src/platform/links.rs",
+        "src/platform/links/file.rs",
+        "src/timetable/paint.rs",
+        "src/timetable/paint/links.rs",
+        "src/timetable/paint/cards.rs",
+        "src/timetable/corner/notes.rs",
+        "src/timetable.rs",
+        "src/editor.rs",
+        "src/editor/menu.rs",
+        "src/editor/forms.rs",
+        "src/update.rs",
+        "src/update/persistence.rs",
+        "src/update/timetable.rs"
+      ],
+      "existing_tests": [
+        "dawkly::platform::links::web_links_reject_credentials_and_invalid_schemes",
+        "dawkly::platform::links::bare_domains_keep_original_ranges_and_only_infer_https_for_web_addresses",
+        "dawkly::platform::links::file_and_web_links_preserve_order_and_spelling",
+        "dawkly::platform::links::filenames_do_not_turn_into_websites",
+        "dawkly::platform::links::explicit_ipv4_web_urls_are_allowed_while_bare_ipv4_stays_rejected",
+        "dawkly::platform::links::file::absolute_only_and_round_trip",
+        "dawkly::timetable::paint::links::wrapped_link_hits_follow_the_visible_rows",
+        "dawkly::timetable::paint::links::long_description_wraps_inside_the_available_rows",
+        "dawkly::timetable::tests::links::wrapped_description_click_dispatches_only_the_url_under_the_pointer",
+        "dawkly::timetable::tests::links::hidden_link_click_is_distinct_from_copy_drag",
+        "dawkly::platform::links::explicit_web_and_file_tags_parse_inner_links_and_enforce_type",
+        "dawkly::platform::links::unclosed_and_nested_tags_do_not_swallow_following_links",
+        "dawkly::timetable::tests::links_and_notes::tagged_links_match_hits_and_underline_titles",
+        "dawkly::timetable::tests::links_and_notes::unclosed_tag_prefix_keeps_following_tagged_link_stripped_and_clickable_on_card",
+        "dawkly::timetable::tests::links_and_notes::expanded_hover_note_link_click_dispatches_message_link",
+        "dawkly::workflows::editing::description_caret_is_not_an_override_and_multiline_text_survives_reopening",
+        "dawkly::workflows::editing::menu_keyboard_reaches_bare_links_after_the_preview_cutoff",
+        "dawkly::workflows::picker_clipboard_and_editors::editors_stats_shortcuts_compact_links_theme_and_captured_escape"
+      ],
+      "oracle_gaps": [
+        "ShellExecuteW launching and MessageBoxW confirmation dialogs require manual Windows 10/11 verification with synthetic safe targets."
+      ],
+      "decision_ids": [
+        "DEC-UI-07"
+      ]
+    },
+    {
+      "id": "UI-09",
+      "name": "Weekly Planning Mode, Copy Previous Week, Repeat / Analyze, Range Import/Export & Planned Time",
+      "status": "approved",
+      "approved_by": "owner",
+      "date": "2026-12-23",
+      "intent": "Provide weekly planning workflows—Planning mode strip and Shift-preview/quick-copy, Panel::CopyWeek with day/activity filters and duplicate skipping, Panel::Repeat and Panel::Suggestions (Analyze + Break repeat hover preview), date-range Import/Export previews, and Panel::Stats (Planned time) totals.",
+      "invariants": [
+        "Entering Planning mode displays the planning strip (Copy previous week, optional Remind in 1 hour, Done); holding Shift over Copy previous week previews non-duplicate prior-week blocks, and Shift+Click / Shift+Enter commits immediately (undoable with Ctrl+Z).",
+        "Panel::CopyWeek lists weekdays in firstDay order and non-repeat/modified activity choices from week - 1, displays live ghost preview and skipped duplicate count, and commits only on Copy blocks.",
+        "Panel::Repeat previews changed/added future occurrences without stacking unchanged slots, orders weekdays by firstDay, and supports Break repeat hover preview; Panel::Suggestions opens Panel::Repeat as a child preserving analysis state.",
+        "Panel::Export validates YYYY-MM-DD with From <= Through and optional Include notes; Panel::Import shows added/skipped counts and multi-week preview buttons before committing.",
+        "Panel::Stats (Ctrl+Shift+P) displays per-activity/standalone-title bars and durations for the visible week plus Total, honoring the Settings toggle for overlap-inclusive (default) vs. deduplicated overlap wall time (DEC-UI-09, #5)."
+      ],
+      "non_goals": [
+        "Duplicating unmoved repeat occurrences during Copy previous week."
+      ],
+      "oracle": {
+        "automated": [
+          "Workflow, timetable, and planning tests verifying Shift quick-copy and preview, weekday filter order, Analyze -> Repeat child save isolation, repeat preview consistency, break hover preview/heading detachment, and weekday ID preservation."
+        ],
+        "windows_manual": [
+          "Verify Panel::Stats bars and overlap totals on desktop; test Panel::CopyWeek filters, Panel::Repeat / Suggestions / Break hover preview, and Panel::Export / Panel::Import multi-week previews with native dialogs on Windows 10 and Windows 11."
+        ]
+      },
+      "phase": 3,
+      "code_owners": [
+        "src/editor/planning.rs",
+        "src/editor.rs",
+        "src/editor/dialogs.rs",
+        "src/editor/forms.rs",
+        "src/actions.rs",
+        "src/update.rs",
+        "src/update/timetable.rs",
+        "src/update/editors.rs",
+        "src/keys.rs"
+      ],
+      "existing_tests": [
+        "dawkly::workflows::planning::shift_click_skips_the_dialog_even_while_saving",
+        "dawkly::workflows::planning::previous_week_preview_requires_shift_and_quick_copy_is_undoable",
+        "dawkly::workflows::planning::repeat_keyboard_and_copy_filters_follow_week_start",
+        "dawkly::workflows::planning::analyze_requires_save_and_keeps_planned_blocks_independent",
+        "dawkly::workflows::planning::repeat_preview_matches_visible_changes_without_stacking_old_slots",
+        "dawkly::workflows::planning::break_hover_previews_only_removed_occurrences",
+        "dawkly::workflows::picker_clipboard_and_editors::editors_stats_shortcuts_compact_links_theme_and_captured_escape",
+        "dawkly::workflows::frame_tray_and_planning::frame_tray_idle_timers_midnight_mute_planning_and_version_align",
+        "dawkly::timetable::tests::notes::break_preview_detaches_only_the_target_heading_even_without_ghosts",
+        "dawkly::editor::planning::weekday_order_preserves_calendar_ids"
+      ],
+      "oracle_gaps": [
+        "Desktop native Range Import/Export dialogs and visual Planned Time inspection require manual Windows 10/11 verification."
+      ],
+      "decision_ids": [
+        "DEC-UI-09"
+      ]
+    }
+  ]
+}

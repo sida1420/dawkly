@@ -1,13 +1,15 @@
-use super::{App, Message, Panel};
+use super::{editor::settings::small_button, style::Colors, App, Editor, Message, Panel};
 use chrono::{Datelike, Duration, Local};
 use dawkly_core::calendar::DAY;
 use iced::{
     widget::{button, column, container, responsive, row, space, stack, text},
     window, Alignment, Color, Element, Length, Padding,
 };
+
 pub const SHEET_RADIUS: f32 = 7.;
 // Only the gap between the left and right controls is draggable.
 pub const TOOLBAR_INSETS: (i32, i32) = (252, 108);
+
 impl App {
     // Windows exposes the title to Alt+Tab and UI Automation. Keep private notes out of it.
     pub fn title(&self, id: window::Id) -> String {
@@ -50,33 +52,7 @@ impl App {
         }
         if let Some(e) = &self.editor {
             label.push_str(" · ");
-            label.push_str(match e.panel {
-                Panel::Note => "Edit note",
-                Panel::Details => "Edit block",
-                Panel::Create => "Add block",
-                Panel::Time => "Edit time",
-                Panel::Transfer => "Move or copy",
-                Panel::Repeat => "Repeat",
-                Panel::Settings => "Settings",
-                Panel::Emoji => "Emoji",
-                Panel::Edit => "Edit",
-                Panel::Help => "Keyboard shortcuts",
-                Panel::Menu => "Block actions",
-                Panel::MenuDescription => "Description",
-                Panel::Slot => "Time slot",
-                Panel::More => "More actions",
-                Panel::Import => "Import range",
-                Panel::Export => "Export range",
-                Panel::Suggestions => "Analyze",
-                Panel::Remove => "Delete activity",
-                Panel::Activity => "Activity",
-                Panel::Reset => "Reset preferences",
-                Panel::Color => "Edit color",
-                Panel::Alerts => "Notifications",
-                Panel::Stats => "Planned time",
-                Panel::CopyWeek => "Copy previous week",
-                Panel::Restore => "Restore backup",
-            });
+            label.push_str(panel_title(e.panel));
             if let Some(i) = e.menu_focus {
                 if e.panel == Panel::CopyWeek {
                     if let Some((name, _)) = self.copy_controls(e).get(i) {
@@ -86,7 +62,7 @@ impl App {
                 } else if let Some((name, _, msg)) = self.menu_targets(e.panel).get(i) {
                     label.push_str(" · ");
                     label.push_str(name);
-                    if matches!(msg,Message::History(redo) if !self.session.available(*redo,false))
+                    if matches!(msg, Message::History(redo) if !self.session.available(*redo, false))
                     {
                         label.push_str(" unavailable");
                     }
@@ -114,6 +90,7 @@ impl App {
         }
         label
     }
+
     fn toolbar(&self, settings: bool) -> Element<'static, Message> {
         let active = self.editor.as_ref().map(|e| e.panel);
         let item = |name: &'static str,
@@ -149,24 +126,23 @@ impl App {
                     symbol('\u{E76C}').size(10).into(),
                     Some(Message::Week(1)),
                     false,
-                ));
-            if self.grid.week != self.session.current_week() {
+                ))
+                .push(if self.grid.week != self.session.current_week() {
+                    item(
+                        "Return to today",
+                        symbol('\u{E7A7}').into(),
+                        Some(Message::Week(0)),
+                        false,
+                    )
+                } else {
+                    space().width(48).into()
+                });
+            for (label, help, panel) in [
+                ("Edit", "", Panel::Edit),
+                ("Help", "Keyboard shortcuts", Panel::Help),
+            ] {
                 bar = bar.push(item(
-                    "Return to today",
-                    symbol('\u{E7A7}').into(),
-                    Some(Message::Week(0)),
-                    false,
-                ));
-            } else {
-                bar = bar.push(space().width(48));
-            }
-            for (label, panel) in [("Edit", Panel::Edit), ("Help", Panel::Help)] {
-                bar = bar.push(item(
-                    if panel == Panel::Help {
-                        "Keyboard shortcuts"
-                    } else {
-                        ""
-                    },
+                    help,
                     text(label).size(13).into(),
                     Some(Message::Panel(panel)),
                     active == Some(panel),
@@ -196,70 +172,72 @@ impl App {
         }
         bar.into()
     }
-    pub fn view(&self, id: window::Id) -> Element<'_, Message> {
-        if self.popup == Some(id) {
-            return self.tray_view();
-        }
-        if let Some(e) = self.editor.as_ref().filter(|e| {
+
+    pub fn in_settings_view(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| {
             matches!(
                 e.panel,
                 Panel::Settings | Panel::Activity | Panel::Remove | Panel::Reset | Panel::Restore
             ) || e.from_settings
-        }) {
-            let page_only = e.panel == Panel::Settings;
-            let title = container(self.settings_tab.header())
-                .max_width(920)
-                .padding([0, 20])
-                .width(Length::Fill);
-            let mut page = column![
-                container(self.toolbar(true)).padding([0, 12]),
-                container(title)
-                    .padding(iced::Padding::default().right(15))
-                    .center_x(Length::Fill),
-                iced::widget::rule::horizontal(1).style(|theme| iced::widget::rule::Style {
-                    color: crate::style::palette(theme).grid,
-                    ..iced::widget::rule::default(theme)
-                })
-            ];
-            if page_only {
-                if let Some(error) = &self.error {
-                    page = page.push(text(error).size(13));
-                }
+        })
+    }
+
+    fn settings_view<'a>(&'a self, e: &'a Editor) -> Element<'a, Message> {
+        let page_only = e.panel == Panel::Settings;
+        let title = container(self.settings_tab.header())
+            .max_width(920)
+            .padding([0, 20])
+            .width(Length::Fill);
+        let mut page = column![
+            container(self.toolbar(true)).padding([0, 12]),
+            container(title)
+                .padding(Padding::default().right(15))
+                .center_x(Length::Fill),
+            iced::widget::rule::horizontal(1).style(|theme| iced::widget::rule::Style {
+                color: crate::style::palette(theme).grid,
+                ..iced::widget::rule::default(theme)
+            })
+        ];
+        if page_only {
+            if let Some(error) = &self.error {
+                page = page.push(text(error).size(13));
             }
-            let settings = page.push(responsive(move |size| {
-                let body = container(self.settings(e, size.width < 710.).padding([22, 20]))
-                    .max_width(920)
-                    .width(Length::Fill);
-                crate::style::scroll(
-                    container(body)
-                        .padding(iced::Padding::default().right(3))
-                        .center_x(Length::Fill),
-                )
-                .id("settings-page")
-                .height(Length::Fill)
-                .into()
-            }));
-            let mut layers = stack![settings];
-            if !page_only {
-                layers = layers
-                    .push(
-                        iced::widget::mouse_area(
-                            container(space())
-                                .width(Length::Fill)
-                                .height(Length::Fill)
-                                .style(|_| container::Style {
-                                    background: Some(Color::from_rgba(0., 0., 0., 0.35).into()),
-                                    ..Default::default()
-                                }),
-                        )
-                        .on_press(Message::Cancel)
-                        .on_right_press(Message::Cancel),
-                    )
-                    .push(self.panel(e));
-            }
-            return self.with_picker(e, layers);
         }
-        let bar = self.toolbar(false);
+        let settings = page.push(responsive(move |size| {
+            let body = container(self.settings(e, size.width < 710.).padding([22, 20]))
+                .max_width(920)
+                .width(Length::Fill);
+            crate::style::scroll(
+                container(body)
+                    .padding(Padding::default().right(3))
+                    .center_x(Length::Fill),
+            )
+            .id("settings-page")
+            .height(Length::Fill)
+            .into()
+        }));
+        let mut layers = stack![settings];
+        if !page_only {
+            layers = layers
+                .push(
+                    iced::widget::mouse_area(
+                        container(space())
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .style(|_| container::Style {
+                                background: Some(Color::from_rgba(0., 0., 0., 0.35).into()),
+                                ..Default::default()
+                            }),
+                    )
+                    .on_press(Message::Cancel)
+                    .on_right_press(Message::Cancel),
+                )
+                .push(self.panel(e));
+        }
+        self.with_picker(e, layers)
+    }
+
+    fn day_headers(&self, c: &'static Colors) -> Element<'static, Message> {
         let today = Local::now().date_naive();
         let monday = today
             + Duration::days(
@@ -269,7 +247,6 @@ impl App {
             weight: iced::font::Weight::Semibold,
             ..Default::default()
         };
-        let c = crate::style::colors(self.dark());
         let divider = |color: Color| {
             container(space())
                 .height(45)
@@ -330,7 +307,7 @@ impl App {
                         SHEET_RADIUS - 1.
                     } else {
                         0.
-                    })
+                    }),
                 ),
                 ..Default::default()
             })];
@@ -339,8 +316,47 @@ impl App {
             }
             headers = headers.push(cell.width(Length::FillPortion(1)));
         }
-        let mut content = column![bar];
-        let strip = |tools: iced::widget::Row<'static, Message>| {
+        headers.into()
+    }
+
+    fn planning_strip(&self) -> Option<Element<'static, Message>> {
+        let mut tools = if self.planning {
+            let copy = small_button("Copy previous week", Message::QuickCopy);
+            let copy = iced::widget::mouse_area(if self.copy_focus {
+                copy.style(crate::style::selected)
+            } else {
+                copy
+            })
+            .on_enter(Message::CopyHover(true))
+            .on_exit(Message::CopyHover(false));
+            row![
+                text("Planning mode").size(13),
+                space().width(Length::Fill),
+                copy
+            ]
+        } else if self.runtime.prompt.is_some() {
+            row![
+                text("Plan your week").size(13),
+                space().width(Length::Fill),
+                small_button("Open week", Message::PlanWeek)
+            ]
+        } else {
+            return None;
+        }
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+        let can_snooze = self.runtime.prompt.as_ref().is_some_and(|p| p.can_snooze);
+        if can_snooze && (!self.planning || self.planning_target()) {
+            tools = tools.push(small_button("Remind in 1 hour", Message::FinishPlan(true)));
+        }
+        tools = tools.push(if self.planning {
+            small_button("Done", Message::Planning)
+        } else {
+            small_button("Dismiss", Message::FinishPlan(false))
+        });
+
+        Some(
             container(
                 container(tools)
                     .padding(Padding {
@@ -352,46 +368,26 @@ impl App {
                     .style(crate::style::panel),
             )
             .padding(Padding::default().bottom(6))
-        };
-        use crate::editor::settings::small_button;
-        if self.planning {
-            let copy = small_button("Copy previous week", Message::QuickCopy);
-            let copy = iced::widget::mouse_area(if self.copy_focus {
-                copy.style(crate::style::selected)
-            } else {
-                copy
-            })
-            .on_enter(Message::CopyHover(true))
-            .on_exit(Message::CopyHover(false));
-            let mut tools = row![
-                text("Planning mode").size(13),
-                space().width(Length::Fill),
-                copy
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center);
-            if self.planning_target() && self.runtime.prompt.as_ref().is_some_and(|p| p.can_snooze)
-            {
-                tools = tools.push(small_button("Remind in 1 hour", Message::FinishPlan(true)));
+            .into(),
+        )
+    }
+
+    pub fn view(&self, id: window::Id) -> Element<'_, Message> {
+        if self.popup == Some(id) {
+            return self.tray_view();
+        }
+        if self.in_settings_view() {
+            if let Some(editor) = self.editor.as_ref() {
+                return self.settings_view(editor);
             }
-            content = content.push(strip(tools.push(small_button("Done", Message::Planning))));
-        } else if let Some(p) = &self.runtime.prompt {
-            let mut banner = row![
-                text("Plan your week").size(13),
-                space().width(Length::Fill),
-                small_button("Open week", Message::PlanWeek)
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center);
-            if p.can_snooze {
-                banner = banner.push(small_button("Remind in 1 hour", Message::FinishPlan(true)));
-            }
-            content = content.push(strip(
-                banner.push(small_button("Dismiss", Message::FinishPlan(false))),
-            ));
+        }
+        let c = crate::style::colors(self.dark());
+        let mut content = column![self.toolbar(false)];
+        if let Some(strip) = self.planning_strip() {
+            content = content.push(strip);
         }
         let sheet = column![
-            headers,
+            self.day_headers(c),
             container(space())
                 .height(1)
                 .width(Length::Fill)
@@ -443,6 +439,37 @@ impl App {
         }
     }
 }
+
+fn panel_title(panel: Panel) -> &'static str {
+    match panel {
+        Panel::Note => "Edit note",
+        Panel::Details => "Edit block",
+        Panel::Create => "Add block",
+        Panel::Time => "Edit time",
+        Panel::Transfer => "Move or copy",
+        Panel::Repeat => "Repeat",
+        Panel::Settings => "Settings",
+        Panel::Emoji => "Emoji",
+        Panel::Edit => "Edit",
+        Panel::Help => "Keyboard shortcuts",
+        Panel::Menu => "Block actions",
+        Panel::MenuDescription => "Description",
+        Panel::Slot => "Time slot",
+        Panel::More => "More actions",
+        Panel::Import => "Import range",
+        Panel::Export => "Export range",
+        Panel::Suggestions => "Analyze",
+        Panel::Remove => "Delete activity",
+        Panel::Activity => "Activity",
+        Panel::Reset => "Reset preferences",
+        Panel::Color => "Edit color",
+        Panel::Alerts => "Notifications",
+        Panel::Stats => "Planned time",
+        Panel::CopyWeek => "Copy previous week",
+        Panel::Restore => "Restore backup",
+    }
+}
+
 fn stats_icon(disabled: bool) -> Element<'static, Message> {
     let rect = move |w, h| {
         container(space())
@@ -479,11 +506,13 @@ pub fn action_style(theme: &iced::Theme, status: button::Status) -> button::Styl
     }
     style
 }
+
 pub fn action(label: &str, message: Message) -> iced::widget::Button<'_, Message> {
     button(text(label).size(if label.chars().count() == 1 { 22 } else { 14 }))
         .style(action_style)
         .on_press(message)
 }
+
 pub fn hint<'a>(control: impl Into<Element<'a, Message>>, name: &'a str) -> Element<'a, Message> {
     iced::widget::tooltip(
         control,
@@ -497,11 +526,13 @@ pub fn hint<'a>(control: impl Into<Element<'a, Message>>, name: &'a str) -> Elem
     .style(crate::style::panel)
     .into()
 }
+
 pub fn symbol<'a>(icon: char) -> iced::widget::Text<'a> {
     text(icon.to_string())
         .size(13)
         .font(iced::Font::with_name("Segoe MDL2 Assets"))
 }
+
 pub fn glyph<'a>(icon: char, message: Message) -> iced::widget::Button<'a, Message> {
     button(container(symbol(icon)).center(32))
         .style(button::text)

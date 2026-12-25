@@ -1,4 +1,6 @@
 //! Native text commands are delivered only to the clicked Iced field.
+mod win32;
+
 use crate::Message;
 use iced::{
     keyboard::{
@@ -15,6 +17,8 @@ use iced_core::{
     widget::{operation::TextInput, tree, Operation, Tree},
     Clipboard, Layout, Shell, Widget,
 };
+#[cfg(test)]
+use win32::{colorref, item_flags};
 
 pub fn input<'a>(field: iced::widget::TextInput<'a, Message>) -> Element<'a, Message> {
     Element::new(Field {
@@ -33,6 +37,41 @@ pub fn editor<'a>(
     })
 }
 
+pub fn editor_key_binding(
+    k: text_editor::KeyPress,
+    has_selection: bool,
+) -> Option<text_editor::Binding<Message>> {
+    use text_editor::{Binding, Motion};
+    if !matches!(k.status, text_editor::Status::Focused { .. }) {
+        return None;
+    }
+    let jump = k.modifiers.jump() && !k.modifiers.alt();
+    match k.modified_key.as_ref() {
+        Key::Named(Named::Backspace) if jump => Some(if has_selection {
+            Binding::Backspace
+        } else {
+            Binding::Sequence(vec![Binding::Select(Motion::WordLeft), Binding::Backspace])
+        }),
+        Key::Named(Named::Delete) if jump => Some(if has_selection {
+            Binding::Delete
+        } else {
+            Binding::Sequence(vec![Binding::Select(Motion::WordRight), Binding::Delete])
+        }),
+        Key::Named(Named::Insert) if jump && !k.modifiers.shift() => Some(Binding::Copy),
+        Key::Named(Named::Insert)
+            if k.modifiers.shift() && !k.modifiers.control() && !k.modifiers.alt() =>
+        {
+            Some(Binding::Paste)
+        }
+        Key::Named(Named::Delete)
+            if k.modifiers.shift() && !k.modifiers.control() && !k.modifiers.alt() =>
+        {
+            Some(Binding::Cut)
+        }
+        _ => Binding::from_key_press(k),
+    }
+}
+
 struct Field<'a> {
     inner: Element<'a, Message>,
     content: Option<&'a text_editor::Content>,
@@ -42,6 +81,7 @@ struct Field<'a> {
 struct State {
     pressed: bool,
     modifiers: Modifiers,
+    is_dark: std::cell::Cell<bool>,
 }
 
 impl Field<'_> {
@@ -111,6 +151,10 @@ impl Widget<Message, Theme, Renderer> for Field<'_> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        tree.state
+            .downcast_ref::<State>()
+            .is_dark
+            .set(theme.extended_palette().is_dark);
         self.inner.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -185,7 +229,9 @@ impl Widget<Message, Theme, Renderer> for Field<'_> {
                     let paste = clipboard
                         .read(clipboard::Kind::Standard)
                         .is_some_and(|s| !s.is_empty());
-                    if let Some(command) = popup(selected, paste) {
+                    if let Some(command) =
+                        win32::popup(menu_entries(selected, paste), state.is_dark.get())
+                    {
                         for event in command.events(state.modifiers) {
                             self.inner.as_widget_mut().update(
                                 child, &event, layout, cursor, renderer, clipboard, shell, viewport,
@@ -256,51 +302,41 @@ impl Command {
     }
 }
 
-fn popup(selected: bool, paste: bool) -> Option<Command> {
-    use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::GetActiveWindow, WindowsAndMessaging::*,
-    };
-    let items = [
-        (Command::Cut, "&Cut\tCtrl+X", selected),
-        (Command::Copy, "C&opy\tCtrl+C", selected),
-        (Command::Paste, "&Paste\tCtrl+V", paste),
-        (Command::Delete, "&Delete\tDel", selected),
-        (Command::SelectAll, "Select &All\tCtrl+A", true),
-    ];
-    // SAFETY: the active window belongs to this thread. The menu owns copies
-    // of the labels and is destroyed immediately after the modal call returns.
-    unsafe {
-        let owner = GetActiveWindow();
-        let mut point = Default::default();
-        if owner.is_null() || GetCursorPos(&mut point) == 0 {
-            return None;
-        }
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return None;
-        }
-        for (i, (cmd, label, enabled)) in items.iter().enumerate() {
-            if matches!(cmd, Command::SelectAll) {
-                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            }
-            let label: Vec<_> = label.encode_utf16().chain([0]).collect();
-            AppendMenuW(
-                menu,
-                if *enabled { MF_STRING } else { MF_GRAYED },
-                i + 1,
-                label.as_ptr(),
-            );
-        }
-        let id = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            0,
-            owner,
-            std::ptr::null(),
-        );
-        DestroyMenu(menu);
-        items.get(id.checked_sub(1)? as usize).map(|item| item.0)
-    }
+struct MenuEntry {
+    cmd: Option<Command>,
+    label: Vec<u16>,
+    accel: Vec<u16>,
+    mnemonic: Option<char>,
+    enabled: bool,
+    separator: bool,
 }
+
+fn menu_entries(selected: bool, paste: bool) -> Vec<MenuEntry> {
+    let entry = |cmd, label: &str, accel: &str, mnemonic, enabled| MenuEntry {
+        cmd: Some(cmd),
+        label: label.encode_utf16().collect(),
+        accel: accel.encode_utf16().collect(),
+        mnemonic: Some(mnemonic),
+        enabled,
+        separator: false,
+    };
+    vec![
+        entry(Command::Cut, "&Cut", "Ctrl+X", 'c', selected),
+        entry(Command::Copy, "C&opy", "Ctrl+C", 'o', selected),
+        entry(Command::Paste, "&Paste", "Ctrl+V", 'p', paste),
+        entry(Command::Delete, "&Delete", "Del", 'd', selected),
+        MenuEntry {
+            cmd: None,
+            label: vec![],
+            accel: vec![],
+            mnemonic: None,
+            enabled: false,
+            separator: true,
+        },
+        entry(Command::SelectAll, "Select &All", "Ctrl+A", 'a', true),
+    ]
+}
+
+#[cfg(test)]
+#[path = "text_menu/dark_menu_tests.rs"]
+mod dark_menu_tests;
